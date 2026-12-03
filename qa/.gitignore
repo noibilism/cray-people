@@ -1,0 +1,7 @@
+node_modules/
+.tools/
+e2e/.auth/
+reports/*
+!reports/SIGNOFF.template.md
+!reports/.gitkeep
+security/.cache/

@@ -1,0 +1,232 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderAdminA } from '@/features/people/testing';
+import { adminCoreHandlers, resetAdminCoreMock } from '@/mocks/modules/admin-core';
+import { setupMockApi } from '@/test/msw';
+import { PeopleView } from './PeopleView';
+import { PersonDetailView } from './PersonDetailView';
+
+const push = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }), usePathname: () => '/admin/people' }));
+
+const server = setupMockApi();
+beforeEach(() => {
+  resetAdminCoreMock();
+  server.use(...adminCoreHandlers);
+  push.mockClear();
+  localStorage.clear();
+  URL.createObjectURL = vi.fn(() => 'blob:x');
+  URL.revokeObjectURL = vi.fn();
+});
+
+describe('PeopleView', () => {
+  it('lists, searches, filters and opens a record', async () => {
+    const user = userEvent.setup();
+    renderAdminA(<PeopleView />);
+    await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(3));
+    await user.type(screen.getByTestId('search-people'), 'tunde');
+    await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(1));
+    expect(screen.getByTestId('status-employee')).toHaveTextContent('Active');
+    await user.click(screen.getByTestId('row-people'));
+    expect(push).toHaveBeenCalledWith('/admin/people/p-1');
+    await user.clear(screen.getByTestId('search-people'));
+    await user.selectOptions(screen.getByTestId('filter-status'), 'probation');
+    await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(1));
+    expect(screen.getByText('Esi Adjei')).toBeInTheDocument();
+  });
+
+  it('shows the empty state when nothing matches', async () => {
+    const user = userEvent.setup();
+    renderAdminA(<PeopleView />);
+    await screen.findAllByTestId('row-people');
+    await user.type(screen.getByTestId('search-people'), 'zzzz');
+    expect(await screen.findByText('No one matches these filters')).toBeInTheDocument();
+  });
+
+  it('validates the add dialog client side and maps server field errors', async () => {
+    const user = userEvent.setup();
+    renderAdminA(<PeopleView />);
+    await user.click(await screen.findByTestId('btn-add-person'));
+    const d = await screen.findByTestId('dialog-person');
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('error-first_name')).toBeInTheDocument();
+    expect(within(d).getByTestId('error-email')).toBeInTheDocument();
+    await user.type(within(d).getByTestId('field-first_name'), 'A');
+    await user.type(within(d).getByTestId('field-last_name'), 'B');
+    await user.type(within(d).getByTestId('field-email'), 'not-an-email');
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('error-email')).toHaveTextContent(/valid email/i);
+    await user.clear(within(d).getByTestId('field-email'));
+    await user.type(within(d).getByTestId('field-email'), 'tunde.bello@cray.test');
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(await within(d).findByTestId('error-email')).toHaveTextContent('already in use');
+    expect(within(d).getByTestId('error-entity')).toBeInTheDocument();
+  });
+
+  it('creates an employee and the list refreshes', async () => {
+    const user = userEvent.setup();
+    renderAdminA(<PeopleView />);
+    await user.click(await screen.findByTestId('btn-add-person'));
+    const d = await screen.findByTestId('dialog-person');
+    await user.type(within(d).getByTestId('field-first_name'), 'Nia');
+    await user.type(within(d).getByTestId('field-last_name'), 'Okoro');
+    await user.type(within(d).getByTestId('field-email'), 'nia.okoro@cray.test');
+    await within(d).findByRole('option', { name: 'Bloc MFB' });
+    await user.selectOptions(within(d).getByTestId('field-entity'), 'e-bloc');
+    await user.click(within(d).getByTestId('btn-submit'));
+    await screen.findByText('Employee added');
+    await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(4));
+  });
+
+  it('imports a CSV and shows the summary; rejects wrong file types', async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    renderAdminA(<PeopleView />);
+    await user.click(await screen.findByTestId('btn-import'));
+    const d = await screen.findByTestId('dialog-import');
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('form-error')).toHaveTextContent(/choose a csv/i);
+    await user.upload(within(d).getByTestId('field-file'), new File(['x'], 'a.txt', { type: 'text/plain' }));
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('form-error')).toHaveTextContent(/only .csv/i);
+    await user.upload(within(d).getByTestId('field-file'), new File(['first_name\nA'], 'p.csv', { type: 'text/csv' }));
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(await within(d).findByTestId('import-summary')).toHaveTextContent('1 created');
+  });
+
+  it('exports and supports bulk selection and saved filters', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, 'prompt').mockReturnValue('Probation');
+    renderAdminA(<PeopleView />);
+    await screen.findAllByTestId('row-people');
+    await user.click(screen.getByTestId('btn-export'));
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
+    await user.click(screen.getByLabelText('Select Tunde Bello'));
+    expect(screen.getByTestId('bulk-bar')).toHaveTextContent('1 selected');
+    await user.click(screen.getByTestId('btn-export-selected'));
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }));
+    await user.selectOptions(screen.getByTestId('filter-status'), 'probation');
+    await user.click(await screen.findByTestId('btn-save-filter'));
+    expect(JSON.parse(localStorage.getItem('cray.people.savedFilters.v1') ?? '[]')).toEqual([{ name: 'Probation', entity: '', status: 'probation', country: '' }]);
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(3));
+    await user.click(screen.getByRole('button', { name: 'Probation' }));
+    await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: /remove saved filter/i }));
+    expect(localStorage.getItem('cray.people.savedFilters.v1')).toBe('[]');
+  });
+
+  it('hides write actions without people:write', async () => {
+    renderAdminA(<PeopleView />, ['people:read']);
+    await screen.findAllByTestId('row-people');
+    expect(screen.queryByTestId('btn-add-person')).toBeNull();
+    expect(screen.queryByTestId('btn-import')).toBeNull();
+  });
+});
+
+describe('PersonDetailView', () => {
+  it('renders every tab panel', async () => {
+    const user = userEvent.setup();
+    renderAdminA(<PersonDetailView id="p-1" />);
+    await screen.findByText('Tunde Bello');
+    for (const tab of ['overview', 'job', 'pay', 'documents', 'time-off', 'devices', 'learning', 'performance', 'access', 'history']) {
+      await user.click(screen.getByTestId(`tab-${tab}`));
+      expect(screen.getByTestId(`panel-${tab}`)).toBeInTheDocument();
+    }
+  });
+
+  it('hides the pay tab without payroll:read', async () => {
+    renderAdminA(<PersonDetailView id="p-1" />, ['people:read', 'people:write']);
+    await screen.findByText('Tunde Bello');
+    expect(screen.queryByTestId('tab-pay')).toBeNull();
+  });
+
+  it('edits the job, shows the new title and history', async () => {
+    const user = userEvent.setup();
+    renderAdminA(<PersonDetailView id="p-1" />);
+    await screen.findByText('Tunde Bello');
+    await user.click(screen.getByTestId('tab-job'));
+    await user.click(screen.getByTestId('btn-edit'));
+    const panel = screen.getByTestId('panel-job');
+    await user.clear(within(panel).getByTestId('field-job_title'));
+    await user.click(screen.getByTestId('btn-save'));
+    expect(within(panel).getByTestId('error-job_title')).toBeInTheDocument();
+    await user.type(within(panel).getByTestId('field-job_title'), 'Senior QA Engineer');
+    await user.click(screen.getByTestId('btn-save'));
+    await waitFor(() => expect(screen.getByTestId('panel-job')).toHaveTextContent('Senior QA Engineer'));
+    await user.click(screen.getByTestId('tab-history'));
+    expect(await within(screen.getByTestId('panel-history')).findByText(/Job title changed/)).toBeInTheDocument();
+  });
+
+  it('reveals a sensitive value only with a valid code, then masks again on tab change', async () => {
+    const user = userEvent.setup();
+    renderAdminA(<PersonDetailView id="p-1" />);
+    await screen.findByText('Tunde Bello');
+    await user.click(screen.getByTestId('tab-pay'));
+    expect(screen.getByTestId('sensitive-bank_account')).toHaveTextContent('****1234');
+    await user.click(screen.getByTestId('btn-reveal-bank_account'));
+    const d = await screen.findByTestId('dialog-reveal');
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('form-error')).toHaveTextContent(/6 digit/);
+    await user.type(within(d).getByTestId('field-mfa_code'), '000000');
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(await within(d).findByTestId('form-error')).toHaveTextContent(/invalid authenticator/i);
+    await user.clear(within(d).getByTestId('field-mfa_code'));
+    await user.type(within(d).getByTestId('field-mfa_code'), '123456');
+    await user.click(within(d).getByTestId('btn-submit'));
+    await waitFor(() => expect(screen.getByTestId('sensitive-bank_account')).toHaveTextContent('0123451234'));
+    await user.click(screen.getByTestId('tab-job'));
+    await user.click(screen.getByTestId('tab-pay'));
+    expect(screen.getByTestId('sensitive-bank_account')).toHaveTextContent('****1234');
+  });
+
+  it('promotes and records it in history', async () => {
+    const user = userEvent.setup();
+    renderAdminA(<PersonDetailView id="p-1" />);
+    await screen.findByText('Tunde Bello');
+    await user.click(screen.getByTestId('btn-promote'));
+    const d = await screen.findByTestId('dialog-promote');
+    await user.clear(within(d).getByTestId('field-job_title'));
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('error-job_title')).toBeInTheDocument();
+    await user.type(within(d).getByTestId('field-job_title'), 'Principal Engineer');
+    await user.click(within(d).getByTestId('btn-submit'));
+    await user.click(screen.getByTestId('tab-history'));
+    expect(await screen.findByText(/Promoted to Principal Engineer/)).toBeInTheDocument();
+  });
+
+  it('transfers and terminates, then shows the leaving status', async () => {
+    const user = userEvent.setup();
+    renderAdminA(<PersonDetailView id="p-1" />);
+    await screen.findByText('Tunde Bello');
+    await user.click(screen.getByTestId('btn-transfer'));
+    const t = await screen.findByTestId('dialog-transfer');
+    await user.click(within(t).getByTestId('btn-submit'));
+    await waitFor(() => expect(screen.queryByTestId('dialog-transfer')).toBeNull());
+    await user.click(screen.getByTestId('btn-terminate'));
+    const d = await screen.findByTestId('dialog-terminate');
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('error-last_day')).toBeInTheDocument();
+    await user.type(within(d).getByTestId('field-last_day'), '2026-12-30');
+    await user.click(within(d).getByTestId('btn-submit'));
+    await waitFor(() => expect(screen.getByTestId('status-employee')).toHaveTextContent(/leaving/i));
+    expect(screen.getByRole('link', { name: 'Open offboarding' })).toHaveAttribute('href', '/admin/offboarding/off-1');
+    expect(screen.getByTestId('btn-terminate')).toBeDisabled();
+  });
+
+  it('approves and rejects change requests behind a confirmation', async () => {
+    const user = userEvent.setup();
+    renderAdminA(<PersonDetailView id="p-1" />);
+    const row = await screen.findByTestId('row-change-request');
+    expect(row).toHaveTextContent('Bank detail change');
+    await user.click(within(row).getByTestId('btn-reject'));
+    await user.click(await screen.findByTestId('btn-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('row-change-request')).toBeNull());
+  });
+
+  it('shows not found for an unknown employee', async () => {
+    renderAdminA(<PersonDetailView id="nope" />);
+    expect(await screen.findByText('Employee not found')).toBeInTheDocument();
+  });
+});

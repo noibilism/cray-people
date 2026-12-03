@@ -9,3 +9,12 @@ backend/tmp/
 playwright-report/
 test-results/
 coverage/
+qa/.tools/
+backend/storage/
+backend/storage/app/
+backend/crayhr
+backend/main
+*.test
+*.out
+.DS_Store
+tsconfig.tsbuildinfo

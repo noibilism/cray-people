@@ -1,0 +1,491 @@
+package payroll
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	contractshttp "github.com/goravel/framework/contracts/http"
+
+	"crayhr/app/core"
+)
+
+// Encryption labels are bound to the ciphertext (a value copied to another column will not decrypt).
+const (
+	labelPay      = "payroll.profile.pay"
+	labelBank     = "payroll.profile.bank"
+	labelLineBank = "payroll.line.bank"
+)
+
+const maxGrossMinor = int64(1) << 52 // far above any real salary; keeps arithmetic far from int64 overflow
+
+// paySecrets is the encrypted salary blob of a pay profile.
+type paySecrets struct {
+	GrossMinor        int64    `json:"gross_minor"`
+	TaxID             string   `json:"tax_id,omitempty"`
+	PensionID         string   `json:"pension_id,omitempty"`
+	PFA               string   `json:"pfa,omitempty"`
+	NHFNumber         string   `json:"nhf_number,omitempty"`
+	RentAnnualMinor   int64    `json:"rent_annual_minor,omitempty"`
+	PensionEmployeeBp *int64   `json:"pension_employee_bp,omitempty"`
+	PensionEmployerBp *int64   `json:"pension_employer_bp,omitempty"`
+	SkipContributions []string `json:"skip_contributions,omitempty"`
+}
+
+func encryptSecrets(tenant uuid.UUID, s paySecrets) (string, error) {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	return core.Svc().Crypto.Encrypt(tenant, labelPay, b)
+}
+
+func decryptSecrets(tenant uuid.UUID, env string) (paySecrets, error) {
+	var s paySecrets
+	b, err := core.Svc().Crypto.Decrypt(tenant, labelPay, env)
+	if err != nil {
+		return s, err
+	}
+	err = json.Unmarshal(b, &s)
+	return s, err
+}
+
+func encryptBank(tenant uuid.UUID, label, account string) (string, error) {
+	return core.Svc().Crypto.EncryptString(tenant, label, account)
+}
+
+type profileOut struct {
+	ID              uuid.UUID  `json:"id"`
+	EmployeeID      uuid.UUID  `json:"employee_id"`
+	EmployeeName    string     `json:"employee_name"`
+	EmployeeNumber  string     `json:"employee_number"`
+	EntityID        uuid.UUID  `json:"entity_id"`
+	EntityName      string     `json:"entity_name"`
+	PayGroupID      uuid.UUID  `json:"pay_group"`
+	PayGroupName    string     `json:"pay_group_name"`
+	StructureID     *uuid.UUID `json:"structure"`
+	StructureName   *string    `json:"structure_name"`
+	Currency        string     `json:"currency"`
+	GrossMinor      int64      `json:"gross_minor"`
+	BankCode        string     `json:"bank_code"`
+	BankName        string     `json:"bank_name"`
+	AccountName     string     `json:"account_name"`
+	BankAccount     string     `json:"bank_account"` // masked
+	TaxID           string     `json:"tax_id"`       // masked
+	PensionID       string     `json:"pension_id"`   // masked
+	PFA             string     `json:"pfa"`
+	NHFNumber       string     `json:"nhf_number"` // masked
+	RentAnnualMinor int64      `json:"rent_annual_minor"`
+	Status          string     `json:"status"`
+	EffectiveFrom   string     `json:"effective_from"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+const profileSelect = `SELECT p.id, p.employee_id, e.first_name || ' ' || e.last_name, e.employee_number, e.entity_id, en.name,
+	p.pay_group_id, g.name, p.structure_id, s.name, p.currency, p.pay_enc, p.bank_code, p.bank_name, p.account_name, p.account_last4,
+	p.status, p.effective_from, p.updated_at
+	FROM payroll_pay_profiles p
+	JOIN employees e ON e.tenant_id=p.tenant_id AND e.id=p.employee_id
+	JOIN entities en ON en.tenant_id=e.tenant_id AND en.id=e.entity_id
+	JOIN payroll_pay_groups g ON g.tenant_id=p.tenant_id AND g.id=p.pay_group_id
+	LEFT JOIN payroll_structures s ON s.tenant_id=p.tenant_id AND s.id=p.structure_id`
+
+func scanProfile(tenant uuid.UUID, r interface{ Scan(...any) error }) (profileOut, error) {
+	var o profileOut
+	var enc, last4 string
+	var eff time.Time
+	if err := r.Scan(&o.ID, &o.EmployeeID, &o.EmployeeName, &o.EmployeeNumber, &o.EntityID, &o.EntityName, &o.PayGroupID, &o.PayGroupName,
+		&o.StructureID, &o.StructureName, &o.Currency, &enc, &o.BankCode, &o.BankName, &o.AccountName, &last4, &o.Status, &eff, &o.UpdatedAt); err != nil {
+		return o, err
+	}
+	o.EffectiveFrom = eff.Format("2006-01-02")
+	sec, err := decryptSecrets(tenant, enc)
+	if err != nil {
+		return o, err
+	}
+	o.GrossMinor = sec.GrossMinor
+	o.TaxID = core.MaskTail(sec.TaxID, 4)
+	o.PensionID = core.MaskTail(sec.PensionID, 4)
+	o.NHFNumber = core.MaskTail(sec.NHFNumber, 4)
+	o.PFA = sec.PFA
+	o.RentAnnualMinor = sec.RentAnnualMinor
+	if last4 != "" {
+		o.BankAccount = "****" + last4
+	}
+	return o, nil
+}
+
+// ListProfiles handles GET /admin/payroll/profiles.
+func ListProfiles(ctx contractshttp.Context) contractshttp.Response {
+	pg, err := pageOf(ctx)
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	tenant := core.TenantID(ctx)
+	scope, sargs, ok := scopeSQL(ctx, "payroll:read", "e.entity_id", 2)
+	if !ok {
+		return core.Fail(ctx, core.ErrForbidden(""))
+	}
+	where := ` WHERE p.tenant_id=$1 AND ` + scope
+	args := append([]any{tenant}, sargs...)
+	for _, f := range []struct{ q, col string }{{"entity", "e.entity_id"}, {"pay_group", "p.pay_group_id"}, {"structure", "p.structure_id"}} {
+		if v := ctx.Request().Query(f.q); v != "" {
+			id, err := uuid.Parse(v)
+			if err != nil {
+				return core.Fail(ctx, validation(f.q, "must be an id"))
+			}
+			args = append(args, id)
+			where += fmt.Sprintf(" AND %s=$%d", f.col, len(args))
+		}
+	}
+	if v := ctx.Request().Query("q"); strings.TrimSpace(v) != "" {
+		args = append(args, like(v))
+		where += fmt.Sprintf(" AND (e.first_name || ' ' || e.last_name ILIKE $%d OR e.employee_number ILIKE $%d)", len(args), len(args))
+	}
+	db := dbFor(ctx)
+	var total int64
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM payroll_pay_profiles p JOIN employees e ON e.tenant_id=p.tenant_id AND e.id=p.employee_id`+where, args...).Scan(&total); err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	args = append(args, pg.limit, pg.offset)
+	rows, err := db.QueryContext(ctx, profileSelect+where+fmt.Sprintf(" ORDER BY e.last_name, e.first_name, e.id LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	defer rows.Close()
+	out := []profileOut{}
+	for rows.Next() {
+		o, err := scanProfile(tenant, rows)
+		if err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+		out = append(out, o)
+	}
+	if err := rows.Err(); err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.profile.list", ObjectType: "payroll_pay_profile", Sensitive: true, Meta: map[string]any{"count": len(out)}})
+	return core.PageReply(ctx, out, pg.info(total))
+}
+
+func loadProfile(ctx contractshttp.Context, employeeID uuid.UUID) (profileOut, error) {
+	tenant := core.TenantID(ctx)
+	scope, sargs, ok := scopeSQL(ctx, "payroll:read", "e.entity_id", 3)
+	if !ok {
+		return profileOut{}, core.ErrForbidden("")
+	}
+	o, err := scanProfile(tenant, dbFor(ctx).QueryRowContext(ctx, profileSelect+` WHERE p.tenant_id=$1 AND p.employee_id=$2 AND `+scope,
+		append([]any{tenant, employeeID}, sargs...)...))
+	if err != nil {
+		if isNoRows(err) {
+			return o, notFound("Pay profile")
+		}
+		return o, internal(err)
+	}
+	return o, nil
+}
+
+// GetProfile handles GET /admin/payroll/profiles/{employee_id}.
+func GetProfile(ctx contractshttp.Context) contractshttp.Response {
+	id, err := pathID(ctx, "employee_id", "Pay profile")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	o, err := loadProfile(ctx, id)
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.profile.read", ObjectType: "payroll_pay_profile", ObjectID: o.ID.String(), EntityID: &o.EntityID, Sensitive: true})
+	return core.OK(ctx, o)
+}
+
+type bankReq struct {
+	BankCode      string `json:"bank_code" validate:"max=12"`
+	BankName      string `json:"bank_name" validate:"max=120"`
+	AccountName   string `json:"account_name" validate:"max=160"`
+	AccountNumber string `json:"account_number" validate:"max=34"`
+}
+
+type profileReq struct {
+	PayGroup        string   `json:"pay_group" validate:"required,max=40"`
+	Structure       *string  `json:"structure" validate:"omitempty,max=40"`
+	GrossMinor      int64    `json:"gross_minor" validate:"required,min=1"`
+	Currency        string   `json:"currency" validate:"omitempty,len=3"`
+	Bank            *bankReq `json:"bank"`
+	TaxID           *string  `json:"tax_id" validate:"omitempty,max=40"`
+	PensionID       *string  `json:"pension_id" validate:"omitempty,max=40"`
+	PFA             *string  `json:"pfa" validate:"omitempty,max=80"`
+	NHFNumber       *string  `json:"nhf_number" validate:"omitempty,max=40"`
+	RentAnnualMinor *int64   `json:"rent_annual_minor" validate:"omitempty,min=0"`
+	Status          string   `json:"status" validate:"omitempty,oneof=active suspended"`
+	EffectiveFrom   string   `json:"effective_from" validate:"omitempty,max=10"`
+}
+
+// PutProfile handles PUT /admin/payroll/profiles/{employee_id} (create or replace).
+func PutProfile(ctx contractshttp.Context) contractshttp.Response {
+	empID, err := pathID(ctx, "employee_id", "Employee")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	var req profileReq
+	if err := core.Bind(ctx, &req); err != nil {
+		return core.Fail(ctx, err)
+	}
+	if req.GrossMinor > maxGrossMinor {
+		return core.Fail(ctx, validation("gross_minor", "is too large"))
+	}
+	groupID, err := uuid.Parse(req.PayGroup)
+	if err != nil {
+		return core.Fail(ctx, validation("pay_group", "must be a pay group id"))
+	}
+	var structureID *uuid.UUID
+	if req.Structure != nil && *req.Structure != "" {
+		sid, err := uuid.Parse(*req.Structure)
+		if err != nil {
+			return core.Fail(ctx, validation("structure", "must be a salary structure id"))
+		}
+		structureID = &sid
+	}
+	eff := time.Now().UTC()
+	if req.EffectiveFrom != "" {
+		eff, err = time.Parse("2006-01-02", req.EffectiveFrom)
+		if err != nil {
+			return core.Fail(ctx, validation("effective_from", "must be YYYY-MM-DD"))
+		}
+	}
+	tenant := core.TenantID(ctx)
+	db := dbFor(ctx)
+	var entityID uuid.UUID
+	if err := db.QueryRowContext(ctx, `SELECT entity_id FROM employees WHERE tenant_id=$1 AND id=$2`, tenant, empID).Scan(&entityID); err != nil {
+		if isNoRows(err) {
+			return core.Fail(ctx, notFound("Employee"))
+		}
+		return core.Fail(ctx, internal(err))
+	}
+	if !scopeAllowsEntity(ctx, "payroll:run", entityID) {
+		return core.Fail(ctx, notFound("Employee"))
+	}
+	var gEntity uuid.UUID
+	var gCur, gStatus string
+	if err := db.QueryRowContext(ctx, `SELECT entity_id, currency, status FROM payroll_pay_groups WHERE tenant_id=$1 AND id=$2`, tenant, groupID).Scan(&gEntity, &gCur, &gStatus); err != nil {
+		if isNoRows(err) {
+			return core.Fail(ctx, validation("pay_group", "pay group not found"))
+		}
+		return core.Fail(ctx, internal(err))
+	}
+	if gEntity != entityID {
+		return core.Fail(ctx, validation("pay_group", "the pay group belongs to a different entity than the employee"))
+	}
+	if gStatus != "active" {
+		return core.Fail(ctx, validation("pay_group", "the pay group is archived"))
+	}
+	cur := strings.ToUpper(req.Currency)
+	if cur == "" {
+		cur = gCur
+	}
+	if cur != gCur {
+		return core.Fail(ctx, validation("currency", "must equal the pay group currency "+gCur))
+	}
+	if structureID != nil {
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM payroll_structures WHERE tenant_id=$1 AND id=$2 AND status='active'`, tenant, *structureID).Scan(&n); err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+		if n == 0 {
+			return core.Fail(ctx, validation("structure", "salary structure not found"))
+		}
+	}
+	// merge with existing secrets so omitted optional fields keep their value
+	var oldBank *string
+	var oldCode, oldName, oldAccName, oldLast4 string
+	existing := paySecrets{}
+	var existingID *uuid.UUID
+	{
+		var id uuid.UUID
+		var enc string
+		var be *string
+		err := db.QueryRowContext(ctx, `SELECT id, pay_enc, bank_enc, bank_code, bank_name, account_name, account_last4 FROM payroll_pay_profiles WHERE tenant_id=$1 AND employee_id=$2 FOR UPDATE`, tenant, empID).
+			Scan(&id, &enc, &be, &oldCode, &oldName, &oldAccName, &oldLast4)
+		switch {
+		case err == nil:
+			existingID, oldBank = &id, be
+			if existing, err = decryptSecrets(tenant, enc); err != nil {
+				return core.Fail(ctx, internal(err))
+			}
+		case !isNoRows(err):
+			return core.Fail(ctx, internal(err))
+		}
+	}
+	sec := existing
+	sec.GrossMinor = req.GrossMinor
+	if req.TaxID != nil {
+		sec.TaxID = strings.TrimSpace(*req.TaxID)
+	}
+	if req.PensionID != nil {
+		sec.PensionID = strings.TrimSpace(*req.PensionID)
+	}
+	if req.PFA != nil {
+		sec.PFA = strings.TrimSpace(*req.PFA)
+	}
+	if req.NHFNumber != nil {
+		sec.NHFNumber = strings.TrimSpace(*req.NHFNumber)
+	}
+	if req.RentAnnualMinor != nil {
+		sec.RentAnnualMinor = *req.RentAnnualMinor
+	}
+	bankCode, bankName, accName, last4, bankEnc := oldCode, oldName, oldAccName, oldLast4, oldBank
+	if req.Bank != nil {
+		b := req.Bank
+		if strings.TrimSpace(b.BankCode) != "" {
+			bankCode = strings.TrimSpace(b.BankCode)
+		}
+		if strings.TrimSpace(b.BankName) != "" {
+			bankName = strings.TrimSpace(b.BankName)
+		}
+		if strings.TrimSpace(b.AccountName) != "" {
+			accName = strings.TrimSpace(b.AccountName)
+		}
+		if acct := strings.TrimSpace(b.AccountNumber); acct != "" {
+			if !alnumOnly(acct) || len(acct) < 4 {
+				return core.Fail(ctx, validation("bank.account_number", "must be 4-34 letters or digits"))
+			}
+			enc, err := encryptBank(tenant, labelBank, acct)
+			if err != nil {
+				return core.Fail(ctx, internal(err))
+			}
+			bankEnc = &enc
+			last4 = acct[len(acct)-4:]
+		}
+	}
+	payEnc, err := encryptSecrets(tenant, sec)
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	status := req.Status
+	if status == "" {
+		status = "active"
+	}
+	actorID := actor(ctx).UserID
+	var id uuid.UUID
+	if existingID != nil {
+		id = *existingID
+		_, err = db.ExecContext(ctx, `UPDATE payroll_pay_profiles SET pay_group_id=$3, structure_id=$4, currency=$5, pay_enc=$6, bank_code=$7, bank_name=$8, account_name=$9,
+			account_last4=$10, bank_enc=$11, status=$12, effective_from=$13, updated_by=$14, updated_at=now() WHERE tenant_id=$1 AND id=$2`,
+			tenant, id, groupID, structureID, cur, payEnc, bankCode, bankName, accName, last4, bankEnc, status, eff, actorID)
+	} else {
+		err = db.QueryRowContext(ctx, `INSERT INTO payroll_pay_profiles (tenant_id, employee_id, pay_group_id, structure_id, currency, pay_enc, bank_code, bank_name, account_name,
+			account_last4, bank_enc, status, effective_from, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+			tenant, empID, groupID, structureID, cur, payEnc, bankCode, bankName, accName, last4, bankEnc, status, eff, actorID).Scan(&id)
+	}
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	// the audit diff masks salary and account keys automatically
+	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.profile.upsert", ObjectType: "payroll_pay_profile", ObjectID: id.String(), EntityID: &entityID, Sensitive: true,
+		Before: map[string]any{"salary": existing.GrossMinor}, After: map[string]any{"salary": sec.GrossMinor, "pay_group": groupID.String(), "status": status}})
+	o, err := loadProfile(ctx, empID)
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	if existingID == nil {
+		return core.Created(ctx, o)
+	}
+	return core.OK(ctx, o)
+}
+
+func alnumOnly(s string) bool {
+	if len(s) > 34 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+type revealReq struct {
+	Field string `json:"field" validate:"required,oneof=bank_account tax_id pension_id nhf_number"`
+}
+
+// RevealProfileField handles POST /admin/payroll/profiles/{employee_id}/reveal (audited).
+func RevealProfileField(ctx contractshttp.Context) contractshttp.Response {
+	id, err := pathID(ctx, "employee_id", "Pay profile")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	var req revealReq
+	if err := core.Bind(ctx, &req); err != nil {
+		return core.Fail(ctx, err)
+	}
+	o, err := loadProfile(ctx, id) // applies the entity scope
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	tenant := core.TenantID(ctx)
+	db := dbFor(ctx)
+	var payEnc string
+	var bankEnc *string
+	if err := db.QueryRowContext(ctx, `SELECT pay_enc, bank_enc FROM payroll_pay_profiles WHERE tenant_id=$1 AND id=$2`, tenant, o.ID).Scan(&payEnc, &bankEnc); err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	value := ""
+	switch req.Field {
+	case "bank_account":
+		if bankEnc != nil {
+			v, err := core.Svc().Crypto.DecryptString(tenant, labelBank, *bankEnc)
+			if err != nil {
+				return core.Fail(ctx, internal(err))
+			}
+			value = v
+		}
+	default:
+		sec, err := decryptSecrets(tenant, payEnc)
+		if err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+		switch req.Field {
+		case "tax_id":
+			value = sec.TaxID
+		case "pension_id":
+			value = sec.PensionID
+		case "nhf_number":
+			value = sec.NHFNumber
+		}
+	}
+	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.profile.reveal", ObjectType: "payroll_pay_profile", ObjectID: o.ID.String(), EntityID: &o.EntityID, Sensitive: true,
+		Meta: map[string]any{"field": req.Field}})
+	return core.OK(ctx, map[string]any{"field": req.Field, "value": value})
+}
+
+// ---------- exported read API for other modules (people pay tab) ----------
+
+// PayProfileSummary is the non-secret view of a pay profile other modules may show.
+type PayProfileSummary struct {
+	EmployeeID   uuid.UUID
+	PayGroupName string
+	Currency     string
+	Status       string
+	BankName     string
+	BankLast4    string
+}
+
+// ProfileSummary returns the masked profile of an employee, or (nil, nil) when none exists. It never
+// returns salary or full account numbers: callers needing those must hold payroll:read and use the admin API.
+func ProfileSummary(ctx context.Context, db core.DBTX, employeeID uuid.UUID) (*PayProfileSummary, error) {
+	var s PayProfileSummary
+	err := db.QueryRowContext(ctx, `SELECT p.employee_id, g.name, p.currency, p.status, p.bank_name, p.account_last4
+		FROM payroll_pay_profiles p JOIN payroll_pay_groups g ON g.tenant_id=p.tenant_id AND g.id=p.pay_group_id
+		WHERE p.tenant_id=$1 AND p.employee_id=$2`, core.TenantID(ctx), employeeID).Scan(&s.EmployeeID, &s.PayGroupName, &s.Currency, &s.Status, &s.BankName, &s.BankLast4)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}

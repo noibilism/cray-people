@@ -1,0 +1,49 @@
+# Learning module (`app/modules/learning`)
+
+The LMS: courses with video, document, SCORM-lite and text lessons, validated and scanned content upload served through short lived signed URLs, quizzes graded on the server, assignments by person, department, entity or role fanned out by an idempotent worker, enrolments with resume position, PDF certificates with a public verification endpoint, and the compliance figures behind the heatmap.
+
+## Endpoints versus the contract
+Everything in `docs/API-CONTRACT.md` section "Learning (LMS)" is implemented; that section was rewritten from the code and is authoritative. Additions: `GET /admin/learning/courses/{id}`, `POST /admin/learning/courses/{id}/content` (the contract named it only as "upload content files"), `GET /admin/learning/assignments`, `GET /admin/learning/compliance/expiring`, the public `GET /public/{tenantSlug}/learning/files/{token}` and `GET /public/{tenantSlug}/learning/certificates/{code}`, and `GET /me/learning` carries `certificates` and `stats`.
+
+Guards: `/learning/*` and `/me/*` need a signed in user with an employee record; `/admin/learning/*` use `core.WithPerm(core.Admin(r), "learning:manage")`. Courses are tenant wide; enrolments, stats, compliance and assignments honour the entity scope of the grant (an assignment records the creator's scope and the worker applies it).
+
+## Content upload and serving
+- `POST /admin/learning/courses/{id}/content` (multipart `file`, optional `lesson_id`, `title`). Checks in order: extension allowlist (`.pdf`, `.mp4`, `.webm`, `.zip` for SCORM), magic bytes must match the extension (the client content type is ignored), executables and scripts are refused whatever the name (MZ, ELF, shebang, Mach-O), size limit per kind and the global `UPLOAD_LIMIT_MB`, then the scanner. The built in scanner rejects the EICAR signature, PDFs with active content (`/JavaScript`, `/Launch`, `/EmbeddedFile`, `/OpenAction`, `/RichMedia`) and unsafe SCORM zips (path traversal, absolute paths, executables, no `imsmanifest.xml` or `index.html`, zip bomb limits, symlinks) without extracting them. Set `CLAMAV_ADDR` and every file is also streamed to clamd (INSTREAM); if the scanner is unreachable the upload is refused (fail closed).
+- Storage: `LEARNING_STORAGE_DIR` (default `storage/learning`) at `tenants/{tenant_id}/learning/<random hex>`; the original name is kept in the database only (sanitised). Written to a temp name and renamed; removed again if the database insert fails.
+- Serving: lesson `content_url` is `/api/v1/public/{slug}/learning/files/{token}`. The token is an HMAC (tenant derived key) over tenant, file, user and expiry (15 minutes), verified before any database access and bound to the tenant of the URL. The response uses the content type stored at upload (sniffed, never client supplied), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Content-Disposition` inline for PDF and video and attachment for SCORM, `Cache-Control: private`, and supports single `Range` requests (video seeking). Tampered, expired, foreign tenant and unknown tokens are all 404.
+
+## Quizzes
+One quiz per course; its questions are the bank. Employees never receive `is_correct` (tested on the course payload and the attempt response). `POST /learning/quizzes/{id}/attempt` grades on the server: a question counts only when exactly the correct options were ticked; score is the percentage of questions right; `passed` compares it with the pass mark. Unknown or repeated questions or options are 422. A blank submission is a failed attempt (`passed:false`, score 0) that does not count toward the cooldown. A submission with answers needs every lesson completed first (409). After `max_failures` (3) consecutive failed attempts the person waits `cooldown_minutes` (15): 429 with `Retry-After`. Attempts are allowed after completion (they do not change the certificate). The enrolment row is locked during the attempt so concurrent attempts run one at a time.
+
+## Completion and certificates
+Lessons and the quiz are equal steps of progress. When every lesson is complete and the quiz is passed (or there is no quiz) the enrolment completes in the same transaction: `completed_at`, `expires_at` (`certificate_months`), a certificate (`CP-XXXX-XXXX-XXXX`, 60 random bits from an alphabet without look alike characters, unique) and the `course.completed` event. `GET /me/certificates/{id}` returns a one page PDF (own certificates only, 404 otherwise, `attachment`, `nosniff`). `GET /public/{slug}/learning/certificates/{code}` needs no sign in, is rate limited (30 per minute per address on top of the platform limit), answers 404 for anything unknown or malformed, and returns only `valid|expired|revoked`, the masked holder name (first name and last initial), the course and the dates. An expired completion shows as `expired` (renewal due) and `POST .../enrol` or any progress call starts a fresh cycle with a new certificate.
+
+## Assignments and fan-out
+`POST /admin/learning/assignments` validates, stores a `pending` job and returns 202. The target is `target_id` or an exact `target_name`. The worker (`StartWorker`, started from `Register` unless `APP_ENV=test`, kicked 0.5 s after each assignment and sweeping all tenants every minute) claims jobs with `FOR UPDATE SKIP LOCKED`, creates enrolments in chunks of 200 (one transaction per chunk), emits `course.assigned` and notifies people. Idempotent: enrolments are keyed (course, employee) with `ON CONFLICT DO UPDATE` (mandatory sticks, the earlier due date wins), events carry the key `assign:{assignment}:{employee}`, a crashed `running` job is reclaimed after 10 minutes, up to 3 attempts, and tests run it three ways at once. Departments include their sub departments; only active, on leave and notice employees are enrolled.
+
+## Compliance
+A mandatory enrolment is compliant when completed and not expired. `GET /admin/learning/compliance` returns the overall percentage, per course figures (assigned, completion percentage, overdue) and the heatmap `{rows (departments), cols (the 12 mandatory courses with most people), values (percent, -1 where nobody is assigned)}`, plus the next expiring certifications; `/compliance/expiring?days=` pages the full list.
+
+## Tables (migration 550)
+`learn_courses`, `learn_files`, `learn_lessons`, `learn_quizzes`, `learn_questions`, `learn_options`, `learn_assignments` (also the job queue), `learn_enrolments`, `learn_lesson_progress`, `learn_attempts`, `learn_certificates`. Forced RLS, composite tenant foreign keys, indexes for the list, compliance and expiry queries.
+
+## Events
+Emits `course.assigned` (`course_id`, `employee_id`, `due_date`) and `course.completed` (`course_id`, `employee_id`), both idempotent. Consumes none.
+
+## Exported API (`api.go`)
+`Search(ctx, db, q, limit) ([]SearchHit, error)` for the global search (published courses by title, description or category; tenant isolation by RLS), plus `RunFanOut`, `RunFanOutTenant`, `FanOut` and `StartWorker`.
+
+## Seeds (order 550)
+40 published courses (10 mandatory: AML/CFT, data protection, information security, PCI DSS, code of conduct, anti-bribery, fraud, KYC, health and safety, sanctions; onboarding, leadership, skills, finance and wellbeing courses), each with 2 to 4 text lessons and a quiz whose first option is correct (the QA suite answers the first option). Three years of enrolments and completions for every employee from hashes of employee number and course: mandatory compliance is about 82 percent (valid completions over mandatory enrolments), a share of completions has lapsed (certificates last 12 or 24 months), some work is in progress or overdue. The eight demo personas have completed no mandatory course. About 3,000 certificates with unique codes. Idempotent (skipped when the first course exists), about a second.
+
+## Deviations and known gaps
+- Lessons of kind `video`, `document` and `scorm` come from uploads; the API creates `text` lessons from JSON. A quiz is a course level step, not a lesson in the list. SCORM-lite means the package is validated and served as a download; there is no SCORM runtime or tracking of package internals (the learner marks the lesson complete).
+- Upload size is bounded by `UPLOAD_LIMIT_MB` (default 25) because core caps multipart bodies globally and the file is read into memory; the UI limits (MP4 2 GB, SCORM 500 MB) need a streaming upload helper in core (`docs/CORE-REQUESTS.md`). There is no chunked or resumable upload and no transcoding.
+- Files live on the local filesystem; there is no object store.
+- The quiz bank has no random draw per attempt and no option shuffling.
+- Certificate expiry reminders and overdue reminders are not sent (no scheduler in core); `expiring` and the compliance payload show them.
+- Entity scoped admins are covered by the shared scope helper but the test suite exercises group scope only.
+- `X-DB-Query-Count` is not emitted by core, so the query count assertions log and skip.
+
+## Tests
+`go test -race -cover ./app/modules/learning/`: unit tests for grading, cooldown, progress, expiry, codes, tokens, upload validation, package checks, scanner, range parsing and clamd fail closed behaviour; integration tests for the seeded data and compliance level, course admin lifecycle and validation (401, 403, mass assignment, cross tenant 404), upload abuse (executables, mismatched content, EICAR, active PDF, bad packages, size, traversal names) and signed URLs (headers, range, tamper, expiry, foreign tenant), the learner journey (auto enrol, resume, quiz gating, cooldown, answers never exposed, certificate once, PDF ownership, public verify and rate limit), renewal after expiry, fan-out by department, person, entity and role (async, idempotent, concurrent), the worker sweep and stuck job recovery, course patch rules, compliance, expiring, stats, search isolation, catalogue pagination and filters.

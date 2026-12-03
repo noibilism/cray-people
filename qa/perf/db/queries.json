@@ -1,0 +1,23 @@
+{
+  "_comment": "Named list queries to EXPLAIN. Placeholders: :tenant (uuid of tenant 'cray'). Table/column names are best-guess from ARCHITECTURE; a missing relation is reported as SKIP, not FAIL. Edit/extend as modules land. `max_seq_rows`: flag a Seq Scan when the planner row estimate on the scanned table exceeds it.",
+  "max_seq_rows": 1000,
+  "queries": [
+    { "name": "people.list.default_sort", "sql": "select * from employees where tenant_id=':tenant' order by created_at desc, id limit 25" },
+    { "name": "people.search.name", "sql": "select id from employees where tenant_id=':tenant' and (lower(last_name) like 'ade%' or lower(first_name) like 'ade%') limit 25" },
+    { "name": "people.filter.entity_status", "sql": "select id from employees where tenant_id=':tenant' and status='active' order by id limit 25" },
+    { "name": "directory.search", "sql": "select id from employees where tenant_id=':tenant' and lower(last_name) like 'oka%' order by last_name limit 25" },
+    { "name": "payslips.me", "sql": "select * from payslips where tenant_id=':tenant' order by period desc limit 25" },
+    { "name": "payroll.runs.history", "sql": "select * from payroll_runs where tenant_id=':tenant' order by created_at desc limit 25" },
+    { "name": "payroll.run.lines", "sql": "select * from payroll_lines where tenant_id=':tenant' order by id limit 100" },
+    { "name": "expenses.me.list", "sql": "select * from expense_claims where tenant_id=':tenant' order by created_at desc limit 25" },
+    { "name": "expenses.admin.queue", "sql": "select * from expense_claims where tenant_id=':tenant' and status='submitted' order by created_at limit 25" },
+    { "name": "audit.page", "sql": "select * from audit_log where tenant_id=':tenant' order by created_at desc limit 50" },
+    { "name": "audit.filter.actor", "sql": "select * from audit_log where tenant_id=':tenant' and action like 'login%' order by created_at desc limit 50" },
+    { "name": "leave.requests.team", "sql": "select * from leave_requests where tenant_id=':tenant' and status='pending' order by created_at limit 25" },
+    { "name": "applications.by_stage", "sql": "select * from applications where tenant_id=':tenant' order by created_at desc limit 50" },
+    { "name": "enrolments.by_employee", "sql": "select * from course_enrolments where tenant_id=':tenant' order by id limit 50" },
+    { "name": "devices.list", "sql": "select * from assets where tenant_id=':tenant' order by id limit 50" },
+    { "name": "provisioning.activity", "sql": "select * from provisioning_log where tenant_id=':tenant' order by created_at desc limit 50" },
+    { "name": "notifications.me", "sql": "select * from notifications where tenant_id=':tenant' order by created_at desc limit 20" }
+  ]
+}

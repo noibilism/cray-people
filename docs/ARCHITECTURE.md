@@ -123,3 +123,9 @@ All ledgers are managed by **LedgerTrack** (`github.com/noibilism/ledgertrack`, 
 - Mapping: one LedgerTrack ledger per entity, named `t-{tenant_slug}-e-{entity_code}`; assets carry currency and precision (`NGN/2`, `USD/2`); each posting set is balanced; the outbox `idempotency_key` is sent as the ledger's idempotency key; journal and transaction ids are stored back on the payroll run, expense or payout.
 - Account naming (draft): `payroll:expense:{pay_group}`, `payroll:payable:net`, `payroll:payable:paye`, `payroll:payable:pension`, `employees:{employee_id}:wallet` (when wallet payouts exist), `expenses:reimbursable`, `entity:cash:{bank}`. Final chart agreed when the ledger work starts.
 - Not in scope for v1: building ledger UIs, multi-currency conversion postings, wallet-native flows. In scope for v1: the interface, outbox table, adapter skeleton with contract tests against a fake server, and config.
+
+## 12. QA hooks required from the backend
+- When `APP_ENV != production`, every API response carries `X-DB-Query-Count: <n>` (queries executed for that request) so the N+1 checker in `qa/perf` can assert exact counts. Never emitted in production.
+- `token_delivery: "body"` may be requested on login in non-production for test Bearer tokens; production uses httpOnly cookies only.
+- Fixed dev TOTP secret is `SEED_TOTP_SECRET` in `.env.example`; seeds refuse to run in production.
+- gosec, govulncheck and gitleaks run via `qa/security/static.sh`; the first run showed 10 gosec HIGH and govulncheck failures that must be triaged and fixed before the security gate.

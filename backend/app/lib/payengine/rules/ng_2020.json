@@ -1,0 +1,28 @@
+{
+  "country": "NG",
+  "currency": "NGN",
+  "version": "ng-2020-mock",
+  "effective_from": "2020-01-01",
+  "mock": true,
+  "label": "MOCK Nigeria PAYE (PITA as amended 2011) - simplified, not legal or tax advice",
+  "notes": "Consolidated relief allowance = higher of N200,000 or 1% of gross, plus 20% of gross. Pension 8% employee / 10% employer on basic+housing+transport (pensionable). NHF 2.5% of basic. NSITF 1% and ITF 1% of gross are employer-only.",
+  "tax": {
+    "name": "PAYE",
+    "bands": [
+      {"up_to_annual": 30000000, "rate_bp": 700},
+      {"up_to_annual": 60000000, "rate_bp": 1100},
+      {"up_to_annual": 110000000, "rate_bp": 1500},
+      {"up_to_annual": 160000000, "rate_bp": 1900},
+      {"up_to_annual": 320000000, "rate_bp": 2100},
+      {"rate_bp": 2400}
+    ],
+    "consolidated_relief": {"fixed_annual": 20000000, "gross_pct_bp": 100, "extra_gross_pct_bp": 2000}
+  },
+  "contributions": [
+    {"code": "PENSION_EE", "label": "Pension (employee 8%)", "party": "employee", "category": "pension", "base": "pensionable", "rate_bp": 800, "deductible": true, "overridable": true, "min_rate_bp": 800},
+    {"code": "PENSION_ER", "label": "Pension (employer 10%)", "party": "employer", "category": "pension", "base": "pensionable", "rate_bp": 1000, "overridable": true, "min_rate_bp": 1000},
+    {"code": "NHF", "label": "National Housing Fund (2.5% of basic)", "party": "employee", "category": "housing", "base": "basic", "rate_bp": 250, "deductible": true},
+    {"code": "NSITF", "label": "NSITF (1% of gross)", "party": "employer", "category": "insurance", "base": "gross", "rate_bp": 100},
+    {"code": "ITF", "label": "ITF (1% of gross)", "party": "employer", "category": "levy", "base": "gross", "rate_bp": 100}
+  ]
+}

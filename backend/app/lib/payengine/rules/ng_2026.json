@@ -1,0 +1,28 @@
+{
+  "country": "NG",
+  "currency": "NGN",
+  "version": "ng-2026-mock",
+  "effective_from": "2026-01-01",
+  "mock": true,
+  "label": "MOCK Nigeria PAYE (Nigeria Tax Act 2025 style) - simplified, not legal or tax advice",
+  "notes": "No consolidated relief. First N800,000 at 0%, then 15/18/21/23/25%. Rent relief 20% of rent paid, capped at N500,000. Pension and NHF remain deductible.",
+  "tax": {
+    "name": "PAYE",
+    "bands": [
+      {"up_to_annual": 80000000, "rate_bp": 0},
+      {"up_to_annual": 300000000, "rate_bp": 1500},
+      {"up_to_annual": 1200000000, "rate_bp": 1800},
+      {"up_to_annual": 2500000000, "rate_bp": 2100},
+      {"up_to_annual": 5000000000, "rate_bp": 2300},
+      {"rate_bp": 2500}
+    ],
+    "rent_relief": {"pct_bp": 2000, "cap_annual": 50000000}
+  },
+  "contributions": [
+    {"code": "PENSION_EE", "label": "Pension (employee 8%)", "party": "employee", "category": "pension", "base": "pensionable", "rate_bp": 800, "deductible": true, "overridable": true, "min_rate_bp": 800},
+    {"code": "PENSION_ER", "label": "Pension (employer 10%)", "party": "employer", "category": "pension", "base": "pensionable", "rate_bp": 1000, "overridable": true, "min_rate_bp": 1000},
+    {"code": "NHF", "label": "National Housing Fund (2.5% of basic)", "party": "employee", "category": "housing", "base": "basic", "rate_bp": 250, "deductible": true},
+    {"code": "NSITF", "label": "NSITF (1% of gross)", "party": "employer", "category": "insurance", "base": "gross", "rate_bp": 100},
+    {"code": "ITF", "label": "ITF (1% of gross)", "party": "employer", "category": "levy", "base": "gross", "rate_bp": 100}
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "country": "CA",
+  "currency": "CAD",
+  "version": "ca-2025-mock",
+  "effective_from": "2025-01-01",
+  "mock": true,
+  "label": "MOCK Canada CPP, EI and federal income tax only - simplified, not legal or tax advice",
+  "notes": "Federal bands 15% to 57,375, 20.5% to 114,750, 26% to 177,882, 29% to 253,414, 33% above. Credits at 15%: basic personal amount 16,129 and employee CPP and EI. CPP 5.95% between the 3,500 exemption and the 71,300 YMPE; CPP2 4% between 71,300 and 81,200. EI 1.64% to 65,700 insurable, employer 2.30% (1.4x). No provincial tax, no year-to-date true-up.",
+  "tax": {
+    "name": "Federal income tax",
+    "bands": [
+      {"up_to_annual": 5737500, "rate_bp": 1500},
+      {"up_to_annual": 11475000, "rate_bp": 2050},
+      {"up_to_annual": 17788200, "rate_bp": 2600},
+      {"up_to_annual": 25341400, "rate_bp": 2900},
+      {"rate_bp": 3300}
+    ],
+    "credits": [
+      {"code": "BPA", "label": "Basic personal amount credit", "kind": "base_at_rate", "amount_annual": 1612900, "rate_bp": 1500},
+      {"code": "CPP_EI_CREDIT", "label": "CPP/EI contribution credit", "kind": "contrib_at_rate", "rate_bp": 1500, "codes": ["CPP_EE", "CPP2_EE", "EI_EE"]}
+    ]
+  },
+  "contributions": [
+    {"code": "CPP_EE", "label": "CPP (employee)", "party": "employee", "category": "pension", "base": "gross", "rate_bp": 595, "base_floor_annual": 350000, "base_cap_annual": 7130000},
+    {"code": "CPP2_EE", "label": "CPP2 (employee)", "party": "employee", "category": "pension", "tier": "2", "base": "gross", "rate_bp": 400, "base_floor_annual": 7130000, "base_cap_annual": 8120000},
+    {"code": "EI_EE", "label": "EI (employee)", "party": "employee", "category": "insurance", "base": "gross", "rate_bp": 164, "base_cap_annual": 6570000},
+    {"code": "CPP_ER", "label": "CPP (employer)", "party": "employer", "category": "pension", "base": "gross", "rate_bp": 595, "base_floor_annual": 350000, "base_cap_annual": 7130000},
+    {"code": "CPP2_ER", "label": "CPP2 (employer)", "party": "employer", "category": "pension", "tier": "2", "base": "gross", "rate_bp": 400, "base_floor_annual": 7130000, "base_cap_annual": 8120000},
+    {"code": "EI_ER", "label": "EI (employer 1.4x)", "party": "employer", "category": "insurance", "base": "gross", "rate_bp": 230, "base_cap_annual": 6570000}
+  ]
+}

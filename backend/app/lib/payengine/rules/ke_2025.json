@@ -1,0 +1,31 @@
+{
+  "country": "KE",
+  "currency": "KES",
+  "version": "ke-2025-mock",
+  "effective_from": "2025-01-01",
+  "mock": true,
+  "label": "MOCK Kenya PAYE, NSSF, SHIF, Housing Levy - simplified, not legal or tax advice",
+  "notes": "Monthly bands: first KES 24,000 at 10%, next 8,333 at 25%, up to 500,000 at 30%, up to 800,000 at 32.5%, above at 35% (stored annualised). Personal relief KES 2,400 per month. NSSF 6% tier I up to 8,000 and tier II from 8,000 to 72,000 (employee and employer). SHIF 2.75% of gross, minimum KES 300. Housing levy 1.5% employee and employer. NSSF, SHIF and the levy are deductible.",
+  "tax": {
+    "name": "PAYE",
+    "bands": [
+      {"up_to_annual": 28800000, "rate_bp": 1000},
+      {"up_to_annual": 38799600, "rate_bp": 2500},
+      {"up_to_annual": 600000000, "rate_bp": 3000},
+      {"up_to_annual": 960000000, "rate_bp": 3250},
+      {"rate_bp": 3500}
+    ],
+    "credits": [
+      {"code": "PERSONAL_RELIEF", "label": "Personal relief", "kind": "flat", "amount_annual": 2880000}
+    ]
+  },
+  "contributions": [
+    {"code": "NSSF_T1_EE", "label": "NSSF Tier I (employee)", "party": "employee", "category": "pension", "tier": "1", "base": "gross", "rate_bp": 600, "base_cap_annual": 9600000, "deductible": true},
+    {"code": "NSSF_T2_EE", "label": "NSSF Tier II (employee)", "party": "employee", "category": "pension", "tier": "2", "base": "gross", "rate_bp": 600, "base_floor_annual": 9600000, "base_cap_annual": 86400000, "deductible": true},
+    {"code": "NSSF_T1_ER", "label": "NSSF Tier I (employer)", "party": "employer", "category": "pension", "tier": "1", "base": "gross", "rate_bp": 600, "base_cap_annual": 9600000},
+    {"code": "NSSF_T2_ER", "label": "NSSF Tier II (employer)", "party": "employer", "category": "pension", "tier": "2", "base": "gross", "rate_bp": 600, "base_floor_annual": 9600000, "base_cap_annual": 86400000},
+    {"code": "SHIF", "label": "SHIF (2.75% of gross)", "party": "employee", "category": "insurance", "base": "gross", "rate_bp": 275, "min_amount": 30000, "deductible": true},
+    {"code": "AHL_EE", "label": "Affordable Housing Levy (employee 1.5%)", "party": "employee", "category": "housing", "base": "gross", "rate_bp": 150, "deductible": true},
+    {"code": "AHL_ER", "label": "Affordable Housing Levy (employer 1.5%)", "party": "employer", "category": "housing", "base": "gross", "rate_bp": 150}
+  ]
+}

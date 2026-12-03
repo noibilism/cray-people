@@ -1,0 +1,6 @@
+title = "cray-people gitleaks"
+[extend]
+useDefault = true
+[allowlist]
+description = "Dependencies, build output, and documented dev-only fixtures (ARCHITECTURE section 10: fixed TOTP secret and demo password in .env.example)."
+paths = ['''node_modules/''', '''\.next/''', '''qa/\.tools/''', '''qa/reports/''', '''backend/\.env\.example''', '''docs/''', '''package-lock\.json$''', '''go\.sum$''']

@@ -1,0 +1,13 @@
+# Cross-module rules
+
+Modules are built in parallel in isolation. These rules keep them composable.
+
+1. **No writes to another module's tables.** Ever. Use domain events (`core.Emit` / `core.Subscribe`, see `backend/app/core/events.go` for the event catalogue and payload keys) or, for reads, the allowed read-only joins below.
+2. **Allowed read-only joins** on other modules' tables, for names and filtering only: `employees` (id, entity_id, employee_number, first_name, last_name, work_email, department_id, grade_id, location_id, manager_id, user_id, job_title, status, start_date, end_date, country, pay_currency), `entities`, `departments`, `grades`, `locations`, `cost_centres`, `users` (id, email, name, employee_id). Anything else, ask via an event or a small exported read function in the owning module's package (`app/modules/<m>/api.go`), added by the owner and documented in `docs/modules/<m>.md`. If the owner has not delivered it yet, define the interface you need in your own package and wire later; list it in your module doc under "Needs from other modules".
+3. **Foreign keys to employees** use `FOREIGN KEY (tenant_id, employee_id) REFERENCES employees (tenant_id, id)`. The employees table is created by migration `100_people_employees.sql` (already in the repo, foundation seed gives 268 Cray employees across 6 entities, 12 Acme employees, demo users linked via `users.employee_id`).
+4. **Events**: emit after the state change inside the same transaction with `core.Emit`; subscribe in your module's `New()` with `core.Subscribe`. Handlers run in the emitter's transaction: keep them fast, idempotent and tenant-safe, never call the network inside them (enqueue instead via `domain_events` status polling or the queue). Catalogue is in `events.go`; add new event names to the comment there only through `docs/CORE-REQUESTS.md`.
+5. **Ledger**: payroll, expenses and payouts never call LedgerTrack directly. They write balanced journals to `ledger_outbox` (owned by payroll) through `payroll`'s exported `PostJournal(ctx, db, entityID, journal)`; until the payroll module delivers it, emit `ledger.journal.requested` events instead.
+6. **Currency**: no hard-coded currency; take it from entity/pay profile. Totals are per currency.
+7. **Permissions**: each module registers any extra permission through `core.PermissionProvider`; do not edit core's catalogue.
+8. **IDs in URLs** are UUIDs; any lookup by id also filters by the caller's tenant (RLS) and by scope (self/team/entity/group) in the repo layer.
+9. **Search** (`/search`) is owned by the content module and calls exported search functions from `people`, `learning` and content; those modules expose `Search(ctx, db, q, limit) []SearchHit` in `api.go`.

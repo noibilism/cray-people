@@ -1,0 +1,26 @@
+{
+  "country": "GH",
+  "currency": "GHS",
+  "version": "gh-2024-mock",
+  "effective_from": "2024-01-01",
+  "mock": true,
+  "label": "MOCK Ghana PAYE and SSNIT - simplified, not legal or tax advice",
+  "notes": "Monthly bands GHS 490 at 0%, next 110 at 5%, 130 at 10%, 3,166.67 at 17.5%, 16,000 at 25%, 30,520 at 30%, above at 35% (stored annualised). SSNIT 18.5% of basic: employee 5.5% (tier 1), employer 13% split tier 1 (8%) and tier 2 (5%). Employee SSNIT is deductible.",
+  "tax": {
+    "name": "PAYE",
+    "bands": [
+      {"up_to_annual": 588000, "rate_bp": 0},
+      {"up_to_annual": 720000, "rate_bp": 500},
+      {"up_to_annual": 876000, "rate_bp": 1000},
+      {"up_to_annual": 4676000, "rate_bp": 1750},
+      {"up_to_annual": 23876000, "rate_bp": 2500},
+      {"up_to_annual": 60500000, "rate_bp": 3000},
+      {"rate_bp": 3500}
+    ]
+  },
+  "contributions": [
+    {"code": "SSNIT_T1_EE", "label": "SSNIT Tier 1 (employee 5.5%)", "party": "employee", "category": "pension", "tier": "1", "base": "basic", "rate_bp": 550, "deductible": true},
+    {"code": "SSNIT_T1_ER", "label": "SSNIT Tier 1 (employer 8%)", "party": "employer", "category": "pension", "tier": "1", "base": "basic", "rate_bp": 800},
+    {"code": "SSNIT_T2_ER", "label": "SSNIT Tier 2 (employer 5%)", "party": "employer", "category": "pension", "tier": "2", "base": "basic", "rate_bp": 500}
+  ]
+}
