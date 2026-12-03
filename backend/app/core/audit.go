@@ -262,41 +262,69 @@ func (a *AuditService) Record(ctx context.Context, ev AuditEvent) error {
 		st.tx.mu.Unlock()
 	}
 	if inTx {
-		return a.insert(ctx, DBFor(ctx), ev, string(payload))
+		// Begin the transaction now (an audited write always has one) and write the row just before COMMIT: the chain
+		// lock then covers only the insert and the commit instead of every statement the handler runs afterwards,
+		// which serialised all audited requests of a tenant (login, report runs, exports, payroll views).
+		if _, err := st.tx.ensure(); err != nil {
+			return err
+		}
+		pl := string(payload)
+		st.tx.deferToCommit(func(c context.Context, db DBTX) error { return a.insert(c, db, ev, pl) })
+		return nil
 	}
 	return WithTx(context.WithoutCancel(ctx), TxOptions{TenantID: ev.TenantID, Realm: RealmTenant}, func(c context.Context, db DBTX) error {
 		return a.insert(c, db, ev, string(payload))
 	})
 }
 
+// insert appends one event to the tenant's chain. The chain head is read without a lock and the row is inserted with
+// ON CONFLICT (tenant_id, seq) DO NOTHING: the unique constraint is the serialisation point, so two writers that read the same
+// head cannot both win (the loser's insert waits for the winner to commit, affects no row, and re-reads the head).
+// This keeps the contended window to the INSERT and the COMMIT. The old scheme took a per-tenant advisory lock first and held it
+// across three client round trips plus the commit; whenever the API process was descheduled between those statements (GC, a
+// burst of argon2 hashes) every audited request of the tenant queued behind it and pinned a pooled connection while waiting.
+// After eight lost races the writer falls back to the advisory lock so it cannot starve.
 func (a *AuditService) insert(ctx context.Context, db DBTX, ev AuditEvent, payload string) error {
-	if _, err := db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('audit:' || $1::text, 0))`, ev.TenantID); err != nil {
-		return err
+	const maxAttempts = 24
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt >= 8 {
+			if _, err := db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('audit:' || $1::text, 0))`, ev.TenantID); err != nil {
+				return err
+			}
+		}
+		var seq int64
+		prev := genesisHash
+		err := db.QueryRowContext(ctx, `SELECT seq, hash FROM audit_log WHERE tenant_id = $1 ORDER BY seq DESC LIMIT 1`, ev.TenantID).Scan(&seq, &prev)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		row := auditRow{
+			ID: newUUID(), TenantID: ev.TenantID, Seq: seq + 1, OccurredAt: time.Now().UTC().Truncate(time.Microsecond),
+			ActorType: ev.ActorType, ActorLabel: ev.ActorLabel, Action: ev.Action, ObjectType: ev.ObjectType, ObjectID: ev.ObjectID,
+			IP: ev.IP, UserAgent: ev.UserAgent, Result: ev.Result, Sensitive: ev.Sensitive, RequestID: ev.RequestID, Payload: payload, PrevHash: prev,
+		}
+		if ev.ActorID != uuid.Nil {
+			row.ActorID = uuid.NullUUID{UUID: ev.ActorID, Valid: true}
+		}
+		if ev.EntityID != nil && *ev.EntityID != uuid.Nil {
+			row.EntityID = uuid.NullUUID{UUID: *ev.EntityID, Valid: true}
+		}
+		row.Hash = row.compute(prev)
+		res, err := db.ExecContext(ctx, `INSERT INTO audit_log (id, tenant_id, seq, occurred_at, actor_type, actor_id, actor_label, action, object_type, object_id,
+			entity_id, ip, user_agent, result, sensitive, request_id, payload, prev_hash, hash)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+			ON CONFLICT (tenant_id, seq) DO NOTHING`,
+			row.ID, row.TenantID, row.Seq, row.OccurredAt, row.ActorType, row.ActorID, row.ActorLabel, row.Action, row.ObjectType, row.ObjectID,
+			row.EntityID, row.IP, row.UserAgent, row.Result, row.Sensitive, row.RequestID, row.Payload, row.PrevHash, row.Hash)
+		if err != nil {
+			return err
+		}
+		if n, rerr := res.RowsAffected(); rerr != nil || n == 1 {
+			return rerr
+		}
+		// lost the race for this sequence number: re-read the head and try again
 	}
-	var seq int64
-	prev := genesisHash
-	err := db.QueryRowContext(ctx, `SELECT seq, hash FROM audit_log WHERE tenant_id = $1 ORDER BY seq DESC LIMIT 1`, ev.TenantID).Scan(&seq, &prev)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	row := auditRow{
-		ID: newUUID(), TenantID: ev.TenantID, Seq: seq + 1, OccurredAt: time.Now().UTC().Truncate(time.Microsecond),
-		ActorType: ev.ActorType, ActorLabel: ev.ActorLabel, Action: ev.Action, ObjectType: ev.ObjectType, ObjectID: ev.ObjectID,
-		IP: ev.IP, UserAgent: ev.UserAgent, Result: ev.Result, Sensitive: ev.Sensitive, RequestID: ev.RequestID, Payload: payload, PrevHash: prev,
-	}
-	if ev.ActorID != uuid.Nil {
-		row.ActorID = uuid.NullUUID{UUID: ev.ActorID, Valid: true}
-	}
-	if ev.EntityID != nil && *ev.EntityID != uuid.Nil {
-		row.EntityID = uuid.NullUUID{UUID: *ev.EntityID, Valid: true}
-	}
-	row.Hash = row.compute(prev)
-	_, err = db.ExecContext(ctx, `INSERT INTO audit_log (id, tenant_id, seq, occurred_at, actor_type, actor_id, actor_label, action, object_type, object_id,
-		entity_id, ip, user_agent, result, sensitive, request_id, payload, prev_hash, hash)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
-		row.ID, row.TenantID, row.Seq, row.OccurredAt, row.ActorType, row.ActorID, row.ActorLabel, row.Action, row.ObjectType, row.ObjectID,
-		row.EntityID, row.IP, row.UserAgent, row.Result, row.Sensitive, row.RequestID, row.Payload, row.PrevHash, row.Hash)
-	return err
+	return errors.New("audit: could not append to the chain after repeated conflicts")
 }
 
 // VerifyResult is the outcome of a chain verification.

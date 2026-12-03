@@ -34,8 +34,23 @@ export class LoginPage {
   }
   async mfa(key: PersonaKey, code?: string) {
     await expect(this.page.getByTestId('field-mfa-code')).toBeVisible();
-    await this.page.getByTestId('field-mfa-code').fill(code ?? (await freshCode(PERSONAS[key].email)));
+    const field = this.page.getByTestId('field-mfa-code');
+    await field.fill(code ?? (await freshCode(PERSONAS[key].email)));
     await this.page.getByTestId('btn-mfa-verify').click();
+    if (code === undefined) {
+      // The server may remember a step this process never used (previous run, restart). Replay protection stays on:
+      // when the first code is refused, wait for the next TOTP step and submit once more.
+      const refused = this.page.getByTestId('form-error').filter({ hasText: /not correct|expired/i });
+      const shell = this.page.getByTestId('user-menu');
+      const outcome = await Promise.race([
+        refused.waitFor({ state: 'visible', timeout: 8_000 }).then(() => 'refused' as const).catch(() => 'pending' as const),
+        shell.waitFor({ state: 'visible', timeout: 8_000 }).then(() => 'ok' as const).catch(() => 'pending' as const),
+      ]);
+      if (outcome === 'refused') {
+        await field.fill(await freshCode(PERSONAS[key].email));
+        await this.page.getByTestId('btn-mfa-verify').click();
+      }
+    }
   }
   async error(): Promise<Locator> {
     return this.page.getByTestId('form-error');

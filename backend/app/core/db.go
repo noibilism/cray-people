@@ -224,6 +224,17 @@ type txState struct {
 	beginErr error
 	base     context.Context
 	queries  atomic.Int64 // statements issued, for X-DB-Query-Count in non-production
+	// deferred run just before COMMIT, inside the same transaction. The audit chain uses this so its per-tenant
+	// advisory lock is held for the insert and the commit only, not for the rest of the handler.
+	deferred []func(ctx context.Context, db DBTX) error
+}
+
+// deferToCommit queues fn to run inside the transaction right before it commits. The caller must have begun the
+// transaction (ensure) so the hook always has one to run in.
+func (t *txState) deferToCommit(fn func(ctx context.Context, db DBTX) error) {
+	t.mu.Lock()
+	t.deferred = append(t.deferred, fn)
+	t.mu.Unlock()
 }
 
 func (t *txState) ensure() (*sql.Tx, error) {
@@ -282,8 +293,16 @@ func (t *txState) finish(commit bool) error {
 		return nil
 	}
 	if commit {
+		for _, fn := range t.deferred {
+			if err := fn(t.base, t.tx); err != nil {
+				_ = t.tx.Rollback()
+				return err
+			}
+		}
+		t.deferred = nil
 		return t.tx.Commit()
 	}
+	t.deferred = nil
 	return t.tx.Rollback()
 }
 

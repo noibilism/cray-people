@@ -20,10 +20,10 @@ const psql = (sql) => execFileSync('psql', [url, '-q', '-At', '-c', sql], { enco
 const ENDPOINTS = [
   ['hr', '/admin/people'], ['hr', '/admin/change-requests'], ['hr', '/admin/leave/requests'], ['finance', '/admin/payroll/runs'], ['finance', '/admin/expenses'],
   ['hr', '/admin/recruitment/applications'], ['hr', '/admin/recruitment/vacancies'], ['hr', '/admin/audit'], ['hr', '/admin/users'], ['hr', '/admin/onboarding'],
-  ['hr', '/admin/surveys'], ['hr', '/admin/learning/courses'], ['hr', '/admin/assets'], ['hr', '/admin/integrations/activity'], ['hr', '/admin/benefits/enrolments'],
+  ['hr', '/admin/surveys'], ['hr', '/admin/learning/courses'], ['it', '/admin/assets'], ['it', '/admin/integrations/activity'], ['hr', '/admin/reports/audit'], ['finance', '/admin/expenses/history'], ['hr', '/admin/leave/requests'], ['hr', '/admin/benefits/enrolments'],
   ['employee', '/directory'], ['employee', '/me/payslips'], ['employee', '/me/expenses'], ['employee', '/me/leave/requests'], ['employee', '/me/notifications'], ['employee', '/policies'], ['employee', '/learning/catalogue'], ['manager', '/team'], ['manager', '/team/leave/requests'],
 ];
-const PERSONAS = { hr: 'amina.okafor@cray.test', finance: 'ngozi.amadi@cray.test', employee: 'tunde.bello@cray.test', manager: 'kwame.mensah@cray.test' };
+const PERSONAS = { hr: 'amina.okafor@cray.test', finance: 'ngozi.amadi@cray.test', employee: 'tunde.bello@cray.test', manager: 'kwame.mensah@cray.test', it: 'chidi.eze@cray.test' };
 
 async function login(email) {
   const { authenticator } = require('otplib');

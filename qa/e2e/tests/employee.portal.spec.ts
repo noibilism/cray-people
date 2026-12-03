@@ -1,6 +1,7 @@
 import { test, expect } from '../support/fixtures';
 import { DataList, open } from '../support/pages';
 import { watchHealth } from '../support/helpers';
+import { uniq } from '../support/env';
 
 // Every employee route in the web route map must load cleanly for an employee.
 const EMPLOYEE_ROUTES = ['/', '/directory', '/policies', '/learning', '/profile', '/time-off', '/payslips', '/benefits', '/expenses', '/devices', '/performance', '/onboarding', '/news'];
@@ -38,9 +39,10 @@ test.describe('employee portal: route map', () => {
     const before = Number((await item.getByTestId('reaction-count').innerText()) || '0');
     await item.getByTestId('btn-react').click();
     await expect(item.getByTestId('reaction-count')).not.toHaveText(String(before));
-    await item.getByTestId('field-comment').fill('QA comment');
+    const text = `QA comment ${uniq()}`; // unique: comments from earlier runs on the same database stay in the feed
+    await item.getByTestId('field-comment').fill(text);
     await item.getByTestId('btn-comment').click();
-    await expect(item.getByTestId('comment').filter({ hasText: 'QA comment' })).toBeVisible();
+    await expect(item.getByTestId('comment').filter({ hasText: text })).toBeVisible();
   });
 
   test('global search is tenant scoped and returns people, policies, courses and news', async ({ as }) => {

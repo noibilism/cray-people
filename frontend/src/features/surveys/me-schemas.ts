@@ -7,6 +7,7 @@ export const surveyListItemSchema = z
     description: z.string().nullish(),
     anonymous: z.boolean().nullish(),
     responded: z.boolean().nullish(),
+    answered: z.boolean().nullish(), // the API field; `responded` is the older mock shape
     status: z.string().nullish(),
     question_count: z.coerce.number().nullish(),
     questions_count: z.coerce.number().nullish(),
@@ -18,7 +19,7 @@ export const surveyListItemSchema = z
     title: s.title,
     description: s.description ?? null,
     anonymous: s.anonymous ?? false,
-    responded: s.responded ?? s.status?.toLowerCase() === 'completed',
+    responded: s.answered ?? s.responded ?? s.status?.toLowerCase() === 'completed',
     status: (s.status ?? 'open').toLowerCase(),
     questions: s.question_count ?? s.questions_count ?? null,
     closesAt: s.closes_at ?? s.due_at ?? null,
@@ -81,6 +82,7 @@ export const surveyDetailSchema = z
     description: z.string().nullish(),
     anonymous: z.boolean().nullish(),
     responded: z.boolean().nullish(),
+    answered: z.boolean().nullish(),
     min_cohort: z.coerce.number().nullish(),
     questions: z.array(questionSchema).default([]),
   })
@@ -89,7 +91,7 @@ export const surveyDetailSchema = z
     title: s.title,
     description: s.description ?? null,
     anonymous: s.anonymous ?? false,
-    responded: s.responded ?? false,
+    responded: s.answered ?? s.responded ?? false,
     minCohort: s.min_cohort ?? 5,
     questions: s.questions,
   }));

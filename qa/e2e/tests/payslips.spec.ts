@@ -34,7 +34,9 @@ test.describe('employee story: payslips', () => {
 
   test('bank details are masked in the profile @security', async ({ as }) => {
     const { page } = await as('tunde');
+    // The bank account lives on the profile's Bank tab (ProfileNav), not on the overview.
     await open(page, '/profile');
+    await page.getByTestId('tab-bank').click();
     await expect(page.getByTestId('bank-account')).toHaveText(/\*{2,}\d{2,4}$/);
   });
 });

@@ -17,10 +17,11 @@ const DB = process.env.PERF_DB || 'cray_perf';
 const SLUG = 'scale5k';
 const argv = process.argv.slice(2);
 const KEEP = argv.includes('--keep');
-const N = Number((argv[argv.indexOf('--n') + 1]) || 5000);
+const N = argv.includes('--n') ? Number(argv[argv.indexOf('--n') + 1]) : 5000;
 const OUT = argv.includes('--out') ? argv[argv.indexOf('--out') + 1] : path.join(QA, 'reports', 'perf-scale.md');
 const PW = devenv.password(); const TOTP = devenv.totpSecret();
-const psql = (sql, file) => execSync(`su postgres -c "psql -q -d ${DB} -v ON_ERROR_STOP=1 -At ${file ? '-f ' + file : '-c ' + JSON.stringify(sql).replace(/\$/g, '\\$')}"`, { encoding: 'utf8', maxBuffer: 1 << 28 }).trim();
+const shq = (x) => `'${String(x).replace(/'/g, `'\\''`)}'`;
+const psql = (sql, file) => execFileSync('su', ['postgres', '-c', `psql -q -d ${DB} -v ON_ERROR_STOP=1 -At ${file ? '-f ' + shq(file) : '-c ' + shq(sql)}`], { encoding: 'utf8', maxBuffer: 1 << 28 }).trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function call(method, p, { token, body, tenant, raw } = {}) {
@@ -165,9 +166,10 @@ analyze;`;
     // payroll lines at scale: page through all lines (N/100 pages) to check for deep-offset degradation
     const first = await call('GET', `/admin/payroll/runs/${R}/lines?limit=100`, A);
     const lastPage = [];
-    let cursor = first.json && first.json.meta && (first.json.meta.next_cursor || first.json.meta.cursor);
+    const nc = (j) => j && ((j.page && j.page.next_cursor) || (j.meta && j.meta.next_cursor));
+    let cursor = nc(first.json);
     let pages = 1; const pageLat = [first.ms];
-    while (cursor && pages < 200) { const pg = await call('GET', `/admin/payroll/runs/${R}/lines?limit=100&cursor=${encodeURIComponent(cursor)}`, A); pageLat.push(pg.ms); cursor = pg.json && pg.json.meta && (pg.json.meta.next_cursor || pg.json.meta.cursor); pages++; }
+    while (cursor && pages < 200) { const pg = await call('GET', `/admin/payroll/runs/${R}/lines?limit=100&cursor=${encodeURIComponent(cursor)}`, A); pageLat.push(pg.ms); cursor = nc(pg.json); pages++; }
     rows.push({ name: `payroll lines full walk (${pages} pages of 100)`, conc: 1, n: pages, p50: pct(pageLat, 0.5), p95: pct(pageLat, 0.95), p99: pct(pageLat, 0.99), max: Math.max(...pageLat), rps: 0, err: 0, q: first.q, kb: first.bytes / 1024 });
     console.log('lines pages', pages);
     // ---- write report ----

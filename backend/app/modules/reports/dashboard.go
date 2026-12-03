@@ -112,10 +112,12 @@ func AdminDashboard(ctx contractshttp.Context) contractshttp.Response {
 	kpis := out["kpis"].(map[string]any)
 	steps := []func() error{
 		func() error { return d.entities(out) },
-		func() error { return d.people(out, kpis) },
-		func() error { return d.recruiting(out, kpis) },
-		func() error { return d.compliance(out, kpis) },
-		func() error { return d.payroll(out, kpis) },
+		func() error {
+			return d.cachedStep("people", []string{"people:read"}, out, kpis, d.people)
+		},
+		func() error { return d.cachedStep("recruiting", []string{"recruit:read"}, out, kpis, d.recruiting) },
+		func() error { return d.cachedStep("compliance", []string{"learning:manage"}, out, kpis, d.compliance) },
+		func() error { return d.cachedStep("payroll", []string{"payroll:read"}, out, kpis, d.payroll) },
 		func() error { return d.approvals(out) },
 		func() error { return d.attention(out) },
 		func() error { return d.provisioning(out) },

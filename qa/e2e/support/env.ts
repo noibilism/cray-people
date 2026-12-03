@@ -3,6 +3,8 @@ import * as path from 'node:path';
 
 export const QA_ROOT = path.resolve(__dirname, '..', '..');
 export const REPO_ROOT = path.resolve(QA_ROOT, '..');
+/** Cached browser/API logins. QA_AUTH_DIR isolates concurrent runs. */
+export const authRoot = (): string => process.env.QA_AUTH_DIR ?? path.join(QA_ROOT, 'e2e', '.auth');
 export const REPORTS_DIR = path.join(QA_ROOT, 'reports');
 
 export const WEB_URL = process.env.WEB_URL ?? 'http://localhost:3001';

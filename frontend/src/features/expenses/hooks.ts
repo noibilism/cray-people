@@ -38,7 +38,7 @@ export const useTeamExpenses = (enabled: boolean) =>
   useQuery({
     queryKey: ['expenses', 'team'],
     enabled,
-    queryFn: () => api.get('/team/expenses', { query: { status: 'pending' }, schema: listOf(expenseSchema) }),
+    queryFn: () => api.get('/team/expenses', { query: { status: 'submitted' }, schema: listOf(expenseSchema) }),
   });
 
 interface CreateInput {

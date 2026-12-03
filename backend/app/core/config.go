@@ -154,8 +154,12 @@ type Config struct {
 	CookieSecure   bool
 	CookieDomain   string
 	RateLimitIP    int // requests per minute per IP, global default
-	RequestTimeout time.Duration
-	GzipMinBytes   int
+	// Per-account login budget (attempts per window). Defaults are the secure values; a larger budget is honoured only
+	// outside production-like environments (dev/e2e stacks log the same persona in dozens of times).
+	LoginAttemptsPerAccount int
+	LoginAccountWindow      time.Duration
+	RequestTimeout          time.Duration
+	GzipMinBytes            int
 
 	// Dev conveniences.
 	DevTOTPSecret    string
@@ -226,12 +230,14 @@ func LoadConfig() (*Config, error) {
 		ArgonTime:     clampU32(EnvInt("ARGON_TIME", 2), 1),
 		ArgonThreads:  clampU8(EnvInt("ARGON_THREADS", 1), 1),
 
-		CORSOrigins:    EnvList("CORS_ALLOWED_ORIGINS"),
-		BodyLimitBytes: int64(EnvInt("BODY_LIMIT_KB", 1024)) << 10,
-		CookieDomain:   os.Getenv("COOKIE_DOMAIN"),
-		RateLimitIP:    EnvInt("RATE_LIMIT_IP_PER_MIN", 600),
-		RequestTimeout: EnvDuration("REQUEST_TIMEOUT", 30*time.Second),
-		GzipMinBytes:   EnvInt("GZIP_MIN_BYTES", 1024),
+		CORSOrigins:             EnvList("CORS_ALLOWED_ORIGINS"),
+		BodyLimitBytes:          int64(EnvInt("BODY_LIMIT_KB", 1024)) << 10,
+		CookieDomain:            os.Getenv("COOKIE_DOMAIN"),
+		RateLimitIP:             EnvInt("RATE_LIMIT_IP_PER_MIN", 600),
+		LoginAttemptsPerAccount: EnvInt("LOGIN_ATTEMPTS_PER_ACCOUNT", 10),
+		LoginAccountWindow:      EnvDuration("LOGIN_ACCOUNT_WINDOW", 15*time.Minute),
+		RequestTimeout:          EnvDuration("REQUEST_TIMEOUT", 30*time.Second),
+		GzipMinBytes:            EnvInt("GZIP_MIN_BYTES", 1024),
 
 		DevTOTPSecret:    os.Getenv("SEED_TOTP_SECRET"),
 		SeedDemoPassword: os.Getenv("SEED_DEMO_PASSWORD"),

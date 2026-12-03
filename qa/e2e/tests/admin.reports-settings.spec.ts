@@ -21,12 +21,14 @@ test.describe('admin: reports', () => {
     const { page } = await as('amina');
     await open(page, '/admin/reports/builder');
     await fillForm(page, { name });
-    await page.getByTestId('field-dataset').selectOption({ index: 1 });
-    await page.getByTestId('column-option').first().check();
-    await page.getByTestId('column-option').nth(1).check();
+    // Pick by label, never by position: dataset order is the server's. Grouping needs the group column plus columns that can
+    // be summed, so the report is Department (group) with Progress % (sum), filtered and sorted on the group column.
+    await page.getByTestId('field-dataset').selectOption({ label: 'Course enrolments' });
+    await page.getByRole('checkbox', { name: 'Department' }).check();
+    await page.getByRole('checkbox', { name: 'Progress %' }).check();
     await page.getByTestId('btn-add-filter').click();
-    await page.getByTestId('field-group-by').selectOption({ index: 1 });
-    await page.getByTestId('field-sort').selectOption({ index: 1 });
+    await page.getByTestId('field-group-by').selectOption({ label: 'Department' });
+    await page.getByTestId('field-sort').selectOption({ label: 'Department' });
     await page.getByTestId('btn-preview').click();
     await expect(page.getByTestId('row-preview').first()).toBeVisible();
     await page.getByTestId('btn-save-report').click();
@@ -126,11 +128,16 @@ test.describe('admin: settings and roles', () => {
 
   test('admin can lock and unlock a user and reset MFA, each audited @admin @security', async ({ as }) => {
     const { api } = await as('amina');
-    const users = await api.list<{ id: string; email: string }>('/admin/users', { q: 'tunde' });
-    const u = users.find((x) => x.email.startsWith('tunde'))!;
-    expect((await api.post(`/admin/users/${u.id}/lock`)).ok()).toBeTruthy();
-    expect((await api.post(`/admin/users/${u.id}/unlock`)).ok()).toBeTruthy();
-    const log = await api.list<{ action: string }>('/admin/audit', { action: 'user.lock', limit: 3 });
-    expect(log.length).toBeGreaterThan(0);
+    // A dedicated invited account: locking and resetting MFA revokes every session of the target, so it must never be a
+    // shared persona (tunde, kwame, ...) that other tests are logged in as.
+    const email = `${uniq('qa.lock')}@cray.test`;
+    const created = await api.create<{ id: string }>('/admin/users', { email, name: 'QA Lock Target' });
+    for (const action of ['lock', 'unlock', 'reset-mfa']) {
+      const r = await api.post(`/admin/users/${created.id}/${action}`);
+      expect(r.ok(), `POST /admin/users/{id}/${action} -> ${r.status()}`).toBeTruthy();
+      const name = `admin.user.${action.replace('-', '_')}`;
+      const log = await api.list<{ action: string; object_id: string }>('/admin/audit', { action: name, object: created.id, limit: 5 });
+      expect(log.some((e) => e.action === name && e.object_id === created.id), `${name} must be audited for the target user`).toBeTruthy();
+    }
   });
 });

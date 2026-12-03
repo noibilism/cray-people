@@ -18,10 +18,22 @@ test.describe('admin: dashboard', () => {
     health.expectClean();
   });
 
-  test('headcount KPI matches the seeded 268 employees for the whole group @admin', async ({ as }) => {
-    const { page } = await as('amina');
+  test('headcount KPI matches the dashboard API headcount for the whole group @admin', async ({ as }) => {
+    const { page, api } = await as('amina');
+    const headcount = async (): Promise<number> => {
+      const r = await api.get('/admin/dashboard');
+      expect(r.ok(), `GET /admin/dashboard -> ${r.status()}`).toBeTruthy();
+      const body = await r.json();
+      return Number((body.data ?? body).kpis.headcount.value);
+    };
+    // Other tests hire and terminate people while this one runs, so the API value is read before and after the page
+    // load and the number on screen must sit between them. The count is never hard-coded: it depends on the DB history.
+    const before = await headcount();
     await open(page, '/admin');
-    await expect(page.getByTestId('kpi-headcount')).toContainText('268');
+    const shown = Number((await page.getByTestId('kpi-headcount').innerText()).match(/\d[\d,]*/)?.[0].replace(/,/g, ''));
+    const after = await headcount();
+    expect(shown).toBeGreaterThanOrEqual(Math.min(before, after));
+    expect(shown).toBeLessThanOrEqual(Math.max(before, after));
   });
 
   test('entity filter narrows the KPIs and labels the currency @admin', async ({ as }) => {

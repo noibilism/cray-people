@@ -31,7 +31,7 @@ export const options = {
   summaryTrendStats: ['avg', 'min', 'med', 'p(90)', 'p(95)', 'p(99)', 'max'],
   scenarios: Object.assign(
     Object.fromEntries(Object.entries(SHARE).map(([n, s]) => [n, { executor: 'ramping-vus', exec: n, startVUs: 0, stages: stages(Math.max(1, Math.round(VUS * s))), gracefulRampDown: '10s' }])),
-    { login: { executor: 'constant-arrival-rate', exec: 'login', rate: PROFILE === 'smoke' ? 1 : 5, timeUnit: '1s', duration: PROFILE === 'smoke' ? '10s' : '240s', preAllocatedVUs: 10, maxVUs: 40 } },
+    { login: { executor: 'constant-arrival-rate', exec: 'login', rate: PROFILE === 'smoke' ? 1 : Number(__ENV.LOGIN_RATE || 5), timeUnit: '1s', duration: PROFILE === 'smoke' ? '10s' : '240s', preAllocatedVUs: 10, maxVUs: 40 } },
     { careers_apply: { executor: 'constant-arrival-rate', exec: 'careers_apply', rate: PROFILE === 'smoke' ? 1 : 2, timeUnit: '1s', duration: PROFILE === 'smoke' ? '10s' : '240s', preAllocatedVUs: 5, maxVUs: 20 } },
   ),
   thresholds: Object.assign({ app_errors: ['rate<0.01'] },

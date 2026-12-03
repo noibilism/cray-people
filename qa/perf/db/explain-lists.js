@@ -14,13 +14,14 @@ const psql = (sql) => execFileSync('psql', [url, '-q', '-At', '-v', 'ON_ERROR_ST
 
 function main() {
   try { psql('select 1'); } catch (e) { console.error('SKIP: database not reachable:', String(e.stderr || e.message).split('\n')[0]); process.exit(Number(process.env.QA_DB_REQUIRED ? 3 : 0)); }
-  const tenant = psql("select id from tenants where slug='cray'").trim();
+  const tenant = (process.env.QA_TENANT_ID || psql("begin; set local app.realm='system'; select id from tenants where slug='cray'; rollback;").split('\n').find((l) => /^[0-9a-f-]{36}$/.test(l)) || '').trim();
+  if (!tenant) { console.error('FAIL: tenant "cray" not found (set QA_TENANT_ID)'); process.exit(1); }
   const out = []; let fail = 0, skip = 0;
   const walk = (n, acc) => { if (n['Node Type'] === 'Seq Scan') acc.push({ rel: n['Relation Name'], rows: n['Plan Rows'], actual: n['Actual Rows'], filter: !!n['Filter'] }); (n.Plans || []).forEach((c) => walk(c, acc)); return acc; };
   for (const q of cfg.queries) {
     const sql = q.sql.replace(/:tenant/g, tenant);
     let res;
-    try { res = psql(`begin; set local app.tenant_id='${tenant}'; set local enable_seqscan=on; explain (analyze, format json) ${sql}; rollback;`); }
+    try { res = psql(`begin; set local app.tenant_id='${tenant}'; set local app.realm='tenant'; set local enable_seqscan=on; explain (analyze, format json) ${sql}; rollback;`); }
     catch (e) {
       const msg = String(e.stderr || e.message);
       if (/does not exist/.test(msg)) { out.push(`| ${q.name} | SKIP | relation or column not found yet |`); skip++; continue; }

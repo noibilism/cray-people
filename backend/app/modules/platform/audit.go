@@ -175,7 +175,11 @@ func listAudit(ctx context.Context, db core.DBTX, tenant *uuid.UUID, action stri
 		add("tenant_id = ?", *tenant)
 	}
 	if action != "" {
-		add("action = ?", action)
+		// Exact name, or a dotted prefix/segment ("platform.tenant" or "impersonate" match platform.tenant.impersonate).
+		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(action)
+		args = append(args, action, esc+".%", "%."+esc, "%."+esc+".%")
+		n := len(args)
+		where = append(where, fmt.Sprintf(`(action = $%d OR action LIKE $%d OR action LIKE $%d OR action LIKE $%d)`, n-3, n-2, n-1, n))
 	}
 	args = append(args, limit+1)
 	rows, err := db.QueryContext(ctx, fmt.Sprintf(`SELECT id, seq, occurred_at, actor_id, actor_label, action, object_type, object_id, tenant_id, ip, result, payload

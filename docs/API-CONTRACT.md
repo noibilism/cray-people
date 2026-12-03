@@ -7,7 +7,8 @@ Backend agents may add endpoints they need, but must record them here (append un
 ## Auth and session (core)
 - POST `/auth/login` {email, password, tenant?} -> {mfa_required, mfa_token} or sets cookies, returns {user, permissions, tenant}
 - POST `/auth/mfa/verify` {mfa_token, code | recovery_code}
-- POST `/auth/refresh`, POST `/auth/logout`, GET `/auth/me`
+- POST `/auth/refresh`, POST `/auth/logout`, GET `/auth/me` (and the login/session payload) -> `user` is `{id, email, name, roles[], mfa_enabled, must_change_password, entity_id?, employee_id?}`; `employee_id` is the linked employee record and is absent for logins with no employee (owner, platform-style accounts)
+- Per-account login budget is 10 attempts per 15 min (`LOGIN_ATTEMPTS_PER_ACCOUNT`, `LOGIN_ACCOUNT_WINDOW` may raise it only outside production/staging; never lowered below the defaults)
 - POST `/auth/password/forgot|reset|change`, POST `/auth/mfa/enroll` + `/auth/mfa/confirm`
 - GET `/auth/sessions`, DELETE `/auth/sessions/{id}`
 - GET `/me/notifications`, POST `/me/notifications/{id}/read`
@@ -19,7 +20,7 @@ Backend agents may add endpoints they need, but must record them here (append un
 - GET `/platform/tenants/{id}/usage` (employees, active users, storage, last activity; never HR contents)
 - POST `/platform/tenants/{id}/impersonate` {reason, minutes<=30} (read-only token, audited, tenant notified)
 - GET `/platform/plans`, POST `/platform/plans`, PATCH `/platform/plans/{id}`
-- GET `/platform/audit`, GET `/platform/admins`, POST `/platform/admins`
+- GET `/platform/audit` (`?tenant=&action=&cursor=&limit=`; `action` matches the full name or a dotted prefix/segment, so `impersonate` and `platform.tenant` both match `platform.tenant.impersonate`), GET `/platform/admins`, POST `/platform/admins`
 - GET `/platform/health` (db, queue, per-tenant job lag)
 
 ## Tenant admin: tenant, entities, roles (core) [A:settings]

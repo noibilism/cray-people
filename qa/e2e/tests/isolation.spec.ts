@@ -84,9 +84,10 @@ test.describe('cross-tenant isolation (tenant A cray vs tenant B acme) @security
       const r = await b.api.get(`/admin/people/${p.id}`);
       expect([403, 404], `GET /admin/people/${p.id}`).toContain(r.status());
     }
-    const runs = await (await as('ngozi')).api.list<{ id: string }>('/admin/payroll/runs', { limit: 5 });
+    const fin = await as('ngozi'); // finance holds the payroll and expense permissions; hr_admin does not hold expenses
+    const runs = await fin.api.list<{ id: string }>('/admin/payroll/runs', { limit: 5 });
     for (const r of runs) expect([403, 404]).toContain((await b.api.get(`/admin/payroll/runs/${r.id}`)).status());
-    const exps = await a.api.list<{ id: string }>('/admin/expenses', { limit: 5 });
+    const exps = await fin.api.list<{ id: string }>('/admin/expenses', { limit: 5 });
     for (const e of exps) expect([403, 404]).toContain((await b.api.post(`/admin/expenses/${e.id}/approve`)).status());
   });
 
@@ -102,9 +103,16 @@ test.describe('cross-tenant isolation (tenant A cray vs tenant B acme) @security
     const b = await as('acmeAdmin');
     const search = JSON.stringify(await (await b.api.get('/search', { params: { q: 'cray' } })).json());
     expect(search).not.toMatch(/@cray\.test/);
+    // Tenant B's dashboard must report its own headcount, never tenant A's (derived from A's API, not hard-coded).
+    const a = await as('amina');
+    const headcountOf = async (api: typeof a.api): Promise<number> => {
+      const body = await (await api.get('/admin/dashboard')).json();
+      return Number((body.data ?? body).kpis.headcount.value);
+    };
     const dash = await (await b.api.get('/admin/dashboard')).json();
-    const hc = JSON.stringify(dash);
-    expect(hc).not.toContain('268');
+    const hcA = await headcountOf(a.api);
+    expect(Number((dash.data ?? dash).kpis.headcount.value)).not.toBe(hcA);
+    expect(JSON.stringify(dash)).not.toMatch(/@cray\.test/);
     const exp = await b.api.get('/admin/people/export');
     expect(exp.ok()).toBeTruthy();
     expect(await exp.text()).not.toMatch(/@cray\.test/);

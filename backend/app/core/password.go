@@ -25,9 +25,11 @@ type PasswordHasher struct {
 	sem     chan struct{}
 }
 
-// NewPasswordHasher builds a hasher. At most 2*NumCPU hashes run concurrently.
+// NewPasswordHasher builds a hasher. Concurrent hashes are capped at GOMAXPROCS (never fewer than two), which follows the
+// container CPU limit: each one allocates 19 MiB of fresh memory, so a cap based on the host's core count (runtime.NumCPU
+// reports the host on shared platforms) could spike memory by gigabytes under a burst of logins.
 func NewPasswordHasher(pepper string, memoryKB, timeCost uint32, threads uint8) *PasswordHasher {
-	n := runtime.NumCPU() * 2
+	n := runtime.GOMAXPROCS(0)
 	if n < 2 {
 		n = 2
 	}

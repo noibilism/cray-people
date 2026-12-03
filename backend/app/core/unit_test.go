@@ -558,3 +558,18 @@ func TestModuleRanges(t *testing.T) {
 	}
 	_ = http.StatusOK
 }
+
+func TestLoginAccountBudgetKnob(t *testing.T) {
+	local := &Config{Env: "local", LoginAttemptsPerAccount: 500, LoginAccountWindow: time.Minute}
+	require.Equal(t, 500, loginAcctLimit(local))
+	require.Equal(t, time.Minute, loginAcctWindow(local))
+	// never below the secure default, never longer than it, and ignored entirely in production-like environments
+	require.Equal(t, 10, loginAcctLimit(&Config{Env: "local", LoginAttemptsPerAccount: 3}))
+	require.Equal(t, 15*time.Minute, loginAcctWindow(&Config{Env: "local", LoginAccountWindow: time.Hour}))
+	for _, env := range []string{"production", "staging"} {
+		prod := &Config{Env: env, LoginAttemptsPerAccount: 100000, LoginAccountWindow: time.Second}
+		require.Equal(t, 10, loginAcctLimit(prod), env)
+		require.Equal(t, 15*time.Minute, loginAcctWindow(prod), env)
+	}
+	require.Equal(t, 10, loginAcctLimit(nil))
+}

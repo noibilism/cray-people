@@ -90,9 +90,20 @@ test.describe('employee story: learning', () => {
 
 test.describe('employee story: surveys', () => {
   test('respond to an anonymous survey; response is accepted and survey is marked done @smoke', async ({ as }) => {
+    // Own survey per run: the persona answers each survey once, so a shared seeded survey would only work the first time.
+    const title = uniq('Pulse');
+    const hr = await as('amina');
+    const survey = await hr.api.create<{ id: string }>('/admin/surveys', {
+      title,
+      anonymous: true,
+      questions: [{ type: 'scale', text: 'How are you?', required: true }],
+    });
+    expect((await hr.api.post(`/admin/surveys/${survey.id}/launch`)).ok()).toBeTruthy();
+
     const { page } = await as('tunde');
     await open(page, '/surveys');
-    const card = page.getByTestId('survey-card').filter({ has: page.getByTestId('badge-anonymous') }).first();
+    const card = page.getByTestId('survey-card').filter({ hasText: title });
+    await expect(card.getByTestId('status-survey')).toHaveText(/to do/i);
     await card.click();
     await expect(page.getByTestId('page-surveys-detail')).toBeVisible();
     await expect(page.getByTestId('anonymous-notice')).toBeVisible();
@@ -105,7 +116,7 @@ test.describe('employee story: surveys', () => {
     await page.getByTestId('btn-submit-survey').click();
     await expect(page.getByTestId('survey-thanks')).toBeVisible();
     await page.goto('/surveys');
-    await expect(page.getByTestId('survey-card').first()).toBeVisible();
+    await expect(page.getByTestId('survey-card').filter({ hasText: title }).getByTestId('status-survey')).toHaveText(/done/i);
   });
 
   test('anonymous responses never expose respondent identity through the API @security', async ({ as, apiAs }) => {
@@ -120,11 +131,19 @@ test.describe('employee story: surveys', () => {
   });
 
   test('cannot submit the same survey twice', async ({ as }) => {
+    const hr = await as('amina');
+    const survey = await hr.api.create<{ id: string }>('/admin/surveys', {
+      title: uniq('Twice'),
+      anonymous: false,
+      questions: [{ type: 'scale', text: 'Once only?', required: true }],
+    });
+    expect((await hr.api.post(`/admin/surveys/${survey.id}/launch`)).ok()).toBeTruthy();
     const { api } = await as('tunde');
-    const mine = await api.list<{ id: string; responded?: boolean }>('/me/surveys');
-    const done = mine.find((s) => s.responded);
-    test.skip(!done, 'no completed survey available in seed');
-    const r = await api.post(`/surveys/${done!.id}/respond`, { answers: [] });
-    expect([400, 409, 422]).toContain(r.status());
+    const answers = [{ question: 1, value: 4 }];
+    expect((await api.post(`/surveys/${survey.id}/respond`, { answers })).ok()).toBeTruthy();
+    const again = await api.post(`/surveys/${survey.id}/respond`, { answers });
+    expect(again.status(), 'a second response must be refused').toBe(409);
+    const mine = await api.list<{ id: string; answered?: boolean }>('/me/surveys');
+    expect(mine.find((x) => x.id === survey.id)?.answered).toBe(true);
   });
 });

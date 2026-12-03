@@ -1,7 +1,10 @@
 import { APIRequestContext, APIResponse, expect, request as pwRequest } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { API_URL, PERSONAS, PersonaKey, demoPassword, REPO_ROOT } from './env';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { freshCode } from './totp';
+import { withLock } from './lock';
 
 export interface ApiOpts {
   headers?: Record<string, string>;
@@ -78,7 +81,12 @@ export async function apiLogin(key: PersonaKey, ctx?: APIRequestContext): Promis
   if (data.mfa_required) {
     const verifyPath = p.realm === 'platform' ? '/platform/auth/mfa/verify' : '/auth/mfa/verify';
     // A replayed code inside the same TOTP step is rejected; freshCode() waits for rollover without sleeping.
-    const v = await api.post(verifyPath, { mfa_token: data.mfa_token, code: await freshCode(p.email), token_delivery: 'body' });
+    let v = await api.post(verifyPath, { mfa_token: data.mfa_token, code: await freshCode(p.email), token_delivery: 'body' });
+    if (v.status() === 401 || v.status() === 422) {
+      // The server remembers the last TOTP step it accepted (also from a previous run or an earlier API/UI login that this
+      // process did not make). Replay protection stays on: wait for the next step and verify once more with a new code.
+      v = await api.post(verifyPath, { mfa_token: data.mfa_token, code: await freshCode(p.email), token_delivery: 'body' });
+    }
     expect(v.ok(), `mfa ${p.email} -> ${v.status()} ${await v.text()}`).toBeTruthy();
     json = await v.json();
     data = json.data ?? json;
@@ -86,6 +94,44 @@ export async function apiLogin(key: PersonaKey, ctx?: APIRequestContext): Promis
   api.token = data.access_token ?? data.token ?? null;
   expect(api.token, `no access_token in login response for ${p.email} (API contract says Bearer is supported for tests)`).toBeTruthy();
   return api;
+}
+
+const TOKEN_TTL_MS = 8 * 60_000; // access tokens live 15 min
+
+/**
+ * API login for a persona, reusing a still-valid access token cached per project run. A cached token is checked against
+ * the session endpoint and replaced by a real login when it was revoked (logout / revoke-session tests) or is old.
+ * This keeps the login endpoints, with their per-IP and per-account throttles, at about one call per persona per project.
+ */
+export async function cachedApiLogin(key: PersonaKey, dir: string, ctx?: APIRequestContext): Promise<Api> {
+  const p = PERSONAS[key];
+  const file = path.join(dir, `api-${key}.json`);
+  const c = ctx ?? (await pwRequest.newContext());
+  const meHeaders = (token: string): Record<string, string> => ({ Authorization: `Bearer ${token}`, ...(p.tenant ? { 'X-Tenant': p.tenant } : {}) });
+  const meUrl = `${API_URL}${p.realm === 'platform' ? '/platform/auth/me' : '/auth/me'}`;
+  const fromCache = async (): Promise<Api | null> => {
+    try {
+      const c0 = JSON.parse(fs.readFileSync(file, 'utf8')) as { token: string; at: number };
+      if (Date.now() - c0.at > TOKEN_TTL_MS) return null;
+      const r = await c.fetch(meUrl, { headers: meHeaders(c0.token), failOnStatusCode: false });
+      if (!r.ok()) return null;
+      const api = new Api(c, p.tenant);
+      api.token = c0.token;
+      return api;
+    } catch {
+      return null;
+    }
+  };
+  const hit = await fromCache();
+  if (hit) return hit;
+  return withLock(`apitoken-${path.basename(path.dirname(file))}-${key}`, async () => {
+    const again = await fromCache();
+    if (again) return again;
+    const api = await apiLogin(key, c);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ token: api.token, at: Date.now() }));
+    return api;
+  });
 }
 
 /** Anonymous client for a tenant (public careers, negative tests). */

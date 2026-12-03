@@ -29,7 +29,7 @@ One command runs everything: `qa/run-all.sh` (exit code non-zero on any failure)
 
 | # | Criterion | Pass condition | Command | Evidence |
 |---|---|---|---|---|
-| P1 | API reads | p95 < 150 ms and p99 < 400 ms at 200 concurrent users: dashboard, people list+search, directory search, payslips, expense list, audit page | `qa/run-all.sh perf` | `qa/reports/perf.md`, `perf.json` |
+| P1 | API reads | p95 < 150 ms and p99 < 400 ms at 200 concurrent users, each pausing 1 s between requests like a person (`qa/perf/k6/heavy.js`; a no-pause closed loop measures raw throughput, not user experience, and is kept as an informational stress test only): dashboard, people list+search, directory search, payslips, expense list, audit page | `qa/run-all.sh perf` | `qa/reports/perf.md`, `perf.json` |
 | P2 | API writes | p95 < 300 ms: login, report run, careers apply | same | same |
 | P3 | Errors | error rate < 1% during the run; 429s are reported separately (rate limits must not mask failures: raise `RATE_LIMIT_IP_PER_MIN` for the run) | same | same |
 | P4 | No N+1 | list endpoints issue the same number of queries at limit=5 and limit=50 (growth <= 3) and <= 20 queries per request | `node qa/perf/db/count-queries.js` | `qa/reports/perf-db-nplus1.md` |

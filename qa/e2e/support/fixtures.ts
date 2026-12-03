@@ -1,8 +1,8 @@
 import { test as base, expect, Browser, BrowserContext, Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Api, apiLogin } from './api';
-import { PERSONAS, PersonaKey, QA_ROOT } from './env';
+import { Api, apiLogin, cachedApiLogin } from './api';
+import { PERSONAS, PersonaKey, authRoot } from './env';
 import { Shell, uiLogin } from './pages';
 import { withLock } from './lock';
 
@@ -26,14 +26,26 @@ interface WorkerFixtures {
   authDir: string;
 }
 
-const AUTH_ROOT = path.join(QA_ROOT, 'e2e', '.auth');
+/**
+ * A cached browser login is reused only while its 15 min access cookie is still good. After that the web client would
+ * refresh, and refresh tokens rotate (a second context replaying the same token revokes the session family, by design),
+ * so the cache is rebuilt with a real login instead of letting many contexts refresh one shared token.
+ */
+const STATE_MAX_AGE_MS = 9 * 60_000;
+function isUsable(file: string): boolean {
+  try {
+    return Date.now() - fs.statSync(file).mtimeMs < STATE_MAX_AGE_MS;
+  } catch {
+    return false;
+  }
+}
 
 export const test = base.extend<Fixtures, WorkerFixtures>({
   // Shared per project (not per worker): Playwright restarts workers after failures and MFA codes cannot be replayed,
   // so a persona logs in through the UI once per project run. Cleared by global-setup.
   authDir: [
     async ({}, use, workerInfo) => {
-      const dir = path.join(AUTH_ROOT, workerInfo.project.name);
+      const dir = path.join(authRoot(), workerInfo.project.name);
       fs.mkdirSync(dir, { recursive: true });
       await use(dir);
     },
@@ -46,9 +58,9 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 
     async function stateFor(b: Browser, key: PersonaKey, fresh: boolean): Promise<string> {
       const file = path.join(authDir, `${key}.json`);
-      if (!fresh && fs.existsSync(file)) return file;
+      if (!fresh && isUsable(file)) return file;
       return withLock(`auth-${path.basename(authDir)}-${key}`, async () => {
-        if (!fresh && fs.existsSync(file)) return file; // another worker created it while we waited
+        if (!fresh && isUsable(file)) return file; // another worker created it while we waited
         const ctx = await b.newContext(ctxOpts);
         const page = await ctx.newPage();
         await uiLogin(page, key);
@@ -65,7 +77,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       const context = await browser.newContext({ ...ctxOpts, storageState: state });
       opened.push(context);
       const page = await context.newPage();
-      const api = await apiLogin(key, context.request);
+      const api = await cachedApiLogin(key, authDir, context.request);
       return { key, page, context, shell: new Shell(page), api };
     });
     for (const c of opened) await c.close();
@@ -76,7 +88,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     await use(async (key) => {
       let a = cache.get(key);
       if (!a) {
-        a = await apiLogin(key);
+        a = await cachedApiLogin(key, path.join(authRoot(), 'api'));
         cache.set(key, a);
       }
       return a;

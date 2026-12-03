@@ -4,8 +4,11 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 /** Cross-process mutex (mkdir is atomic). Playwright restarts workers after failures, so state must live on disk. */
+/** Directory for cross-process QA state (locks, TOTP steps). QA_STATE_DIR isolates concurrent runs against different stacks. */
+export const stateDir = (): string => process.env.QA_STATE_DIR ?? os.tmpdir();
+
 export async function withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
-  const dir = path.join(os.tmpdir(), `cray-qa-lock-${name.replace(/[^a-z0-9.@_-]/gi, '_')}`);
+  const dir = path.join(stateDir(), `cray-qa-lock-${name.replace(/[^a-z0-9.@_-]/gi, '_')}`);
   await expect
     .poll(
       () => {
@@ -30,4 +33,4 @@ export async function withLock<T>(name: string, fn: () => Promise<T>): Promise<T
   }
 }
 
-export const tmpState = (name: string): string => path.join(os.tmpdir(), `cray-qa-${name.replace(/[^a-z0-9.@_-]/gi, '_')}.json`);
+export const tmpState = (name: string): string => path.join(stateDir(), `cray-qa-${name.replace(/[^a-z0-9.@_-]/gi, '_')}.json`);

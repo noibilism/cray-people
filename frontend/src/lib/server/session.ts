@@ -24,7 +24,8 @@ export async function serverFetch<T>(path: string, parse: (json: unknown) => T):
         Cookie: cookieHeader,
         Accept: 'application/json',
         ...(h.get('host') ? { 'X-Forwarded-Host': h.get('host') as string } : {}),
-        ...(process.env.NEXT_PUBLIC_DEV_TENANT ? { 'X-Tenant': process.env.NEXT_PUBLIC_DEV_TENANT } : {}),
+        // No X-Tenant here: the session cookie is the authority and the API cross-checks any tenant hint against the token,
+        // so a fixed dev tenant would make every login to another workspace (acme) look like a tenant mismatch.
       },
       cache: 'no-store',
     });

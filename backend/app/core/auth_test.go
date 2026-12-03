@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -16,6 +17,21 @@ func TestLoginAndMe(t *testing.T) {
 	require.Equal(t, 200, r.Status, string(r.Body))
 	require.Equal(t, 401, testkit.Do(t, testkit.Req{Path: "/auth/me"}).Status)
 	require.Equal(t, 401, testkit.Do(t, testkit.Req{Path: "/auth/me", Token: "garbage"}).Status)
+}
+
+func TestMeCarriesEmployeeID(t *testing.T) {
+	tk := testkit.Demo(t, "cray", "tunde.bello@cray.test")
+	r := testkit.Do(t, testkit.Req{Path: "/auth/me", Token: tk.Access})
+	require.Equal(t, 200, r.Status, string(r.Body))
+	var me struct {
+		User map[string]any `json:"user"`
+	}
+	require.NoError(t, json.Unmarshal(r.Body, &me))
+	user := me.User
+	require.NotEmpty(t, user["employee_id"], "a login linked to an employee record exposes employee_id: %s", string(r.Body))
+	// the owner login has no employee record: the field is simply absent
+	o := testkit.Do(t, testkit.Req{Path: "/auth/me", Token: testkit.Demo(t, "cray", "owner@cray.test").Access})
+	require.Equal(t, 200, o.Status, string(o.Body))
 }
 
 func TestLoginErrorsAreGeneric(t *testing.T) {

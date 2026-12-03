@@ -162,6 +162,15 @@ func TestImpersonationIsReadOnlyAuditedAndOptIn(t *testing.T) {
 	pa := testkit.Do(t, testkit.Req{Path: "/platform/audit?limit=50", Token: pt.Access})
 	require.Equal(t, 200, pa.Status, string(pa.Body))
 	require.Contains(t, string(pa.Body), "platform.impersonate")
+	// the action filter takes the full name, a dotted prefix or a trailing segment, and nothing unrelated
+	for _, f := range []string{"platform.impersonate", "platform", "impersonate"} {
+		fa := testkit.Do(t, testkit.Req{Path: "/platform/audit?limit=50&action=" + f, Token: pt.Access})
+		require.Equal(t, 200, fa.Status, string(fa.Body))
+		require.Contains(t, string(fa.Body), "platform.impersonate", "action=%s", f)
+	}
+	na := testkit.Do(t, testkit.Req{Path: "/platform/audit?limit=50&action=nonexistent.verb", Token: pt.Access})
+	require.Equal(t, 200, na.Status, string(na.Body))
+	require.NotContains(t, string(na.Body), "platform.impersonate")
 	vf := testkit.Do(t, testkit.Req{Path: "/platform/audit/verify", Token: pt.Access})
 	require.Equal(t, 200, vf.Status, string(vf.Body))
 	require.Equal(t, true, vf.Data()["ok"])

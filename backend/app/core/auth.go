@@ -101,6 +101,28 @@ func emailKey(prefix string, t TenantRef, email string) string {
 
 // ---------- LOGIN ----------
 
+const (
+	defaultLoginAttempts = 10
+	defaultLoginWindow   = 15 * time.Minute
+)
+
+// loginAcctLimit is the per-account login budget. Production-like environments always use the secure default;
+// elsewhere LOGIN_ATTEMPTS_PER_ACCOUNT may raise it (never below the default).
+func loginAcctLimit(c *Config) int {
+	if c == nil || c.IsProd() || c.LoginAttemptsPerAccount < defaultLoginAttempts {
+		return defaultLoginAttempts
+	}
+	return c.LoginAttemptsPerAccount
+}
+
+// loginAcctWindow is the per-account login window, with the same production rule as loginAcctLimit.
+func loginAcctWindow(c *Config) time.Duration {
+	if c == nil || c.IsProd() || c.LoginAccountWindow <= 0 || c.LoginAccountWindow > defaultLoginWindow {
+		return defaultLoginWindow
+	}
+	return c.LoginAccountWindow
+}
+
 // Login handles POST /auth/login.
 func Login(ctx contractshttp.Context) contractshttp.Response {
 	var req loginReq
@@ -126,7 +148,7 @@ func Login(ctx contractshttp.Context) contractshttp.Response {
 		s.Hasher.DummyVerify(req.Password)
 		return Fail(ctx, errGenericLogin())
 	}
-	if err := CheckRate(ctx, emailKey("login:acct", ref, email), 10, 15*time.Minute); err != nil {
+	if err := CheckRate(ctx, emailKey("login:acct", ref, email), loginAcctLimit(s.Cfg), loginAcctWindow(s.Cfg)); err != nil {
 		return Fail(ctx, err)
 	}
 	if ref.Status != "active" {
@@ -137,6 +159,35 @@ func Login(ctx contractshttp.Context) contractshttp.Response {
 		return Fail(ctx, errGenericLogin())
 	}
 
+	// Phase 1: look the user up and run the argon2id check (about 30 ms of CPU, 19 MiB of memory, and it may queue
+	// behind other hashes) WITHOUT holding a database connection: with the check inside the transaction every login in
+	// flight pinned a pooled connection for its whole hash, and at five logins a second the pool (25) queued ordinary
+	// reads behind them. Phase 2 re-reads the row and only trusts the result when the stored hash is unchanged.
+	var pre userAuth
+	var preErr error
+	_ = WithTenantTx(ctx, ref.ID, func(c context.Context, db DBTX) error {
+		pre, preErr = scanUserAuth(db.QueryRowContext(c, `SELECT `+userAuthCols+` FROM users WHERE tenant_id=$1 AND lower(email)=$2`, ref.ID, email))
+		return nil
+	})
+	var vOK, vRehash, vDone bool
+	var vNewHash string
+	switch {
+	case errors.Is(preErr, sql.ErrNoRows) || (preErr == nil && (!pre.Hash.Valid || pre.Status != "active")):
+		s.Hasher.DummyVerify(req.Password)
+	case preErr != nil:
+		// surfaced by phase 2
+	case pre.locked(time.Now()):
+		s.Hasher.DummyVerify(req.Password)
+	default:
+		vOK, vRehash = s.Hasher.Verify(req.Password, pre.Hash.String)
+		vDone = true
+		if vOK && vRehash {
+			if h, herr := s.Hasher.Hash(req.Password); herr == nil {
+				vNewHash = h
+			}
+		}
+	}
+
 	var out *sessionOut
 	var mfaStep *mfaStepOut
 	var failure error
@@ -145,7 +196,9 @@ func Login(ctx contractshttp.Context) contractshttp.Response {
 		u, qerr := scanUserAuth(db.QueryRowContext(c, `SELECT `+userAuthCols+` FROM users WHERE tenant_id=$1 AND lower(email)=$2`, ref.ID, email))
 		now := time.Now()
 		if errors.Is(qerr, sql.ErrNoRows) || (qerr == nil && (!u.Hash.Valid || u.Status != "active")) {
-			s.Hasher.DummyVerify(req.Password)
+			if vDone {
+				s.Hasher.DummyVerify(req.Password) // the user changed state during phase 1: keep the timing uniform
+			}
 			post = append(post, AuditEvent{TenantID: ref.ID, Action: "auth.login", Result: ResultFailure, ActorType: ActorUser, ActorLabel: email, Meta: map[string]any{"reason": "unknown_or_inactive"}})
 			failure = errGenericLogin()
 			return nil
@@ -154,12 +207,19 @@ func Login(ctx contractshttp.Context) contractshttp.Response {
 			return qerr
 		}
 		if u.locked(now) {
-			s.Hasher.DummyVerify(req.Password)
+			if vDone {
+				s.Hasher.DummyVerify(req.Password)
+			}
 			post = append(post, AuditEvent{TenantID: ref.ID, Action: "auth.login", Result: ResultDenied, ActorType: ActorUser, ActorID: u.ID, ActorLabel: u.Email, Meta: map[string]any{"reason": "locked"}})
 			failure = errGenericLogin()
 			return nil
 		}
-		ok, rehash := s.Hasher.Verify(req.Password, u.Hash.String)
+		ok, rehash := vOK, vRehash
+		if !vDone || preErr != nil || u.Hash.String != pre.Hash.String {
+			// phase 1 did not verify this exact stored hash (state changed in between): verify now, the rare slow path
+			ok, rehash = s.Hasher.Verify(req.Password, u.Hash.String)
+			vNewHash = ""
+		}
 		if !ok {
 			failed, locked, ferr := registerFailure(c, db, ref.ID, u.ID)
 			if ferr != nil {
@@ -174,7 +234,13 @@ func Login(ctx contractshttp.Context) contractshttp.Response {
 			return nil
 		}
 		if rehash {
-			if h, herr := s.Hasher.Hash(req.Password); herr == nil {
+			h := vNewHash
+			if h == "" {
+				if nh, herr := s.Hasher.Hash(req.Password); herr == nil {
+					h = nh
+				}
+			}
+			if h != "" {
 				_, _ = db.ExecContext(c, `UPDATE users SET password_hash=$1 WHERE tenant_id=$2 AND id=$3`, h, ref.ID, u.ID)
 			}
 		}
@@ -298,11 +364,11 @@ func establishSession(ctx context.Context, db DBTX, ref TenantRef, u userAuth, m
 
 func buildSessionOut(ctx context.Context, db DBTX, tenant, user uuid.UUID) (*sessionOut, error) {
 	var u struct {
-		ID, Email, Name string
-		Entity          uuid.NullUUID
-		MFA, MustChange bool
+		ID, Email, Name  string
+		Entity, Employee uuid.NullUUID
+		MFA, MustChange  bool
 	}
-	err := db.QueryRowContext(ctx, `SELECT id::text, email, name, entity_id, mfa_enabled, must_change_password FROM users WHERE tenant_id=$1 AND id=$2`, tenant, user).Scan(&u.ID, &u.Email, &u.Name, &u.Entity, &u.MFA, &u.MustChange)
+	err := db.QueryRowContext(ctx, `SELECT id::text, email, name, entity_id, employee_id, mfa_enabled, must_change_password FROM users WHERE tenant_id=$1 AND id=$2`, tenant, user).Scan(&u.ID, &u.Email, &u.Name, &u.Entity, &u.Employee, &u.MFA, &u.MustChange)
 	if err != nil {
 		return nil, err
 	}
@@ -352,6 +418,9 @@ func buildSessionOut(ctx context.Context, db DBTX, tenant, user uuid.UUID) (*ses
 	userOut := map[string]any{"id": u.ID, "email": u.Email, "name": u.Name, "roles": roles, "mfa_enabled": u.MFA, "must_change_password": u.MustChange}
 	if u.Entity.Valid {
 		userOut["entity_id"] = u.Entity.UUID.String()
+	}
+	if u.Employee.Valid {
+		userOut["employee_id"] = u.Employee.UUID.String()
 	}
 	return &sessionOut{
 		User:        userOut,

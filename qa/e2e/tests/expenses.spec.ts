@@ -42,7 +42,7 @@ test.describe('employee story: expense claim, receipt, approval, history', () =>
     const d = new Dialog(emp.page, 'expense-claim');
     await fillForm(d.root, { category: 'meals', amount: '99999999', currency: 'NGN', date: isoDay(-1), description: title });
     await d.btn('submit').click();
-    await expect(d.root.getByTestId('policy-warning').or(emp.page.getByTestId('flag-over-limit'))).toBeVisible();
+    await expect(d.root.getByTestId('policy-warning').or(emp.page.getByTestId('flag-over-limit')).first()).toBeVisible();
   });
 
   test('receipt upload rejects disallowed file types @security', async ({ as }) => {
