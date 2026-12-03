@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/go-playground/validator/v10"
 	contractshttp "github.com/goravel/framework/contracts/http"
@@ -110,6 +111,9 @@ func Bind(ctx contractshttp.Context, dst any) error {
 	if err := DecodeJSON(ctx, dst); err != nil {
 		return err
 	}
+	if err := checkStrings(reflect.ValueOf(dst), 0); err != nil {
+		return err
+	}
 	return Validate(dst)
 }
 
@@ -157,4 +161,46 @@ func fieldMessage(fe validator.FieldError) string {
 		return fmt.Sprintf("must be exactly %s characters", fe.Param())
 	}
 	return "is invalid"
+}
+
+// checkStrings rejects NUL bytes and invalid UTF-8 in any string reachable from v.
+// Postgres refuses both and would otherwise answer 500.
+func checkStrings(v reflect.Value, depth int) error {
+	if depth > 8 {
+		return nil
+	}
+	switch v.Kind() {
+	case reflect.Ptr, reflect.Interface:
+		if !v.IsNil() {
+			return checkStrings(v.Elem(), depth+1)
+		}
+	case reflect.String:
+		if s := v.String(); strings.ContainsRune(s, 0) || !utf8.ValidString(s) {
+			return ErrValidation(map[string]string{"body": "contains invalid characters"})
+		}
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if v.Type().Field(i).IsExported() {
+				if err := checkStrings(v.Field(i), depth+1); err != nil {
+					return err
+				}
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			if err := checkStrings(v.Index(i), depth+1); err != nil {
+				return err
+			}
+		}
+	case reflect.Map:
+		for _, k := range v.MapKeys() {
+			if err := checkStrings(k, depth+1); err != nil {
+				return err
+			}
+			if err := checkStrings(v.MapIndex(k), depth+1); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

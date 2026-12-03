@@ -264,3 +264,11 @@ Benefits:
 - Receipts download as `attachment`; render previews from a blob fetch with the bearer token, not an `<img src>` URL.
 - Recruitment: apply answers `{status:"received"}` for success, duplicates and honeypot hits alike; do not show "already applied". Hire body `entity` accepts an id or a code. Offers are created as `sent` unless `draft:true`. Funnel stage objects add `name`; counts are cumulative reached counts (214/96/41/12/9 in the seed). Scorecard average and recommendation come from the server. Salary band is hidden on public pages unless the vacancy opts in.
 - Both: lists are paginated (`limit` max 100) and filter names follow the contract; unknown query values answer 422.
+
+### Reports module (backend `reports` agent)
+- Run results come back as a stored run: `POST /admin/reports/run` answers 201 with the finished run (`id`, `row_count`, `truncated`, `preview`, `download_url`). Downloads are authenticated file responses (`GET /admin/reports/runs/{id}/download?format=csv|xlsx`), not signed URLs, so fetch them as a blob with the bearer token. PDF is not offered (422).
+- The audit viewer should call `/admin/reports/audit` and `/admin/reports/audit/verify` (rows carry `at`, `actor`, `object`, `before`, `after`, `hash`, `redacted`; verify answers `ok`, `valid`, `status`, `checked`). Core's `/admin/audit` keeps the older shape until the core request is done. Export is `/admin/audit/export` (CSV). Payroll entries arrive with `before`/`after` removed and `redacted: true` unless the caller has `payroll:read`; platform admins get 403.
+- Schedules accept `day` and `time` and are stored with `next_run_at`; nothing emails them yet. "Run now" records a run with `delivery: "not_sent"`, so do not promise delivery in the UI.
+- `/admin/dashboard` omits blocks the caller lacks permission for (HR sees no payroll cost or run; IT sees provisioning only); handle missing keys, not empty ones. `kpis.payroll_cost` is in minor units of `currency`. Headcount counts everyone not terminated (268 on demo data).
+- `/me/dashboard` exists (employee, leave, payslip, tasks, expenses, team) but no page uses it yet.
+- Builder: pay columns are absent from `/admin/reports/datasets` for callers without `payroll:read`; saved definitions are private unless `shared: true`.

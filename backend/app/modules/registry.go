@@ -43,4 +43,7 @@ func All() []core.Module {
 }
 
 // Install registers All with core (migrations, seeds, permissions).
-func Install() { core.SetModules(All()) }
+func Install() {
+	core.SetModules(All())
+	wire()
+}

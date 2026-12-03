@@ -13,7 +13,9 @@ import (
 	"crayhr/app/core"
 	"crayhr/app/facades"
 	"crayhr/app/modules"
+	"crayhr/app/modules/learning"
 	"crayhr/app/modules/platform"
+	"crayhr/app/modules/recruitment"
 	"crayhr/bootstrap"
 )
 
@@ -62,6 +64,8 @@ func run(cmd string) error {
 	}
 	bootstrap.Boot()
 	platform.StartJobs(ctx)
+	recruitment.StartJobs(ctx)
+	learning.StartWorker(ctx)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

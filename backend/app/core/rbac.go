@@ -56,7 +56,8 @@ var corePermissions = []Permission{
 	{"expenses:read", "expenses", "Expense history and statistics", true, false},
 	{"expenses:approve", "expenses", "Approve and pay expenses", true, false},
 	{"expenses:policy", "expenses", "Expense policy and categories", true, false},
-	{"recruit:read", "recruitment", "Vacancies, applications and offers", true, false},
+	{"recruit:read", "recruitment", "View vacancies, applications and offers", true, false},
+	{"recruit:write", "recruitment", "Move candidates, post vacancies, make offers", true, false},
 	{"performance:manage", "performance", "Performance cycles and calibration", true, false},
 	{"learning:manage", "learning", "Courses and assignments", true, false},
 	{"surveys:manage", "surveys", "Surveys and results", true, false},
@@ -86,11 +87,11 @@ func systemRoles() []roleDef {
 	return []roleDef{
 		{RoleEmployee, "Employee", "Every employee", []string{PermMeAccess}},
 		{RoleManager, "Manager", "People managers", []string{PermMeAccess, PermTeamAccess}},
-		{RoleHRAdmin, "HR admin", "HR operations", []string{PermMeAccess, "settings", "dashboard:read", "reports:read", "people:read", "people:write", "people:reveal", "timeoff:manage", "benefits:manage", "recruit:read", "performance:manage", "learning:manage", "surveys:manage", "lifecycle:manage", "content:manage", "audit:read", "expenses:read"}},
+		{RoleHRAdmin, "HR admin", "HR operations", []string{PermMeAccess, "settings", "dashboard:read", "reports:read", "people:read", "people:write", "people:reveal", "timeoff:manage", "benefits:manage", "recruit:read", "performance:manage", "learning:manage", "surveys:manage", "lifecycle:manage", "content:manage", "audit:read", "expenses:read", "recruit:write"}},
 		{RolePayrollAdmin, "Payroll admin", "Prepares payroll", []string{PermMeAccess, "dashboard:read", "reports:read", "people:read", "payroll:read", "payroll:run"}},
 		{RoleFinance, "Finance", "Approves and pays", []string{PermMeAccess, "dashboard:read", "reports:read", "payroll:read", "payroll:approve", "payroll:pay", "expenses:read", "expenses:approve", "expenses:policy"}},
 		{RoleITAdmin, "IT admin", "Devices and access", []string{PermMeAccess, "dashboard:read", "assets:manage", "integrations:manage", "lifecycle:manage"}},
-		{RoleRecruiter, "Recruiter", "Hiring", []string{PermMeAccess, "recruit:read", "dashboard:read"}},
+		{RoleRecruiter, "Recruiter", "Hiring", []string{PermMeAccess, "recruit:read", "recruit:write", "dashboard:read"}},
 		{RoleTenantOwner, "Tenant owner", "Full control of the tenant", nil}, // all admin permissions, filled dynamically
 	}
 }

@@ -86,3 +86,21 @@
 7. **Query counter.** Same as earlier requests; both modules use a package variable `dbFor` wrapped in tests.
 8. **Multipart parsing.** The framework parses multipart on the first `ctx.Request()` call, so `r.MultipartForm` is already populated in handlers and a streaming reader sees an empty body. `app/lib/exprec/files.ParseForm` handles both; a `core.ReadUpload` (requested before) would replace it. Also an object store interface: files live under `tenants/{id}/{expenses|recruitment}/` on local disk (`STORAGE_DIR`).
 
+
+## Request from the reports agent
+1. **Audit viewer shape.** Core's `/admin/audit` and `/admin/audit/verify` return rows without `at`, `actor`, `object`, `before`, `after`, `hash` and a verify answer without `valid`/`status`, which is what the frontend codes to. `reports.AuditSearch` and `reports.AuditVerify` (mounted at `/admin/reports/audit*`) already implement them with redaction, cursor paging and rate limiting. Either delegate core's two routes to them or add those fields in core, then the alias can go.
+2. **Query counter.** A `core.QueryCounter` and an `X-DB-Query-Count` header in test mode. The reports module wraps the request transaction in its own `countingDB` to enforce N+1 budgets.
+3. **Job registry and principal builder.** Schedules compute `next_run_at` but nothing runs them. Needs a timer/job registry in core plus an exported helper that builds a Principal for a stored user id so a due schedule can run with the owner's permissions and entity scope, then an email delivery hook.
+4. **Streaming and object storage.** Large exports are rendered in memory (cap 100,000 rows) and stored as gzip NDJSON in a table. A streaming response helper and the object store interface (already requested by other modules) would let runs live outside Postgres.
+
+## Frontend integration findings (real-stack run)
+
+Found while clicking the Playwright suite through the real API. Frontend defects were fixed in the frontend; these are backend or contract items. Nothing here was patched in backend/app.
+
+1. Audit `action` filter is an exact match. `GET /platform/audit?action=impersonate` returns nothing; rows store `platform.tenant.impersonate`. The platform e2e filters by the short verb. Expected: accept the short verb (suffix or prefix match) or document the full names in API-CONTRACT.
+2. Platform tenant list has no employee or entity counts. `GET /platform/tenants` rows lack `employee_count` and `entity_count`; the UI shows the plan limit instead and reads usage from `/platform/tenants/{id}/usage` on the detail page only.
+3. Impersonation has no cookie exchange. `POST /platform/tenants/{id}/impersonate` returns an `access_token` only. The frontend added a same-origin route (`POST /session/impersonate`) that sets the httpOnly `cray_at` cookie from the token and drops `cray_rt`. A first-class backend endpoint that sets `cray_at` (and a matching DELETE) would remove that shim.
+4. Hrefs in API payloads do not match web routes. Notifications and dashboard items link to `/policies/{id}` and `/people/{id}`. The web routes are `/policies?doc={id}` and `/directory`. Worked around with redirects in next.config.ts. Preferred: emit the web route.
+5. `GET /admin/people` returns 403 for the IT admin persona, while `/directory` is open to all employees. The asset assign picker therefore uses `/directory` (ids are employee ids, accepted by `POST /admin/assets/{id}/assign`). Confirm that is intended.
+6. Expense status after finance approval is `finance_approved` (not `approved`). The frontend normalises it. API-CONTRACT lists `approved`; one of them should change.
+7. Login rate limit (10 per 15 min per account) is shared across failed attempts and successful ones from repeated test runs. Local runs need an API restart to clear it. A test-only reset or a higher limit when `APP_ENV=test` would help.

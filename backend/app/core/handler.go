@@ -32,6 +32,9 @@ func NewHandler(next http.Handler, cfg *Config) http.Handler {
 		st.tx.base = ctx
 
 		rw := &respWriter{ResponseWriter: w, gzipMin: cfg.GzipMinBytes, gzipOK: strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && r.Method != http.MethodHead}
+		if !cfg.IsProd() {
+			rw.queryCount = st.tx.queries.Load
+		}
 		rw.Header().Set("X-Request-ID", st.RequestID)
 		setSecurityHeaders(rw.Header(), cfg)
 
@@ -235,13 +238,14 @@ var gzPool = sync.Pool{New: func() any { w, _ := gzip.NewWriterLevel(nil, gzip.B
 
 type respWriter struct {
 	http.ResponseWriter
-	status  int
-	bytes   int
-	wrote   bool
-	gz      *gzip.Writer
-	gzipOK  bool
-	gzipMin int
-	decided bool
+	status     int
+	bytes      int
+	wrote      bool
+	gz         *gzip.Writer
+	gzipOK     bool
+	gzipMin    int
+	decided    bool
+	queryCount func() int64 // non-nil outside production: emits X-DB-Query-Count
 }
 
 func (w *respWriter) WriteHeader(code int) {
@@ -273,6 +277,9 @@ func (w *respWriter) decide(first int) {
 		w.status = http.StatusOK
 	}
 	h := w.Header()
+	if w.queryCount != nil {
+		h.Set("X-DB-Query-Count", strconv.FormatInt(w.queryCount(), 10))
+	}
 	if w.gzipOK && first >= w.gzipMin && h.Get("Content-Encoding") == "" && h.Get("Content-Range") == "" && compressible(h.Get("Content-Type")) {
 		h.Set("Content-Encoding", "gzip")
 		h.Add("Vary", "Accept-Encoding")

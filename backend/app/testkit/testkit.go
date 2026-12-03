@@ -64,7 +64,7 @@ func boot() (http.Handler, error) {
 	core.LoadDotEnv(root)
 	set := func(k, v string) { os.Setenv(k, v) }
 	set("APP_ENV", "test")
-	set("DB_DATABASE", "cray_people_test")
+	set("DB_DATABASE", core.Env("TEST_DB_DATABASE", "cray_people_test"))
 	os.Unsetenv("DATABASE_URL")
 	os.Unsetenv("DATABASE_MIGRATE_URL")
 	set("AUTO_MIGRATE", "true")

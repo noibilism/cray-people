@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -203,6 +204,7 @@ type txState struct {
 	finished bool
 	beginErr error
 	base     context.Context
+	queries  atomic.Int64 // statements issued, for X-DB-Query-Count in non-production
 }
 
 func (t *txState) ensure() (*sql.Tx, error) {
@@ -286,6 +288,7 @@ func (l lazyDB) ctxFor() context.Context {
 }
 
 func (l lazyDB) ExecContext(_ context.Context, q string, args ...any) (sql.Result, error) {
+	l.t.queries.Add(1)
 	tx, err := l.t.ensure()
 	if err != nil {
 		return nil, err
@@ -294,6 +297,7 @@ func (l lazyDB) ExecContext(_ context.Context, q string, args ...any) (sql.Resul
 }
 
 func (l lazyDB) QueryContext(_ context.Context, q string, args ...any) (*sql.Rows, error) {
+	l.t.queries.Add(1)
 	tx, err := l.t.ensure()
 	if err != nil {
 		return nil, err
@@ -302,6 +306,7 @@ func (l lazyDB) QueryContext(_ context.Context, q string, args ...any) (*sql.Row
 }
 
 func (l lazyDB) QueryRowContext(_ context.Context, q string, args ...any) *sql.Row {
+	l.t.queries.Add(1)
 	tx, err := l.t.ensure()
 	if err != nil {
 		// A closed-pool handle yields a Row whose Scan returns the error.

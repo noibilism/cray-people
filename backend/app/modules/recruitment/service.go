@@ -12,7 +12,10 @@ import (
 	"crayhr/app/core"
 )
 
-const permRead = "recruit:read"
+const (
+	permRead  = "recruit:read"
+	permWrite = "recruit:write"
+)
 
 // opt is a tri-state JSON field: absent, null (clear) or a value.
 type opt[T any] struct {

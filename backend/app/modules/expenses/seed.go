@@ -580,12 +580,21 @@ func (*Module) Seed(ctx context.Context, db core.DBTX, sc core.SeedCtx) error {
 		return c
 	}
 	withMgr := func() *seedEmp {
-		for {
+		// Prefer an employee with a manager and no login; small tenants may have none, so fall back.
+		var anyMgr *seedEmp
+		for i := 0; i < 5000; i++ {
 			e := g.pickEmp()
 			if e.MgrID != nil && e.UserID == nil {
 				return e
 			}
+			if e.MgrID != nil && anyMgr == nil {
+				anyMgr = e
+			}
 		}
+		if anyMgr != nil {
+			return anyMgr
+		}
+		return g.pickEmp()
 	}
 	nPending := 23
 	if scale < 1 {
