@@ -175,13 +175,17 @@ func TestHireEmitsOfferAcceptedAndIsIdempotent(t *testing.T) {
 	})
 	require.Contains(t, payload, `"application_id"`)
 	require.Contains(t, payload, `"start_date"`)
-	require.Contains(t, payload, `"employee_created": false`)
+	require.Contains(t, payload, `"employee_created": true`)
+	require.Contains(t, payload, `"employee_id"`)
 	require.NotContains(t, payload, "salary", "compensation is not published on the event")
 
 	// repeating the call changes nothing, a hired candidate cannot be moved
 	again := call(t, "POST", appURL(id, "hire"), h, map[string]any{"start_date": startDate(), "entity": "GPAY"})
 	require.Equal(t, 200, again.Status)
 	require.Equal(t, 1, count(t, "cray", `SELECT count(*) FROM domain_events WHERE name='offer.accepted' AND object_id=$1`, id))
+	// hiring creates exactly one employee, and employee.hired carries the application id
+	require.Equal(t, 1, count(t, "cray", `SELECT count(*) FROM employees e JOIN applications a ON a.employee_id=e.id WHERE a.id=$1`, id))
+	require.Equal(t, 1, count(t, "cray", `SELECT count(*) FROM domain_events WHERE name='employee.hired' AND payload->>'application_id'=$1`, id))
 	require.Equal(t, 409, move(t, h, id, "screening").Status)
 	require.Equal(t, 409, move(t, h, id, "rejected").Status)
 }

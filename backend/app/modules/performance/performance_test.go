@@ -269,7 +269,8 @@ func TestSelfManagerCalibrationFlow(t *testing.T) {
 	require.Contains(t, found["self_summary"], "Delivered")
 	// scope: Kwame's list holds only his reports
 	var reports int
-	sqlRow(t, "cray", `SELECT count(*) FROM employees WHERE manager_id=(SELECT id FROM employees WHERE lower(work_email)=$1)`, []any{mgrEmail}, &reports)
+	sqlRow(t, "cray", `SELECT count(*) FROM employees e WHERE e.manager_id=(SELECT id FROM employees WHERE lower(work_email)=$1) AND e.status <> 'terminated'
+		AND EXISTS (SELECT 1 FROM perf_reviews r WHERE r.employee_id=e.id AND r.cycle_id=$2)`, []any{mgrEmail, cid}, &reports)
 	require.Equal(t, reports, len(tr.List()))
 
 	// IDOR: a review of somebody who is not Kwame's report is a 404 for the manager; employees and non managers are denied

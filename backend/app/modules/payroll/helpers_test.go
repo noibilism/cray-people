@@ -176,3 +176,16 @@ func testTenant(t *testing.T, slug string) uuid.UUID {
 	testkit.Boot(t)
 	return testkit.TenantID(t, slug)
 }
+
+// payableCount is the number of employees a monthly run for period (YYYY-MM) must pay, derived from the
+// data with the payroll rule written out independently: active pay profile in the group, started on or
+// before the period end, not left before the period start. Seeded headcount changes as other modules add
+// leavers and joiners, so tests must not hard-code it.
+func payableCount(t *testing.T, f fixture, period string) int64 {
+	t.Helper()
+	return scalar[int64](t, `SELECT count(*) FROM payroll_pay_profiles p JOIN employees e ON e.tenant_id=p.tenant_id AND e.id=p.employee_id
+		WHERE p.tenant_id=$1 AND p.pay_group_id=$2 AND p.status='active' AND e.entity_id=$3
+		  AND e.start_date <= (to_date($4||'-01','YYYY-MM-DD') + interval '1 month - 1 day')::date
+		  AND (e.end_date IS NULL OR e.end_date >= to_date($4||'-01','YYYY-MM-DD'))
+		  AND NOT (e.status='terminated' AND e.end_date IS NULL)`, tenantID(t), f.group, f.entity, period)
+}

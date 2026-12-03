@@ -37,7 +37,9 @@ func TestRunLifecycleEndToEnd(t *testing.T) {
 
 	c := ok(t, post(t, runPath(id, "/calculate"), a.owner.Access, nil), 200)
 	require.Equal(t, "calculated", str(c.Data(), "status"))
-	require.EqualValues(t, 11, num(c.Data(), "employee_count"))
+	n := payableCount(t, f, period)
+	require.Greater(t, n, int64(6)) // enough for the pagination checks below
+	require.EqualValues(t, n, num(c.Data(), "employee_count"))
 	require.Positive(t, num(c.Data(), "total_net_minor"))
 	require.Equal(t, num(c.Data(), "total_gross_minor"), num(c.Data(), "total_net_minor")+num(c.Data(), "total_deductions_minor"))
 
@@ -53,7 +55,7 @@ func TestRunLifecycleEndToEnd(t *testing.T) {
 	next, _ := l.JSON()["page"].(map[string]any)["next_cursor"].(string)
 	require.NotEmpty(t, next)
 	l2 := ok(t, get(t, runPath(id, "/lines?limit=50&cursor="+next), a.fin.Access), 200)
-	require.Len(t, l2.List(), 6)
+	require.Len(t, l2.List(), int(n)-5)
 	require.NotContains(t, string(l.Body), "account_number")
 	one := l.List()[0].(map[string]any)
 	q := ok(t, get(t, runPath(id, "/lines?q="+str(one, "employee_name")[:4]), a.fin.Access), 200)

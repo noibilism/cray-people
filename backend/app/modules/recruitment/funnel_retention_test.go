@@ -23,7 +23,7 @@ func stageCounts(t *testing.T, r interface{ Data() map[string]any }) []int {
 	return out
 }
 
-// seededVacancies pages through the vacancies that the seed created (tests name theirs "T-...").
+// seededVacancies pages through the vacancies that the recruitment seed created (tests name theirs "T-...").
 func seededVacancies(t *testing.T, h, query string) []map[string]any {
 	t.Helper()
 	var out []map[string]any
@@ -33,6 +33,12 @@ func seededVacancies(t *testing.T, h, query string) []map[string]any {
 		require.Equal(t, 200, l.Status)
 		for _, it := range l.List() {
 			m := it.(map[string]any)
+			// the reports seed adds closed history vacancies posted over 100 days ago; they are not part of the recruitment brief
+			if ps, _ := m["posted_at"].(string); ps != "" {
+				if pt, err := time.Parse(time.RFC3339, ps); err == nil && pt.Before(time.Now().AddDate(0, 0, -100)) {
+					continue
+				}
+			}
 			if !strings.HasPrefix(m["title"].(string), "T-") {
 				out = append(out, m)
 			}
@@ -95,7 +101,8 @@ func TestFunnelMath(t *testing.T) {
 	f = call(t, "GET", "/admin/recruitment/funnel?vacancy="+v, h, nil)
 	require.EqualValues(t, 1, f.Data()["offers_out"])
 	call(t, "POST", appURL(ids[1], "offer/accept"), h, nil)
-	require.Equal(t, 200, call(t, "POST", appURL(ids[1], "hire"), h, map[string]any{"start_date": startDate(), "entity": "GPAY"}).Status)
+	hr0 := call(t, "POST", appURL(ids[1], "hire"), h, map[string]any{"start_date": startDate(), "entity": "GPAY"})
+	require.Equal(t, 200, hr0.Status, string(hr0.Body))
 	f = call(t, "GET", "/admin/recruitment/funnel?vacancy="+v, h, nil)
 	require.Equal(t, []int{5, 3, 2, 1, 1}, stageCounts(t, f))
 	require.EqualValues(t, 100, f.Data()["offer_acceptance_pct"])

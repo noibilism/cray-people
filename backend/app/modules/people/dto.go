@@ -5,6 +5,7 @@ import "time"
 // ---------- requests ----------
 
 type createEmployeeReq struct {
+	applicationID  string // set by CreateEmployee for recruitment hires; never bound from JSON
 	FirstName      string `json:"first_name" validate:"required,notblank,max=80"`
 	LastName       string `json:"last_name" validate:"required,notblank,max=80"`
 	PreferredName  string `json:"preferred_name" validate:"max=80"`

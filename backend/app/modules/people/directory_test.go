@@ -69,7 +69,16 @@ func TestOrgChart(t *testing.T) {
 	}
 	require.NotContains(t, string(r.Body), "salary")
 	require.NotContains(t, string(r.Body), "@cray.test")
-	require.Len(t, get(t, acmeTok(t), "/org-chart").List(), 12)
+	// acme sees its own people only (the count moves with seeds and with leavers other tests create), none of cray's nodes
+	acme := get(t, acmeTok(t), "/org-chart").List()
+	require.NotEmpty(t, acme)
+	crayIDs := map[string]bool{}
+	for _, x := range r.List() {
+		crayIDs[str(x.(map[string]any), "id")] = true
+	}
+	for _, x := range acme {
+		require.False(t, crayIDs[str(x.(map[string]any), "id")], "cray node in acme org chart")
+	}
 }
 
 func TestTeamScope(t *testing.T) {

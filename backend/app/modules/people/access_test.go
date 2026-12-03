@@ -63,7 +63,18 @@ func TestCrossTenantIsolation(t *testing.T) {
 	l := get(t, acme, "/admin/people?limit=100")
 	require.Equal(t, 200, l.Status)
 	require.NotContains(t, string(l.Body), "@cray.test")
-	require.Len(t, l.List(), 12)
+	// every row is an acme row (headcount varies with other seeds and tests, so no absolute count)
+	require.GreaterOrEqual(t, len(l.List()), 12)
+	for _, x := range l.List() {
+		require.True(t, strings.HasSuffix(str(x.(map[string]any), "email"), "@acme.test"), "non-acme row in acme list: %v", x)
+	}
+	crayIDs := map[string]bool{}
+	for _, x := range get(t, hr, "/directory?limit=100").List() {
+		crayIDs[str(x.(map[string]any), "id")] = true
+	}
+	for _, x := range l.List() {
+		require.False(t, crayIDs[str(x.(map[string]any), "id")], "cray employee leaked into acme list")
+	}
 	// a cray change request id is invisible to acme
 	crs := get(t, hr, "/admin/change-requests?status=pending")
 	cid := str(crs.List()[0].(map[string]any), "id")

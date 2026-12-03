@@ -12,8 +12,8 @@ import (
 )
 
 func TestApplyHappyPathAndStorage(t *testing.T) {
+	h := tok(t, "cray", hr) // first: boots the app and runs the seeds, which write their own files to the default store
 	store := memStore(t)
-	h := tok(t, "cray", hr)
 	v := newVacancy(t, h, true, nil)
 	email := newEmail()
 	r := apply(t, "cray", v, applyFields(email), "", cvPart())

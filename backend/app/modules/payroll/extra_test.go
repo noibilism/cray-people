@@ -58,7 +58,7 @@ func TestCalculationIssuesBlockSubmission(t *testing.T) {
 	c := ok(t, post(t, runPath(id, "/calculate"), a.owner.Access, nil), 200)
 	require.EqualValues(t, 1, num(c.Data(), "issue_count"))
 	require.Contains(t, string(c.Body), "currency_mismatch")
-	require.EqualValues(t, 10, num(c.Data(), "employee_count"), "the employee with the issue is left out")
+	require.EqualValues(t, payableCount(t, f, "2031-02")-1, num(c.Data(), "employee_count"), "the employee with the issue is left out")
 	ok(t, post(t, runPath(id, "/submit"), a.owner.Access, nil), 409)
 }
 

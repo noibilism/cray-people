@@ -2,6 +2,7 @@ package people
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -263,6 +264,10 @@ type NewEmployee struct {
 	StartDate                             string // YYYY-MM-DD, default today
 	Phone, PersonalEmail                  string
 	Source                                string // recruitment, import, admin ...
+	ApplicationID                         string // recruitment application that produced this hire; carried on employee.hired
+	// LenientRefs makes department, location and grade optional lookups: free text that matches no reference row
+	// is dropped instead of failing the hire (the ATS keeps free-text department and location names).
+	LenientRefs bool
 }
 
 // CreateEmployee creates an employee exactly like POST /admin/people (history, employee.hired event, audit) inside
@@ -272,7 +277,25 @@ func CreateEmployee(ctx context.Context, db core.DBTX, p *core.Principal, in New
 	if src == "" {
 		src = "api"
 	}
-	req := createEmployeeReq{FirstName: in.FirstName, LastName: in.LastName, Email: in.Email, EntityID: in.EntityID, JobTitle: in.JobTitle, Department: in.Department,
+	if in.LenientRefs {
+		for _, f := range []struct {
+			kind, field string
+			v           *string
+		}{{"departments", "department", &in.Department}, {"locations", "location", &in.Location}, {"grades", "grade", &in.Grade}} {
+			if strings.TrimSpace(*f.v) == "" {
+				continue
+			}
+			if _, err := resolveRef(ctx, db, p.TenantID, f.kind, f.field, *f.v); err != nil {
+				var ae *core.AppError
+				if errors.As(err, &ae) && ae.Status == 422 {
+					*f.v = ""
+					continue
+				}
+				return EmployeeBrief{}, err
+			}
+		}
+	}
+	req := createEmployeeReq{applicationID: in.ApplicationID, FirstName: in.FirstName, LastName: in.LastName, Email: in.Email, EntityID: in.EntityID, JobTitle: in.JobTitle, Department: in.Department,
 		Grade: in.Grade, Location: in.Location, ManagerID: in.ManagerID, EmploymentType: in.EmploymentType, StartDate: in.StartDate, Phone: in.Phone, PersonalEmail: in.PersonalEmail}
 	if err := core.Validate(&req); err != nil {
 		return EmployeeBrief{}, err

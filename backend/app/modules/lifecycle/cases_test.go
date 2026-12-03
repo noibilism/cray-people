@@ -317,8 +317,8 @@ func TestFinalPayAmountNeedsPayrollAccess(t *testing.T) {
 	require.Equal(t, "flagged", flag.Data()["final_pay"].(map[string]any)["status"])
 	require.Equal(t, 200, call(t, "POST", "/admin/offboarding/"+id+"/final-pay", u.owner, map[string]any{"status": "paid", "currency": "NGN", "amount_minor": 100}).Status)
 	require.Equal(t, 409, call(t, "POST", "/admin/offboarding/"+id+"/final-pay", u.owner, map[string]any{"status": "ready"}).Status, "paid is final")
-	// the employee is not terminated by an admin who only started the process: nothing else changed
-	require.Equal(t, "active", e.scalar(t, `SELECT status FROM employees WHERE tenant_id=$1 AND id=$2`, e.id, emp))
+	// starting offboarding moves the employee to notice (people subscribes to offboarding.started) but never terminates
+	require.Equal(t, "notice", e.scalar(t, `SELECT status FROM employees WHERE tenant_id=$1 AND id=$2`, e.id, emp))
 	// leaving employees already offboarded cannot be started twice, and terminated ones are refused
 	e.exec(t, `UPDATE employees SET status='terminated' WHERE tenant_id=$1 AND id=$2`, e.id, emp)
 	require.Equal(t, 409, call(t, "POST", "/admin/offboarding", u.hr, map[string]any{"employee_id": emp.String(), "last_day": day(midnight(2)), "reason": "other"}).Status)

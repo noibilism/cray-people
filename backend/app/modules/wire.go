@@ -41,10 +41,14 @@ func wire() {
 
 	// Hiring: an accepted offer creates the employee through the people module.
 	recruitment.SetEmployeeCreator(recruitment.EmployeeCreatorFunc(func(ctx context.Context, db core.DBTX, p *core.Principal, h recruitment.NewHire) (uuid.UUID, error) {
+		empType := h.EmploymentType
+		if empType == "internship" { // recruitment and people name this type differently
+			empType = "intern"
+		}
 		e, err := people.CreateEmployee(ctx, db, p, people.NewEmployee{
 			FirstName: h.FirstName, LastName: h.LastName, Email: h.Email, EntityID: h.EntityID.String(),
-			JobTitle: h.JobTitle, Department: h.Department, Location: h.Location, EmploymentType: h.EmploymentType,
-			StartDate: h.StartDate, Phone: h.Phone, Source: "recruitment",
+			JobTitle: h.JobTitle, Department: h.Department, Location: h.Location, EmploymentType: empType,
+			StartDate: h.StartDate, Phone: h.Phone, Source: "recruitment", ApplicationID: h.ApplicationID.String(), LenientRefs: true,
 		})
 		if err != nil {
 			return uuid.Nil, err

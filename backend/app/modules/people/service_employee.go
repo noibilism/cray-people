@@ -368,10 +368,14 @@ func createEmployee(ctx context.Context, db core.DBTX, p *core.Principal, scope 
 	if e.DeptID.Valid {
 		deptStr = e.DeptID.UUID.String()
 	}
-	if err := emit(ctx, db, tenant, "employee.hired", e, a, map[string]any{
+	hired := map[string]any{
 		"entity_id": e.EntityID.String(), "start_date": dateStr(start), "department_id": deptStr, "role_key": roleKey(title), "source": source,
 		"job_title": title, "employee_number": e.Number,
-	}, "employee.hired:"+id.String()); err != nil {
+	}
+	if req.applicationID != "" {
+		hired["application_id"] = req.applicationID
+	}
+	if err := emit(ctx, db, tenant, "employee.hired", e, a, hired, "employee.hired:"+id.String()); err != nil {
 		return nil, err
 	}
 	if err := recordAudit(ctx, "people.employee.create", e, nil, empAuditView(e), false, map[string]any{"source": source}); err != nil {
