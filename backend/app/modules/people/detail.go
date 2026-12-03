@@ -57,24 +57,25 @@ func salaryKey(k string) bool {
 
 type adminDetail struct {
 	PersonRow
-	DepartmentName        string         `json:"department_name"`
-	ProbationEnd          *string        `json:"probation_end"`
-	Grade                 string         `json:"grade"`
-	GradeID               *string        `json:"grade_id"`
-	CostCentre            string         `json:"cost_centre"`
-	LocationID            *string        `json:"location_id"`
-	Overview              map[string]any `json:"overview"`
-	Job                   map[string]any `json:"job"`
-	Pay                   map[string]any `json:"pay,omitempty"`
-	Documents             []documentOut  `json:"documents"`
-	TimeOff               any            `json:"time_off"`
-	Devices               any            `json:"devices"`
-	Learning              any            `json:"learning"`
-	Performance           any            `json:"performance"`
-	Access                any            `json:"access"`
-	History               []historyOut   `json:"history"`
-	ChangeRequestsPending int            `json:"change_requests_pending"`
-	DirectReports         int            `json:"direct_reports"`
+	DepartmentName        string           `json:"department_name"`
+	ProbationEnd          *string          `json:"probation_end"`
+	Grade                 string           `json:"grade"`
+	GradeID               *string          `json:"grade_id"`
+	CostCentre            string           `json:"cost_centre"`
+	LocationID            *string          `json:"location_id"`
+	Overview              map[string]any   `json:"overview"`
+	Job                   map[string]any   `json:"job"`
+	Pay                   map[string]any   `json:"pay,omitempty"`
+	Documents             []documentOut    `json:"documents"`
+	TimeOff               any              `json:"time_off"`
+	Devices               any              `json:"devices"`
+	Learning              any              `json:"learning"`
+	Performance           any              `json:"performance"`
+	Access                any              `json:"access"`
+	Login                 core.LoginAccess `json:"login"`
+	History               []historyOut     `json:"history"`
+	ChangeRequestsPending int              `json:"change_requests_pending"`
+	DirectReports         int              `json:"direct_reports"`
 }
 
 // buildDetail assembles every tab block in a fixed number of queries.
@@ -142,6 +143,9 @@ func buildDetail(ctx context.Context, db core.DBTX, p *core.Principal, e *empRec
 		}
 	}
 	d.Devices, d.Access = []any{}, []any{}
+	if d.Login, err = core.EmployeeLoginAccess(ctx, db, tenant, e.ID); err != nil {
+		return nil, err
+	}
 	provMu.RLock()
 	provs := make(map[string]TabProvider, len(tabProviders))
 	for k, v := range tabProviders {

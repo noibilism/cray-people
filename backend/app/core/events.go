@@ -14,7 +14,7 @@ import (
 //
 // Catalogue (name: payload keys). Emitters own the payload shape; subscribers must tolerate extra keys.
 //
-//	employee.hired        employee_id, entity_id, start_date, department_id, role_key, source
+//	employee.hired        employee_id, entity_id, start_date, department_id, role_key, source, job_title, employee_number, work_email, full_name (core subscribes: hire-to-login)
 //	employee.updated      employee_id, changed_fields
 //	employee.moved        employee_id, from{entity,department,role}, to{...}, effective_date
 //	employee.terminated   employee_id, last_day, reason

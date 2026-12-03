@@ -53,6 +53,23 @@ const access = z
   .object({ provider: z.string(), name: str, status: str, detail: str, last_sync_at: str })
   .passthrough();
 
+const loginAccess = z
+  .object({
+    status: z.enum(['none', 'invited', 'active', 'disabled']).catch('none'),
+    user_id: str,
+    email: str,
+    locked: z.boolean().nullish(),
+    mfa_enabled: z.boolean().nullish(),
+    last_login_at: str,
+    invite_expires_at: str,
+    invite_expired: z.boolean().nullish(),
+  })
+  .passthrough();
+
+export const inviteLinkSchema = z
+  .object({ invite_link: z.string(), expires_at: z.string(), user_id: z.string() })
+  .passthrough();
+
 export const personDetailSchema = personSchema
   .extend({
     probation_end: str,
@@ -128,6 +145,7 @@ export const personDetailSchema = personSchema
       })
       .nullish(),
     access: z.array(access).default([]),
+    login: loginAccess.nullish(),
     history: z.array(historyItem).default([]),
     offboarding_id: str,
   })

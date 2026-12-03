@@ -17,6 +17,7 @@ export const PUBLIC_PREFIXES = [
   '/mfa',
   '/forgot-password',
   '/reset-password',
+  '/accept-invite',
   '/careers',
   '/403',
   '/offline',

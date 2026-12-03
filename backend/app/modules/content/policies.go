@@ -100,7 +100,7 @@ func notifyPublished(ctx context.Context, db core.DBTX, tenant uuid.UUID, pol po
 	if ver > 1 {
 		title = "Policy updated: " + pol.Title
 	}
-	_, _ = notify.ToUsers(ctx, users, notify.Message{Kind: "policy.published", Title: title, Body: "Please read and acknowledge it.", Link: "/policies/" + pol.ID.String()})
+	_, _ = notify.ToUsers(ctx, users, notify.Message{Kind: "policy.published", Title: title, Body: "Please read and acknowledge it.", Link: "/policies?doc=" + pol.ID.String()})
 }
 
 // ---------- employee side ----------

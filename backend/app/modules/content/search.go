@@ -42,13 +42,13 @@ func searchPeople(ctx context.Context, db core.DBTX, tenant uuid.UUID, q string,
 		FROM employees e LEFT JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
 		WHERE e.tenant_id=$1 AND e.status<>'terminated' AND (e.first_name || ' ' || e.last_name ILIKE $2 ESCAPE '\' OR e.work_email ILIKE $2 ESCAPE '\' OR e.job_title ILIKE $2 ESCAPE '\')
 		ORDER BY (lower(e.first_name || ' ' || e.last_name) LIKE lower($4) || '%') DESC, lower(e.last_name), lower(e.first_name), e.id LIMIT $3`,
-		[]any{tenant, like, limit, sqlb.Prefix(q)[:len(sqlb.Prefix(q))-1]}, "person", "/people/")
+		[]any{tenant, like, limit, sqlb.Prefix(q)[:len(sqlb.Prefix(q))-1]}, "person", "/directory?person=")
 }
 
 func searchPolicies(ctx context.Context, db core.DBTX, v viewer, q string, limit int) ([]searchreg.Hit, error) {
 	return hitsFrom(ctx, db, `SELECT p.id, p.title, p.category FROM policies p WHERE p.tenant_id=$1 AND p.status='published' AND p.title ILIKE $2 ESCAPE '\' AND `+
 		audienceSQL("policy_audience", "policy_id", "p", "$4", "$5")+` ORDER BY lower(p.title), p.id LIMIT $3`,
-		[]any{v.TenantID, sqlb.Like(q), limit, v.EntityID, v.DepartmentID}, "policy", "/policies/")
+		[]any{v.TenantID, sqlb.Like(q), limit, v.EntityID, v.DepartmentID}, "policy", "/policies?doc=")
 }
 
 func searchNews(ctx context.Context, db core.DBTX, v viewer, q string, limit int) ([]searchreg.Hit, error) {

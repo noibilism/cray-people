@@ -202,3 +202,22 @@ func TestPlansAdminsAndHealth(t *testing.T) {
 	require.Equal(t, 200, h.Status, string(h.Body))
 	require.Contains(t, string(h.Body), "migrations")
 }
+
+func TestTenantListCarriesEmployeeAndEntityCounts(t *testing.T) {
+	pt := testkit.Platform(t)
+	r := testkit.Do(t, testkit.Req{Path: "/platform/tenants?q=cray&limit=20", Token: pt.Access})
+	require.Equal(t, 200, r.Status, string(r.Body))
+	var found bool
+	for _, it := range r.List() {
+		m := it.(map[string]any)
+		if m["slug"] != "cray" {
+			continue
+		}
+		found = true
+		require.GreaterOrEqual(t, m["employee_count"].(float64), float64(268))
+		require.GreaterOrEqual(t, m["entity_count"].(float64), float64(1))
+		_, hasHR := m["salary"]
+		require.False(t, hasHR, "counts only")
+	}
+	require.True(t, found, string(r.Body))
+}

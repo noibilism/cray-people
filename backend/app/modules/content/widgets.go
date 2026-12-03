@@ -183,7 +183,7 @@ func Widgets(ctx contractshttp.Context) contractshttp.Response {
 		}
 		for _, pp := range pend {
 			due := pp.DueDate
-			tasks = append(tasks, widgetTask{ID: "policy:" + pp.ID.String(), Title: "Acknowledge " + pp.Title, Due: due, Href: "/policies/" + pp.ID.String()})
+			tasks = append(tasks, widgetTask{ID: "policy:" + pp.ID.String(), Title: "Acknowledge " + pp.Title, Due: due, Href: "/policies?doc=" + pp.ID.String()})
 		}
 		devs, err := assets.DevicesForEmployee(ctx, db, p.TenantID, *v.EmployeeID)
 		if err != nil {

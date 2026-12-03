@@ -74,14 +74,21 @@ export function ForgotPasswordForm() {
           onChange={(e) => setEmail(e.target.value)}
         />
       </Field>
-      <Button type="submit" size="lg" className="w-full" loading={busy} disabled={!email} data-testid="btn-submit">
+      <Button
+        type="submit"
+        size="lg"
+        className="w-full"
+        loading={busy}
+        disabled={!email}
+        data-testid="btn-submit"
+      >
         Send reset link
       </Button>
     </form>
   );
 }
 
-export function ResetPasswordForm() {
+export function ResetPasswordForm({ invite = false }: { invite?: boolean } = {}) {
   const params = useSearchParams();
   const token = params.get('token') ?? '';
   const [password, setPassword] = useState('');
@@ -101,8 +108,12 @@ export function ResetPasswordForm() {
     } catch (err) {
       setError(
         isApiError(err) && err.isValidation
-          ? err.message
-          : 'This link is invalid or has expired. Request a new one.',
+          ? err.fieldErrors.password
+            ? `Password ${err.fieldErrors.password}`
+            : err.message
+          : invite
+            ? 'This invitation is invalid, already used or has expired. Ask your administrator for a new one.'
+            : 'This link is invalid or has expired. Request a new one.',
       );
     } finally {
       setBusy(false);
@@ -112,14 +123,18 @@ export function ResetPasswordForm() {
   if (!token)
     return (
       <p role="alert" className="text-sm font-semibold text-bad">
-        This reset link is missing its token. Request a new link.
+        {invite
+          ? 'This invitation link is missing its token. Ask your administrator for a new one.'
+          : 'This reset link is missing its token. Request a new link.'}
       </p>
     );
   if (done)
     return (
       <div role="status" className="space-y-4 text-sm">
         <p data-testid="form-success" className="rounded-ctl bg-good-bg px-3.5 py-3 font-semibold text-good">
-          Password updated. You can sign in now.
+          {invite
+            ? 'Your password is set. Sign in to finish setting up your account; you may be asked to set up two-step verification.'
+            : 'Password updated. You can sign in now.'}
         </p>
         <Link
           href="/login"
@@ -136,7 +151,7 @@ export function ResetPasswordForm() {
           {error}
         </p>
       ) : null}
-      <Field name="password" label="New password" required>
+      <Field name="password" label={invite ? 'Choose a password' : 'New password'} required>
         <Input
           type="password"
           autoComplete="new-password"
@@ -146,7 +161,12 @@ export function ResetPasswordForm() {
         />
       </Field>
       <Rules password={password} />
-      <Field name="password_confirm" label="Confirm new password" error={mismatch ? 'Passwords do not match' : null} required>
+      <Field
+        name="password_confirm"
+        label="Confirm new password"
+        error={mismatch ? 'Passwords do not match' : null}
+        required
+      >
         <Input
           type="password"
           autoComplete="new-password"
@@ -163,7 +183,7 @@ export function ResetPasswordForm() {
         disabled={!checkPassword(password).ok || password !== confirm}
         data-testid="btn-submit"
       >
-        Set new password
+        {invite ? 'Set password and continue' : 'Set new password'}
       </Button>
     </form>
   );
@@ -199,7 +219,11 @@ export function ChangePasswordForm() {
   return (
     <form onSubmit={submit} className="max-w-md space-y-4">
       {done ? (
-        <p data-testid="form-success" role="status" className="rounded-ctl bg-good-bg px-3.5 py-3 text-sm font-semibold text-good">
+        <p
+          data-testid="form-success"
+          role="status"
+          className="rounded-ctl bg-good-bg px-3.5 py-3 text-sm font-semibold text-good"
+        >
           Password changed. Other devices were signed out.
         </p>
       ) : null}
@@ -227,7 +251,12 @@ export function ChangePasswordForm() {
         />
       </Field>
       <Rules password={password} />
-      <Field name="password_confirm" label="Confirm new password" error={mismatch ? 'Passwords do not match' : null} required>
+      <Field
+        name="password_confirm"
+        label="Confirm new password"
+        error={mismatch ? 'Passwords do not match' : null}
+        required
+      >
         <Input
           type="password"
           autoComplete="new-password"

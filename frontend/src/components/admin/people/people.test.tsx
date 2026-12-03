@@ -89,7 +89,10 @@ describe('PeopleView', () => {
     await user.upload(within(d).getByTestId('field-file'), new File(['x'], 'a.txt', { type: 'text/plain' }));
     await user.click(within(d).getByTestId('btn-submit'));
     expect(within(d).getByTestId('form-error')).toHaveTextContent(/only .csv/i);
-    await user.upload(within(d).getByTestId('field-file'), new File(['first_name\nA'], 'p.csv', { type: 'text/csv' }));
+    await user.upload(
+      within(d).getByTestId('field-file'),
+      new File(['first_name\nA'], 'p.csv', { type: 'text/csv' }),
+    );
     await user.click(within(d).getByTestId('btn-submit'));
     expect(await within(d).findByTestId('import-summary')).toHaveTextContent('1 created');
   });
@@ -108,7 +111,9 @@ describe('PeopleView', () => {
     await user.click(screen.getByRole('button', { name: 'Clear selection' }));
     await user.selectOptions(screen.getByTestId('filter-status'), 'probation');
     await user.click(await screen.findByTestId('btn-save-filter'));
-    expect(JSON.parse(localStorage.getItem('cray.people.savedFilters.v1') ?? '[]')).toEqual([{ name: 'Probation', entity: '', status: 'probation', country: '' }]);
+    expect(JSON.parse(localStorage.getItem('cray.people.savedFilters.v1') ?? '[]')).toEqual([
+      { name: 'Probation', entity: '', status: 'probation', country: '' },
+    ]);
     await user.click(screen.getByRole('button', { name: 'Clear filters' }));
     await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(3));
     await user.click(screen.getByRole('button', { name: 'Probation' }));
@@ -126,11 +131,37 @@ describe('PeopleView', () => {
 });
 
 describe('PersonDetailView', () => {
+  it('shows the sign-in state and generates a copyable invite link', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderAdminA(<PersonDetailView id="p-1" />);
+    await user.click(await screen.findByRole('tab', { name: /access/i }));
+    expect(await screen.findByTestId('status-login')).toHaveTextContent('Invited');
+    expect(screen.queryByTestId('invite-link')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('btn-generate-invite'));
+    const field = (await screen.findByTestId('invite-link')) as HTMLInputElement;
+    expect(field.value).toContain('/accept-invite?token=');
+    await user.click(screen.getByTestId('btn-copy-invite'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(field.value));
+  });
+
   it('renders every tab panel', async () => {
     const user = userEvent.setup();
     renderAdminA(<PersonDetailView id="p-1" />);
     await screen.findByText('Tunde Bello');
-    for (const tab of ['overview', 'job', 'pay', 'documents', 'time-off', 'devices', 'learning', 'performance', 'access', 'history']) {
+    for (const tab of [
+      'overview',
+      'job',
+      'pay',
+      'documents',
+      'time-off',
+      'devices',
+      'learning',
+      'performance',
+      'access',
+      'history',
+    ]) {
       await user.click(screen.getByTestId(`tab-${tab}`));
       expect(screen.getByTestId(`panel-${tab}`)).toBeInTheDocument();
     }
@@ -156,7 +187,9 @@ describe('PersonDetailView', () => {
     await user.click(screen.getByTestId('btn-save'));
     await waitFor(() => expect(screen.getByTestId('panel-job')).toHaveTextContent('Senior QA Engineer'));
     await user.click(screen.getByTestId('tab-history'));
-    expect(await within(screen.getByTestId('panel-history')).findByText(/Job title changed/)).toBeInTheDocument();
+    expect(
+      await within(screen.getByTestId('panel-history')).findByText(/Job title changed/),
+    ).toBeInTheDocument();
   });
 
   it('reveals a sensitive value only with a valid code, then masks again on tab change', async () => {
@@ -211,7 +244,10 @@ describe('PersonDetailView', () => {
     await user.type(within(d).getByTestId('field-last_day'), '2026-12-30');
     await user.click(within(d).getByTestId('btn-submit'));
     await waitFor(() => expect(screen.getByTestId('status-employee')).toHaveTextContent(/leaving/i));
-    expect(screen.getByRole('link', { name: 'Open offboarding' })).toHaveAttribute('href', '/admin/offboarding/off-1');
+    expect(screen.getByRole('link', { name: 'Open offboarding' })).toHaveAttribute(
+      'href',
+      '/admin/offboarding/off-1',
+    );
     expect(screen.getByTestId('btn-terminate')).toBeDisabled();
   });
 

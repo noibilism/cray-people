@@ -345,7 +345,8 @@ export function FilterSelect({
       aria-label={label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="h-10 rounded-ctl border border-[#D5E2F5] bg-white px-3 text-sm font-semibold text-navy"
+      // Fixed width: the options arrive after first paint and would otherwise resize the control and re-wrap the filter bar.
+      className="h-10 w-44 max-w-full rounded-ctl border border-[#D5E2F5] bg-white px-3 text-sm font-semibold text-navy"
     >
       <option value="">{allLabel}</option>
       {options.map((o) => (

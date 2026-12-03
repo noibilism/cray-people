@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button, Card, Chip, EmptyState, Icon, PageHeader, Panel, Skeleton, useToast } from '@/components/ui';
 import { Async } from '@/components/employee/selfservice/Async';
 import { cn } from '@/lib/cn';
@@ -21,17 +21,14 @@ const MASK = '••••••';
 
 export function PayslipsView() {
   const list = usePayslips();
-  const [selected, setSelected] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   const [hidden, setHidden] = useState(false);
-
-  useEffect(() => {
-    if (selected || !list.data) return;
-    const first = list.data.find((p) => !p.locked);
-    if (first) setSelected(first.id);
-  }, [list.data, selected]);
+  // Default to the newest unlocked payslip. Derived during render (not in an effect) so server-rendered HTML
+  // already contains the detail and the page does not shift after hydration.
+  const selected = picked ?? list.data?.find((p) => !p.locked)?.id ?? null;
 
   const pick = (id: string) => {
-    setSelected(id);
+    setPicked(id);
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 

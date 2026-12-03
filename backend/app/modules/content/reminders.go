@@ -58,7 +58,7 @@ func remindWithGap(ctx context.Context, db core.DBTX, tenant uuid.UUID, pol polR
 		return 0, err
 	}
 	if len(ids) > 0 {
-		_, err = notify.ToEmployees(ctx, db, tenant, ids, notify.Message{Kind: "policy.reminder", Title: "Reminder: please acknowledge " + pol.Title, Body: "This policy is waiting for your acknowledgement.", Link: "/policies/" + pol.ID.String()})
+		_, err = notify.ToEmployees(ctx, db, tenant, ids, notify.Message{Kind: "policy.reminder", Title: "Reminder: please acknowledge " + pol.Title, Body: "This policy is waiting for your acknowledgement.", Link: "/policies?doc=" + pol.ID.String()})
 		if err != nil {
 			return 0, core.ErrInternal(err)
 		}

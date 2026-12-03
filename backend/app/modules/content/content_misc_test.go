@@ -117,7 +117,7 @@ func TestWidgets(t *testing.T) {
 	require.NotEmpty(t, d["tasks"], "Tunde has a policy to sign")
 	task := d["tasks"].([]any)[0].(map[string]any)
 	require.Contains(t, task["id"], "policy:")
-	require.Contains(t, task["href"], "/policies/")
+	require.Contains(t, task["href"], "/policies?doc=")
 	hols := d["upcoming_holidays"].([]any)
 	require.NotEmpty(t, hols)
 	for _, h := range hols {

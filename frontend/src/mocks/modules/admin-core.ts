@@ -163,6 +163,7 @@ const detail = (p: P) => ({
   documents: [{ id: 'd1', name: 'Employment contract', status: 'Signed' }],
   devices: [{ id: 'dv1', name: 'Laptop CRY-LT-0418', tag: 'CRY-LT-0418', issued_at: '2025-01-09', status: 'Acknowledged' }],
   access: [{ provider: 'slack', name: 'Slack', status: 'active' }],
+  login: { status: 'invited', invite_expires_at: null, invite_expired: false },
   history: p.history,
 });
 
@@ -236,6 +237,11 @@ export const adminCoreHandlers: HttpHandler[] = [
     if (b.job_title) p.history.unshift({ id: mockId('h'), at: new Date().toISOString(), change: `Job title changed to ${String(b.job_title)}`, by: 'Amina Okafor' });
     return HttpResponse.json({ data: detail(p) });
   }),
+  http.post(`${API}/admin/people/:id/invite`, ({ params }) =>
+    HttpResponse.json({
+      data: { user_id: 'u-new', invite_link: `http://localhost:3001/accept-invite?token=v1.t.${String(params.id)}.secret`, expires_at: new Date(Date.now() + 7 * 864e5).toISOString() },
+    }),
+  ),
   http.post(`${API}/admin/people/:id/promote`, async ({ params, request }) => {
     const b = await body(request);
     const p = people.find((x) => x.id === params.id);

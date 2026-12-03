@@ -10,14 +10,17 @@ const devenv = require('../../lib/devenv.js');
 
 module.exports = async (browser, context) => {
   const url = new URL(context.url);
-  if (url.pathname.startsWith('/careers')) return;
+  const isPublic = url.pathname.startsWith('/careers') || url.pathname.startsWith('/login');
   const admin = url.pathname.startsWith('/admin');
   const email = admin ? 'amina.okafor@cray.test' : 'tunde.bello@cray.test';
   const password = devenv.password();
   const page = await browser.newPage();
+  // Start every run from a clean session so each URL signs in as its own persona.
+  await (await page.createCDPSession()).send('Network.clearBrowserCookies');
+  if (isPublic) { await page.close(); return; }
   await page.goto(`${url.origin}/login`, { waitUntil: 'networkidle0' });
   const t = await page.$('[data-testid="field-tenant"]');
-  if (t) await t.type(env.QA_TENANT || 'cray');
+  if (t && process.env.QA_TENANT) { await t.click({ clickCount: 3 }); await t.type(process.env.QA_TENANT); }
   await page.type('[data-testid="field-email"]', email);
   await page.type('[data-testid="field-password"]', password);
   await page.click('[data-testid="btn-login"]');

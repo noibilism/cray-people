@@ -3,6 +3,7 @@ package people
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"crayhr/app/core"
@@ -133,7 +134,12 @@ func (*Module) Seed(ctx context.Context, db core.DBTX, sc core.SeedCtx) error {
 	// demo users by entity code
 	type du struct{ email, name string }
 	demoByEntity := map[string][]du{}
-	urows, err := db.QueryContext(ctx, `SELECT u.email, u.name, e.code FROM users u JOIN entities e ON e.tenant_id=u.tenant_id AND e.id=u.entity_id WHERE u.tenant_id=$1 ORDER BY u.email`, sc.TenantID)
+	// Only the pinned demo accounts count: logins created later (hire-to-login) also carry an entity and must not shift the seed.
+	demoEmails := make([]string, 0, len(demoDept))
+	for em := range demoDept {
+		demoEmails = append(demoEmails, em)
+	}
+	urows, err := db.QueryContext(ctx, `SELECT u.email, u.name, e.code FROM users u JOIN entities e ON e.tenant_id=u.tenant_id AND e.id=u.entity_id WHERE u.tenant_id=$1 AND lower(u.email) = ANY($2::text[]) ORDER BY u.email`, sc.TenantID, "{"+strings.Join(demoEmails, ",")+"}")
 	if err != nil {
 		return err
 	}

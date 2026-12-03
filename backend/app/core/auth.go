@@ -767,26 +767,42 @@ func PasswordForgot(ctx contractshttp.Context) contractshttp.Response {
 	return accepted
 }
 
-// sendAuthToken stores a one-time token and emails the link.
-func sendAuthToken(ctx context.Context, db DBTX, ref TenantRef, uid uuid.UUID, email, name, purpose string) error {
+// InviteTTL is how long an invite link stays valid.
+const InviteTTL = 7 * 24 * time.Hour
+
+// issueAuthToken stores a one-time token (retiring any earlier unused one of the same purpose) and returns the
+// opaque token, its expiry and the web link. Only an HMAC of the secret is stored.
+func issueAuthToken(ctx context.Context, db DBTX, ref TenantRef, uid uuid.UUID, purpose string) (tok, link string, exp time.Time, err error) {
 	s := Svc()
 	id := NewID()
 	tok, hash := newOpaque(ref.ID, id)
 	ttl := s.Cfg.ResetTokenTTL
+	path := "/reset-password"
 	if purpose == "invite" {
-		ttl = 7 * 24 * time.Hour
+		ttl, path = InviteTTL, "/accept-invite"
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE auth_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND purpose=$3 AND used_at IS NULL`, ref.ID, uid, purpose); err != nil {
+	exp = time.Now().Add(ttl)
+	if _, err = db.ExecContext(ctx, `UPDATE auth_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND purpose=$3 AND used_at IS NULL`, ref.ID, uid, purpose); err != nil {
+		return
+	}
+	if _, err = db.ExecContext(ctx, `INSERT INTO auth_tokens (id, tenant_id, user_id, purpose, token_hash, expires_at) VALUES ($1,$2,$3,$4,$5,$6)`, id, ref.ID, uid, purpose, hash, exp); err != nil {
+		return
+	}
+	link = strings.TrimRight(s.Cfg.WebURL, "/") + path + "?token=" + url.QueryEscape(tok)
+	return
+}
+
+// sendAuthToken stores a one-time token and emails the link.
+func sendAuthToken(ctx context.Context, db DBTX, ref TenantRef, uid uuid.UUID, email, name, purpose string) error {
+	_, link, exp, err := issueAuthToken(ctx, db, ref, uid, purpose)
+	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO auth_tokens (id, tenant_id, user_id, purpose, token_hash, expires_at) VALUES ($1,$2,$3,$4,$5,$6)`, id, ref.ID, uid, purpose, hash, time.Now().Add(ttl)); err != nil {
-		return err
-	}
-	path, subject, lead := "/reset-password", "Reset your Cray People password", "We received a request to reset your password."
+	ttl := time.Until(exp)
+	subject, lead := "Reset your Cray People password", "We received a request to reset your password."
 	if purpose == "invite" {
-		path, subject, lead = "/accept-invite", "You have been invited to Cray People", "You have been invited to "+ref.Name+" on Cray People."
+		subject, lead = "You have been invited to Cray People", "You have been invited to "+ref.Name+" on Cray People."
 	}
-	link := strings.TrimRight(s.Cfg.WebURL, "/") + path + "?token=" + url.QueryEscape(tok)
 	body := fmt.Sprintf("Hello %s,\n\n%s\n\nOpen this link to set your password (valid %s, single use):\n%s\n\nIf you did not expect this email, ignore it.\n", name, lead, ttl.Round(time.Minute), link)
 	return Mail().Send(ctx, Message{To: email, Subject: subject, Body: body})
 }
@@ -834,8 +850,15 @@ func PasswordReset(ctx contractshttp.Context) contractshttp.Response {
 			result = bad
 			return nil
 		}
-		var email string
-		if qerr := db.QueryRowContext(c, `SELECT email FROM users WHERE tenant_id=$1 AND id=$2`, ref.ID, uid).Scan(&email); qerr != nil {
+		var email, ustatus string
+		var adminLocked bool
+		if qerr := db.QueryRowContext(c, `SELECT email, status, admin_locked FROM users WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, ref.ID, uid).Scan(&email, &ustatus, &adminLocked); qerr != nil {
+			result = bad
+			return nil
+		}
+		// A disabled or locked person can never use an old link, and an invite only works while the user is still invited.
+		if ustatus == "disabled" || adminLocked || (purpose == "invite" && ustatus != "invited") {
+			_, _ = db.ExecContext(c, `UPDATE auth_tokens SET used_at=now() WHERE id=$1 AND tenant_id=$2`, op.ID, ref.ID)
 			result = bad
 			return nil
 		}

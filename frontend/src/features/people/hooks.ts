@@ -7,6 +7,7 @@ import { idem, listOf } from '../common';
 import {
   changeRequestSchema,
   importSummarySchema,
+  inviteLinkSchema,
   personDetailSchema,
   personSchema,
   refItemSchema,
@@ -71,6 +72,16 @@ export function useUpdatePerson(id: string) {
     mutationFn: (body: Record<string, unknown>) =>
       api.patch(`/admin/people/${encodeURIComponent(id)}`, body, { idempotencyKey: idem() }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'people'] }),
+  });
+}
+
+/** Creates the login if missing and rotates the single-use invite link (valid 7 days). */
+export function useInvitePerson(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.post(`/admin/people/${encodeURIComponent(id)}/invite`, {}, { schema: oneOf(inviteLinkSchema) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'people', 'detail', id] }),
   });
 }
 

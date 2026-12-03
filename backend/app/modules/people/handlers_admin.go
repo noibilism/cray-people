@@ -801,3 +801,30 @@ func DeleteView(ctx contractshttp.Context) contractshttp.Response {
 	}
 	return core.NoContent(ctx)
 }
+
+// AdminInvite handles POST /admin/people/{id}/invite: creates the login for the person when missing and
+// generates a fresh single-use invite link (7 days). Any earlier link stops working. Mail is not sent.
+func AdminInvite(ctx contractshttp.Context) contractshttp.Response {
+	id, err := routeUUID(ctx, "id", "Employee")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	p, scope, err := adminCtx(ctx, "people:write")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	db := core.DBFor(ctx)
+	e, err := getEmployeeScoped(ctx, db, p.TenantID, id, scope)
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	if e.Status == "terminated" {
+		return core.Fail(ctx, core.ErrConflict("A terminated person cannot be invited"))
+	}
+	ent := e.EntityID
+	link, err := core.IssueEmployeeInvite(ctx, db, p, core.EmployeeIdentity{ID: e.ID, EntityID: &ent, Email: e.Email, Name: e.name()})
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	return core.OK(ctx, link).Header("Cache-Control", "no-store")
+}

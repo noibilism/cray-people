@@ -119,6 +119,9 @@ type tenantOut struct {
 	SuspendReason       string          `json:"suspend_reason,omitempty"`
 	DeletionScheduledAt *time.Time      `json:"deletion_scheduled_at"`
 	CreatedAt           time.Time       `json:"created_at"`
+	// Usage counts, filled by the list endpoint only (null elsewhere).
+	EmployeeCount *int64 `json:"employee_count"`
+	EntityCount   *int64 `json:"entity_count"`
 }
 
 const tenantCols = `id, slug, name, status, coalesce(plan_id,''), limits, to_json(modules)::text, branding, coalesce(country,''), coalesce(default_currency,''),
@@ -189,10 +192,29 @@ func ListTenants(ctx contractshttp.Context) contractshttp.Response {
 		}
 		return rows.Err()
 	})
+	if err == nil {
+		err = fillUsageCounts(ctx, out)
+	}
 	if err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}
 	return core.PageReply(ctx, out, core.PageInfo{Total: core.Total(total), Page: page, Limit: pq.Limit})
+}
+
+// fillUsageCounts adds employee and entity counts (numbers only) to the tenants of one list page. Row level
+// security scopes a transaction to one tenant, so each tenant gets its own short read-only transaction.
+func fillUsageCounts(ctx context.Context, list []tenantOut) error {
+	for i := range list {
+		var emp, ent int64
+		err := core.WithTx(ctx, core.TxOptions{TenantID: list[i].ID, Realm: core.RealmPlatform, ReadOnly: true}, func(c context.Context, db core.DBTX) error {
+			return db.QueryRowContext(c, `SELECT (SELECT count(*) FROM employees WHERE tenant_id=$1), (SELECT count(*) FROM entities WHERE tenant_id=$1)`, list[i].ID).Scan(&emp, &ent)
+		})
+		if err != nil {
+			return err
+		}
+		list[i].EmployeeCount, list[i].EntityCount = &emp, &ent
+	}
+	return nil
 }
 
 func parseTenantID(ctx contractshttp.Context) (uuid.UUID, error) {

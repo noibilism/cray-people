@@ -370,7 +370,7 @@ func createEmployee(ctx context.Context, db core.DBTX, p *core.Principal, scope 
 	}
 	hired := map[string]any{
 		"entity_id": e.EntityID.String(), "start_date": dateStr(start), "department_id": deptStr, "role_key": roleKey(title), "source": source,
-		"job_title": title, "employee_number": e.Number,
+		"job_title": title, "employee_number": e.Number, "work_email": e.Email, "full_name": e.name(),
 	}
 	if req.applicationID != "" {
 		hired["application_id"] = req.applicationID
