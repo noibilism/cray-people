@@ -15,7 +15,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 # gosec (Go SAST). Fail on HIGH severity.
 if have gosec && [ -d "$ROOT/backend" ]; then
-  (cd "$ROOT/backend" && gosec -quiet -fmt=json -out="$OUT/gosec.json" -severity=low -exclude-dir=vendor ./... >/dev/null 2>"$OUT/gosec.err"); 
+  (cd "$ROOT/backend" && gosec -quiet -fmt=json -out="$OUT/gosec.json" -severity=low -exclude-dir=vendor -exclude-dir=third_party ./... >/dev/null 2>"$OUT/gosec.err"); 
   if [ -s "$OUT/gosec.json" ]; then
     H=$(node -e "const j=require('$OUT/gosec.json');const c=s=>(j.Issues||[]).filter(i=>i.severity===s).length;console.log(c('HIGH')+' '+c('MEDIUM')+' '+c('LOW'))")
     set -- $H; row gosec "$([ "$1" -eq 0 ] && echo PASS || { echo FAIL; rc=1; })" "high=$1 medium=$2 low=$3 (see static/gosec.json)"

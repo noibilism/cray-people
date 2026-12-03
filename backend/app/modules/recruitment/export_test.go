@@ -59,3 +59,10 @@ func Cumulative(in []Stage, byPos map[int]int, total int) []int {
 	}
 	return counts
 }
+
+// SetApplyCaps lowers the per vacancy and per tenant apply caps for a test and returns the restore function.
+func SetApplyCaps(perVacancyHour, perTenantDay int) func() {
+	v, t := applyPerVacancyPerHour, applyPerTenantPerDay
+	applyPerVacancyPerHour, applyPerTenantPerDay = perVacancyHour, perTenantDay
+	return func() { applyPerVacancyPerHour, applyPerTenantPerDay = v, t }
+}

@@ -19,6 +19,7 @@ ARG SESSION_COOKIE=cray_at
 ARG REFRESH_COOKIE=cray_rt
 ARG PLATFORM_SESSION_COOKIE=cray_pat
 ARG CSRF_COOKIE=cray_csrf
+ARG NEXT_PUBLIC_API_MOCKING=disabled
 ENV API_INTERNAL_URL=$API_INTERNAL_URL \
     NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_APP_DOMAIN=$NEXT_PUBLIC_APP_DOMAIN \
@@ -27,7 +28,12 @@ ENV API_INTERNAL_URL=$API_INTERNAL_URL \
     PLATFORM_SESSION_COOKIE=$PLATFORM_SESSION_COOKIE CSRF_COOKIE=$CSRF_COOKIE
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build
+# SEC-012: mock mode and the MSW service worker never ship. Refuse a mocked build, drop the worker script,
+# and fail if the build output still bundles the MSW runtime.
+RUN test "$NEXT_PUBLIC_API_MOCKING" != "enabled" \
+ && rm -f public/mockServiceWorker.js \
+ && npm run build \
+ && ! grep -rIl --include='*.js' -e 'setupWorker' .next/static .next/server 2>/dev/null | grep -q .
 
 FROM base AS runner
 WORKDIR /app

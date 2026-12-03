@@ -208,7 +208,7 @@ func seedRecruitingHistory(ctx context.Context, tx core.DBTX, tid uuid.UUID, sta
 	if len(entities) == 0 {
 		return nil
 	}
-	rng := rand.New(rand.NewSource(int64(tid[0])<<8 | int64(tid[1])))
+	rng := rand.New(rand.NewSource(int64(tid[0])<<8 | int64(tid[1]))) // #nosec G404 -- demo seed data only, never runs outside seeding (not security relevant)
 	var vac, cand, app, hist bulk
 	const maxArgs = 30000
 	flushAll := func() error {
@@ -462,7 +462,7 @@ func seedAudit(ctx context.Context, tx core.DBTX, tid uuid.UUID, staff int, now 
 	}
 	rs.Close()
 
-	rng := rand.New(rand.NewSource(int64(tid[2])<<16 | int64(tid[3])<<8 | 7))
+	rng := rand.New(rand.NewSource(int64(tid[2])<<16 | int64(tid[3])<<8 | 7)) // #nosec G404 -- demo seed data only, never runs outside seeding (not security relevant)
 	total := 0
 	for _, k := range auditKinds {
 		total += k.weight

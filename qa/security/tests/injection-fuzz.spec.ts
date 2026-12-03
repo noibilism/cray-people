@@ -5,6 +5,8 @@ import { DB_ERROR, FUZZ_STRINGS, NOSQLI, SECRET_LEAK, XSS } from '../lib/payload
 
 const QUERY_PARAMS = ['q', 'search', 'status', 'entity', 'dept', 'actor', 'action', 'object', 'filter', 'sort', 'cursor', 'limit', 'page', 'from', 'to', 'year', 'stage', 'vacancy', 'flag'];
 
+test.setTimeout(600_000); // ~140 routes x many payloads: the 120 s default is too short
+
 test.describe('injection fuzz', () => {
   test('SQLi/XSS/odd strings in every query param of every GET list route never cause 5xx, DB errors or reflection', async () => {
     severity('Critical', 'OWASP A05:2025 Injection; ASVS 5.3');

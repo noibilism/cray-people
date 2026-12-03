@@ -278,7 +278,7 @@ func (c *client) jitter(attempt int) time.Duration {
 	c.rndMu.Lock()
 	_, _ = rand.Read(b[:])
 	c.rndMu.Unlock()
-	return time.Duration(binary.BigEndian.Uint64(b[:]) % uint64(max+1))
+	return time.Duration(binary.BigEndian.Uint64(b[:]) % uint64(max+1)) // #nosec G115 -- modulus is max+1 where max is a non-negative duration bound, result fits int64
 }
 
 // do executes a request with SSRF checks, auth, retries (with jitter),

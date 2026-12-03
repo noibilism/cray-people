@@ -78,7 +78,6 @@ func (*Module) Register(r route.Router) {
 	run.Post("/payroll/runs/{id}/submit", SubmitRun)
 	run.Post("/payroll/runs/{id}/inputs", AddRunInput)
 	run.Delete("/payroll/runs/{id}/inputs/{input_id}", RemoveRunInput)
-	run.Post("/payroll/runs/{id}/reverse", ReverseRun)
 	run.Post("/payroll/pay-groups", CreatePayGroup)
 	run.Patch("/payroll/pay-groups/{id}", PatchPayGroup)
 	run.Post("/payroll/structures", CreateStructure)
@@ -93,14 +92,17 @@ func (*Module) Register(r route.Router) {
 	run.Delete("/payroll/recurring-items/{id}", StopRecurring)
 	run.Put("/payroll/profiles/{employee_id}", PutProfile)
 
+	core.WithPerm(core.Admin(r), "payroll:run").Middleware(core.Idempotent(true)).Post("/payroll/runs/{id}/reverse", ReverseRun)
+
 	// payroll:approve (checker)
-	ap := core.WithPerm(core.Admin(r), "payroll:approve").Middleware(idem)
+	// money moving: a key is mandatory (SEC-003)
+	ap := core.WithPerm(core.Admin(r), "payroll:approve").Middleware(core.Idempotent(true))
 	ap.Post("/payroll/runs/{id}/approve", ApproveRun)
 	ap.Post("/payroll/runs/{id}/reject", RejectRun)
 
 	// payroll:pay (moves money)
 	pay := core.WithPerm(core.Admin(r), "payroll:pay")
-	pay.Middleware(idem).Post("/payroll/runs/{id}/pay", PayRun)
+	pay.Middleware(core.Idempotent(true)).Post("/payroll/runs/{id}/pay", PayRun)
 	pay.Patch("/payroll/settings", PatchSettings)
 	pay.Middleware(idem).Post("/payroll/ledger-outbox/{id}/retry", RetryOutbox)
 }

@@ -2,8 +2,18 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { decideAccess } from '@/lib/auth/guards';
 import { COOKIES } from '@/lib/config';
 import { buildCsp, newNonce } from '@/lib/csp';
+import { trustedClientIp } from '@/lib/clientIp';
 
 export function middleware(req: NextRequest) {
+  if (req.nextUrl.pathname.startsWith('/api/')) {
+    // SEC-006: never pass the browser's X-Forwarded-For to the API; forward only what the trusted edge appended.
+    const headers = new Headers(req.headers);
+    const ip = trustedClientIp(req.headers.get('x-forwarded-for'), Number(process.env.WEB_TRUSTED_PROXY_HOPS ?? 1));
+    if (ip) headers.set('x-forwarded-for', ip);
+    else headers.delete('x-forwarded-for');
+    headers.delete('x-real-ip');
+    return NextResponse.next({ request: { headers } });
+  }
   const nonce = newNonce();
   const csp = buildCsp(nonce, {
     dev: process.env.NODE_ENV !== 'production',
@@ -41,6 +51,7 @@ export function middleware(req: NextRequest) {
 
 export const config = {
   matcher: [
+    '/api/:path*',
     {
       source:
         '/((?!api/|_next/static|_next/image|favicon.ico|brand/|icons/|manifest.webmanifest|sw.js|mockServiceWorker.js).*)',

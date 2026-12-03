@@ -58,7 +58,7 @@ func (*Module) Register(r route.Router) {
 	admin := core.Admin(r)
 	approve := core.WithPerm(admin, "expenses:approve")
 	approve.Get("/expenses", AdminQueue)
-	approve.Middleware(idem).Post("/expenses/batch-pay", AdminBatchPay)
+	approve.Middleware(core.Idempotent(true)).Post("/expenses/batch-pay", AdminBatchPay)
 	approve.Middleware(idem).Post("/expenses/{id}/approve", AdminApprove)
 	approve.Middleware(idem).Post("/expenses/{id}/reject", AdminReject)
 	approve.Middleware(idem).Post("/expenses/{id}/request-info", AdminRequestInfo)

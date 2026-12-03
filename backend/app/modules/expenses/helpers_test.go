@@ -37,7 +37,11 @@ func tok(t testing.TB, tenant, email string) string { return testkit.Demo(t, ten
 
 func call(t testing.TB, method, path, token string, body any) *testkit.Resp {
 	t.Helper()
-	return testkit.Do(t, testkit.Req{Method: method, Path: path, Token: token, Body: body})
+	h := map[string]string{}
+	if method != "GET" {
+		h["Idempotency-Key"] = "t-" + testkit.Unique() + "-key" // mandatory on batch-pay (SEC-003)
+	}
+	return testkit.Do(t, testkit.Req{Method: method, Path: path, Token: token, Body: body, Headers: h})
 }
 
 // weekday returns a past working day, daysAgo or earlier, as YYYY-MM-DD.

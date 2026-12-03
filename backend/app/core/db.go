@@ -184,7 +184,26 @@ func CheckDBRole(ctx context.Context) error {
 		}
 		return errors.New("core: " + msg)
 	}
+	// SEC-015: in staging and production the runtime role must not own the tables. An owner can disable triggers
+	// (the append-only audit log) and ALTER away RLS; the owner connection belongs in DATABASE_MIGRATE_URL only.
+	if cfg := AppConfig(); cfg != nil && cfg.IsProd() {
+		if owned, err := RoleOwnsTables(ctx, Pool()); err != nil {
+			return fmt.Errorf("core: cannot inspect table ownership: %w", err)
+		} else if owned > 0 {
+			return fmt.Errorf("core: database role %q owns %d tables; run the API as a non-owner role (DATABASE_URL) and set DATABASE_MIGRATE_URL to the owner", name, owned)
+		}
+	}
 	return nil
+}
+
+// RoleOwnsTables counts the ordinary tables of the current schema owned by the connected role.
+func RoleOwnsTables(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) (int, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
+		WHERE c.relkind IN ('r','p') AND ns.nspname = current_schema() AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)`).Scan(&n)
+	return n, err
 }
 
 // TxOptions describes the security context of a transaction.

@@ -144,7 +144,7 @@ func (*Module) Seed(ctx context.Context, db core.DBTX, sc core.SeedCtx) error {
 	}
 	h := fnv.New64a()
 	_, _ = h.Write([]byte("assets:" + sc.TenantSlug))
-	rng := rand.New(rand.NewSource(int64(h.Sum64() & 0x7fffffffffffffff)))
+	rng := rand.New(rand.NewSource(int64(h.Sum64() & 0x7fffffffffffffff))) // #nosec G404 -- demo seed data only, never runs outside seeding (not security relevant)
 	now := time.Now().UTC().Truncate(time.Hour)
 
 	// entities

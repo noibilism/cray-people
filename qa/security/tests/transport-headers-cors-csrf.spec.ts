@@ -122,7 +122,7 @@ test.describe('cookies and CSRF', () => {
     expect(wrong.status(), 'wrong CSRF token').toBe(403);
     const crossOrigin = await ctx.patch(`${API_URL}/me/profile`, { data: body, headers: { Origin: EVIL, 'X-CSRF-Token': csrf ?? '' } });
     expect([403], 'cross-origin request with copied token').toContain(crossOrigin.status());
-    for (const [m, p] of [['POST', '/auth/logout'], ['POST', '/me/expenses'], ['DELETE', '/me/dependants'], ['POST', '/me/goals']] as const) {
+    for (const [m, p] of [['POST', '/auth/logout'], ['POST', '/me/expenses'], ['DELETE', '/me/dependants/00000000-0000-4000-8000-0000000000aa'], ['POST', '/me/goals']] as const) {
       const r = await ctx.fetch(`${API_URL}${p}`, { method: m, data: {}, failOnStatusCode: false });
       expect(r.status(), `${m} ${p} without CSRF`).toBe(403);
     }

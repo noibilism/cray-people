@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"crayhr/app/modules/lifecycle"
+	"crayhr/app/testkit"
 )
 
 func TestProvisioningBadgesAndItemStatuses(t *testing.T) {
@@ -50,4 +51,26 @@ func TestRetentionJobAcrossTenants(t *testing.T) {
 	n, err := lifecycle.RunAllTenants(context.Background(), time.Now().AddDate(-5, 0, 0))
 	require.NoError(t, err)
 	require.Equal(t, 0, n)
+}
+
+// SEC-003: the Idempotency-Key middleware is active on lifecycle mutations; offboarding start, access
+// revocation and final pay require a key.
+func TestIdempotencyActiveOnLifecycle(t *testing.T) {
+	u := login(t)
+	do := func(path, key string) *testkit.Resp {
+		h := map[string]string{}
+		if key != "" {
+			h["Idempotency-Key"] = key
+		}
+		return testkit.Do(t, testkit.Req{Method: "POST", Path: path, Token: u.hr.Access, Body: map[string]any{}, Headers: h})
+	}
+	const id = "00000000-0000-0000-0000-000000000001"
+	for _, p := range []string{"/admin/lifecycle/templates", "/admin/offboarding", "/admin/offboarding/" + id + "/revoke-access", "/admin/offboarding/" + id + "/final-pay", "/admin/onboarding/" + id + "/tasks/" + id + "/complete"} {
+		require.Equal(t, 400, do(p, "bad key!").Status, p)
+	}
+	for _, p := range []string{"/admin/offboarding", "/admin/offboarding/" + id + "/revoke-access", "/admin/offboarding/" + id + "/final-pay"} {
+		r := do(p, "")
+		require.Equal(t, 400, r.Status, "%s: %s", p, r.Body)
+		require.Contains(t, string(r.Body), "Idempotency-Key")
+	}
 }

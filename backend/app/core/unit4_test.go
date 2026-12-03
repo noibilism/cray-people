@@ -93,6 +93,14 @@ func TestSupportSessionVisibleToTenantAndLimited(t *testing.T) {
 	}
 	emp := testkit.Demo(t, "cray", "tunde.bello@cray.test")
 	require.Equal(t, 200, testkit.Do(t, testkit.Req{Path: "/_t/payslips", Token: emp.Access}).Status)
+	// SEC-008: bulk exports, receipts, downloads and the impersonated person's own data are blocked on the real routes
+	for _, p := range []string{"/admin/people/export", "/admin/audit/export", "/admin/expenses/00000000-0000-0000-0000-000000000001/receipts/00000000-0000-0000-0000-000000000002",
+		"/admin/people/00000000-0000-0000-0000-000000000001/documents/00000000-0000-0000-0000-000000000002/download", "/me/profile", "/me/documents"} {
+		r := testkit.Do(t, testkit.Req{Path: p, Token: imp})
+		require.Equal(t, 403, r.Status, "%s: %s", p, r.Body)
+		require.Contains(t, string(r.Body), "Support access cannot view this data", p)
+	}
+	require.Equal(t, 200, testkit.Do(t, testkit.Req{Path: "/admin/people?limit=1", Token: imp}).Status, "ordinary directory reads stay available")
 	// logging out of the support session revokes it
 	lo := testkit.Do(t, testkit.Req{Method: "POST", Path: "/auth/logout", Token: imp, Body: map[string]any{}})
 	require.Less(t, lo.Status, 300, string(lo.Body))

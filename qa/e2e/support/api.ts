@@ -24,9 +24,15 @@ export class Api {
   }
 
   async call(method: string, path: string, o: ApiOpts = {}): Promise<APIResponse> {
+    const headers = this.headers(o.headers);
+    // Like the web client, send a fresh Idempotency-Key with every mutation: payroll pay/approve/reverse, expense batch
+    // pay, integration secrets and offboarding refuse a request without one (SEC-003). Pass `'Idempotency-Key': ''` to send none.
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && !('Idempotency-Key' in headers)) {
+      headers['Idempotency-Key'] = `qa-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    }
     return this.ctx.fetch(`${API_URL}${path}`, {
       method,
-      headers: this.headers(o.headers),
+      headers,
       data: o.data as never,
       multipart: o.multipart as never,
       params: o.params,

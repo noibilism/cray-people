@@ -120,11 +120,14 @@ test.describe('audit evidence for denied and security events', () => {
     const hr = await actor('hr_admin');
     const email = `${marker}@cray.test`;
     const pw = 'S3cretAttemptedPw!' + marker;
-    await send(anon.api, 'POST', '/auth/login', { data: { email, password: pw, tenant: TENANT_CRAY } });
-    const rows = (await (await hr.api.get('/admin/audit', { params: { action: 'login', limit: 100 } })).json()).data ?? [];
-    const txt = JSON.stringify(rows);
-    expect(txt, 'failed login not in audit').toContain(marker);
-    expect(txt).not.toContain(pw);
+    // The audit row for a failed login is action `auth.login`, result `failure`; it deliberately does not store the
+    // attempted email, so the probe is found through its unique User-Agent (also stored on the row).
+    await send(anon.api, 'POST', '/auth/login', { data: { email, password: pw, tenant: TENANT_CRAY }, headers: { 'User-Agent': marker } });
+    const rows = (await (await hr.api.get('/admin/audit', { params: { action: 'auth.login', result: 'failure', limit: 100 } })).json()).data ?? [];
+    const mine = rows.filter((x: any) => x.user_agent === marker);
+    expect(mine.length, 'failed login not in audit (auth.login, result=failure)').toBeGreaterThanOrEqual(1);
+    expect(mine[0].result).toBe('failure');
+    expect(JSON.stringify(rows), 'attempted password must never be audited').not.toContain(pw);
   });
 
   test('cross-tenant access attempts are audited in the attacker tenant and invisible to the victim tenant', async () => {

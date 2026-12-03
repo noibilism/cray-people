@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"crayhr/app/lib/exprec/files"
+	"crayhr/app/modules/recruitment"
 	"crayhr/app/testkit"
 )
 
@@ -200,4 +201,37 @@ func TestPublicListShape(t *testing.T) {
 	// anonymous callers cannot reach the admin surface
 	require.Equal(t, 401, callRaw(t, "GET", "/admin/recruitment/vacancies").Status)
 	_ = files.CV
+}
+
+// SEC-011: one address, one vacancy and one tenant are each bounded, so rotating emails does not store without limit.
+func TestApplyAbuseLimits(t *testing.T) {
+	memStore(t)
+	h := tok(t, "cray", hr)
+	v := newVacancy(t, h, true, nil)
+	// per IP: 30 an hour (honeypot hits count, they cost the server a form parse)
+	for i := 0; i < 30; i++ {
+		f := applyFields(newEmail())
+		f["website"] = "http://spam.example"
+		require.Equal(t, 201, apply(t, "cray", v, f, "10.77.0.1", cvPart()).Status, "request %d", i)
+	}
+	over := apply(t, "cray", v, applyFields(newEmail()), "10.77.0.1", cvPart())
+	require.Equal(t, 429, over.Status, string(over.Body))
+	require.NotEmpty(t, over.Header.Get("Retry-After"))
+
+	// per tenant per day: the other tenant has its own bucket; the first fresh application passes, the next is refused
+	restore := recruitment.SetApplyCaps(1000, 1)
+	ha := tok(t, "acme", acmeHR)
+	v3 := newVacancy(t, ha, true, nil)
+	require.Equal(t, 201, apply(t, "acme", v3, applyFields(newEmail()), "", cvPart()).Status)
+	require.Equal(t, 429, apply(t, "acme", v3, applyFields(newEmail()), "", cvPart()).Status)
+	restore()
+
+	// per vacancy: fresh emails from fresh addresses still hit the vacancy cap
+	restore = recruitment.SetApplyCaps(2, 100000)
+	defer restore()
+	v2 := newVacancy(t, h, true, nil)
+	require.Equal(t, 201, apply(t, "cray", v2, applyFields(newEmail()), "", cvPart()).Status)
+	require.Equal(t, 201, apply(t, "cray", v2, applyFields(newEmail()), "", cvPart()).Status)
+	r := apply(t, "cray", v2, applyFields(newEmail()), "", cvPart())
+	require.Equal(t, 429, r.Status, string(r.Body))
 }

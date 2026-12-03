@@ -174,7 +174,7 @@ func deepCheck(kind string, b []byte) error {
 func utf16le(s string) []byte {
 	out := make([]byte, 0, len(s)*2)
 	for _, r := range s {
-		out = append(out, byte(r), 0)
+		out = append(out, byte(r), 0) // #nosec G115 -- ASCII marker search: runes are ASCII, the UTF-16LE byte is the low byte only
 	}
 	return out
 }

@@ -123,3 +123,19 @@ func TestPlatformRealmCannotReadSensitiveTables(t *testing.T) {
 		return nil
 	}))
 }
+
+// SEC-015: the role check can tell an owner from a plain runtime role. The test database role owns the tables
+// (as documented), so ownership must be detected and CheckDBRole must only refuse it in staging and production.
+func TestRoleOwnershipDetection(t *testing.T) {
+	testkit.Boot(t)
+	n, err := core.RoleOwnsTables(context.Background(), core.Pool())
+	require.NoError(t, err)
+	require.Greater(t, n, 0, "the test role owns the migrated tables")
+	require.False(t, core.AppConfig().IsProd())
+	require.NoError(t, core.CheckDBRole(context.Background()), "owner is tolerated outside staging and production")
+	// the same check against a role that owns nothing (pg_database owner role is not a table owner)
+	var other int
+	require.NoError(t, core.Pool().QueryRow(`SELECT count(*) FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace
+		WHERE c.relkind='r' AND ns.nspname=current_schema() AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname='pg_monitor')`).Scan(&other))
+	require.Equal(t, 0, other)
+}

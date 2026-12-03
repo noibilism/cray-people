@@ -32,26 +32,30 @@ func (*Module) Migrations() fs.FS { return migrationsFS }
 
 // Register mounts the module routes on r (rooted at /api/v1, no auth middleware).
 func (*Module) Register(r route.Router) {
-	a := core.WithPerm(core.Admin(r), "lifecycle:manage")
-	w := a.Middleware(core.Idempotent(false))
+	// goravel appends Middleware to a shared slice: build a fresh chain per route (docs/CORE-REQUESTS.md).
+	fresh := func() route.Router { return core.WithPerm(core.Admin(r), "lifecycle:manage") }
+	a := fresh()
+	idem := func() route.Router { return fresh().Middleware(core.Idempotent(false)) }
+	// offboarding start, access revocation and final pay: a key is mandatory (SEC-003).
+	must := func() route.Router { return fresh().Middleware(core.Idempotent(true)) }
 
 	a.Get("/lifecycle/templates", ListTemplates)
-	w.Post("/lifecycle/templates", CreateTemplate)
+	idem().Post("/lifecycle/templates", CreateTemplate)
 	a.Get("/lifecycle/templates/{id}", GetTemplate)
-	w.Patch("/lifecycle/templates/{id}", PatchTemplate)
+	idem().Patch("/lifecycle/templates/{id}", PatchTemplate)
 
 	a.Get("/onboarding", ListOnboarding)
 	a.Get("/onboarding/{id}", GetOnboarding)
-	w.Post("/onboarding/{id}/tasks/{taskId}/complete", CompleteOnboardingTask)
+	idem().Post("/onboarding/{id}/tasks/{taskId}/complete", CompleteOnboardingTask)
 
 	a.Get("/offboarding", ListOffboarding)
-	w.Post("/offboarding", StartOffboarding)
+	must().Post("/offboarding", StartOffboarding)
 	a.Get("/offboarding/{id}", GetOffboarding)
-	w.Post("/offboarding/{id}/tasks/{taskId}/complete", CompleteOffboardingTask)
-	w.Post("/offboarding/{id}/revoke-access", RevokeAccess)
-	w.Post("/offboarding/{id}/final-pay", SetFinalPay)
-	w.Post("/offboarding/{id}/exit-interview", RecordExitInterview)
-	w.Post("/offboarding/{id}/handover", SetHandover)
+	idem().Post("/offboarding/{id}/tasks/{taskId}/complete", CompleteOffboardingTask)
+	must().Post("/offboarding/{id}/revoke-access", RevokeAccess)
+	must().Post("/offboarding/{id}/final-pay", SetFinalPay)
+	idem().Post("/offboarding/{id}/exit-interview", RecordExitInterview)
+	idem().Post("/offboarding/{id}/handover", SetHandover)
 
 	me := core.Me(r)
 	me.Get("/onboarding", MyOnboarding)

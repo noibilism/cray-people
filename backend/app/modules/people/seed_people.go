@@ -125,7 +125,7 @@ func seedProfilesAndBanks(ctx context.Context, db core.DBTX, sc core.SeedCtx, em
 			return err
 		}
 		profs = append(profs, prof{e.ID.String(), dobE, nidE, last4(nid), taxE, last4(tax), pinE, last4(pin),
-			seedStreets[h%uint32(len(seedStreets))], firstNames[(h/3)%uint32(len(firstNames))] + " " + e.Last, fmt.Sprintf("+234803%07d", h%10000000), rels[h%4]})
+			seedStreets[h%uint32(len(seedStreets))], firstNames[(h/3)%uint32(len(firstNames))] + " " + e.Last, fmt.Sprintf("+234803%07d", h%10000000), rels[h%4]}) // #nosec G115 -- demo seed data only, never runs outside seeding (bounded index arithmetic)
 		list := seedBanks[e.Country]
 		if len(list) == 0 {
 			list = seedBanks["NG"]
@@ -135,7 +135,7 @@ func seedProfilesAndBanks(ctx context.Context, db core.DBTX, sc core.SeedCtx, em
 		if err != nil {
 			return err
 		}
-		banks = append(banks, bank{e.ID.String(), list[h%uint32(len(list))], e.First + " " + e.Last, acctE, last4(acct), e.Currency})
+		banks = append(banks, bank{e.ID.String(), list[h%uint32(len(list))], e.First + " " + e.Last, acctE, last4(acct), e.Currency}) // #nosec G115 -- demo seed data only, never runs outside seeding (bounded index arithmetic)
 	}
 	pj, _ := json.Marshal(profs)
 	if _, err := db.ExecContext(ctx, `INSERT INTO employee_profiles (tenant_id, employee_id, date_of_birth_enc, national_id_enc, national_id_last4, tax_id_enc, tax_id_last4, pension_pin_enc, pension_pin_last4, address, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship)

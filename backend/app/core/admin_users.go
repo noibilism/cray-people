@@ -102,6 +102,33 @@ func checkGrantable(p *Principal, perms []string) error {
 	return nil
 }
 
+// checkTargetManageable stops a settings-only admin from acting on a user who holds permissions the actor
+// lacks (the tenant owner, finance and payroll approvers): same rule as checkGrantable, applied to the target.
+func checkTargetManageable(ctx context.Context, db DBTX, p *Principal, target uuid.UUID) error {
+	if target == p.UserID {
+		return nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT rp.perm FROM user_roles ur JOIN role_permissions rp ON rp.tenant_id=ur.tenant_id AND rp.role_id=ur.role_id
+		WHERE ur.tenant_id=$1 AND ur.user_id=$2`, p.TenantID, target)
+	if err != nil {
+		return ErrInternal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var perm string
+		if err := rows.Scan(&perm); err != nil {
+			return ErrInternal(err)
+		}
+		if !p.Has(perm) {
+			return ErrForbidden("You cannot manage a user who holds permissions you do not hold")
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return ErrInternal(err)
+	}
+	return nil
+}
+
 // CreateRole handles POST /admin/roles.
 func CreateRole(ctx contractshttp.Context) contractshttp.Response {
 	var req roleReq
@@ -428,6 +455,11 @@ func PatchUser(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil {
 		return Fail(ctx, ErrInternal(err))
 	}
+	if req.Status != nil {
+		if err := checkTargetManageable(ctx, db, p, id); err != nil {
+			return Fail(ctx, err)
+		}
+	}
 	if req.Status != nil && *req.Status == "disabled" && before.Status != "disabled" {
 		if lastOwner, e := isLastOwner(ctx, db, p.TenantID, id); e != nil {
 			return Fail(ctx, ErrInternal(e))
@@ -498,6 +530,9 @@ func SetUserRoles(ctx contractshttp.Context) contractshttp.Response {
 	if !exists {
 		return Fail(ctx, ErrNotFound("User"))
 	}
+	if err := checkTargetManageable(ctx, db, p, id); err != nil {
+		return Fail(ctx, err)
+	}
 	keys := make([]string, 0, len(req.Roles))
 	for _, ra := range req.Roles {
 		keys = append(keys, ra.Role)
@@ -559,6 +594,11 @@ func UserAction(action string) contractshttp.HandlerFunc {
 				return Fail(ctx, ErrNotFound("User"))
 			}
 			return Fail(ctx, ErrInternal(err))
+		}
+		if action == "reset-mfa" || action == "lock" {
+			if e := checkTargetManageable(ctx, db, p, id); e != nil {
+				return Fail(ctx, e)
+			}
 		}
 		switch action {
 		case "reset-mfa":

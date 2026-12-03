@@ -24,7 +24,7 @@ const (
 )
 
 type webhookReq struct {
-	Secret string `json:"secret" validate:"omitempty,min=16,max=200"`
+	Secret string `json:"secret" validate:"omitempty,min=32,max=200"`
 }
 
 // EnableWebhook handles POST /admin/integrations/apps/{provider}/webhook: creates (or rotates) the
@@ -292,6 +292,9 @@ func ReceiveWebhook(ctx contractshttp.Context) contractshttp.Response {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		// SEC-016: a replayed delivery id is acknowledged without effect and leaves an audit trail.
+		_ = core.Audit.Record(ctx, core.AuditEvent{Action: "integrations.webhook.replayed", ObjectType: "integration_connector", ObjectID: connID.String(), Result: core.ResultDenied,
+			Meta: map[string]any{"provider": provider}})
 		return core.OK(ctx, map[string]any{"status": "duplicate"})
 	}
 	if ev.Deactivated && ev.SubjectID != "" {

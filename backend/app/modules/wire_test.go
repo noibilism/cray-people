@@ -72,7 +72,8 @@ func TestExpenseJournalsReachLedgerOutbox(t *testing.T) {
 	testkit.Boot(t)
 	tenant := testkit.TenantID(t, "cray")
 	call := func(method, path, tok string, body any) *testkit.Resp {
-		return testkit.Do(t, testkit.Req{Method: method, Path: path, Token: tok, Body: body})
+		// money moving routes need an Idempotency-Key (SEC-003)
+		return testkit.Do(t, testkit.Req{Method: method, Path: path, Token: tok, Body: body, Headers: map[string]string{"Idempotency-Key": "w-" + testkit.Unique() + "-key"}})
 	}
 	emp := testkit.Demo(t, "cray", "tunde.bello@cray.test").Access
 	mgr := testkit.Demo(t, "cray", "kwame.mensah@cray.test").Access

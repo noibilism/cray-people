@@ -1,0 +1,22 @@
+# Keep secrets, local state and test output out of the build context and the image (SEC-013).
+.env
+.env.*
+!.env.example
+.git
+.github
+.agents
+.air.toml
+.idea
+.vscode
+*.log
+*.test
+*.out
+crayhr
+main
+storage
+tmp
+docker-compose.yml
+Dockerfile
+**/*_test.go
+**/testdata
+README*.md

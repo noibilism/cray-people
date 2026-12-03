@@ -6,12 +6,14 @@ test.describe('mass assignment and unknown fields', () => {
   test('unknown JSON fields are rejected (strict decoding) on create endpoints', async () => {
     severity('Medium', 'ARCHITECTURE 4 Validation: unknown fields rejected');
     const hr = await actor('hr_admin');
+    const it = await actor('it_admin');
     for (const [p, body] of [
       ['/admin/policies', { title: 'x', body: 'y', definitely_not_a_field: 1 }],
       ['/admin/assets', { type: 'laptop', model: 'm', serial: 's' + Date.now(), definitely_not_a_field: 1 }],
       ['/admin/surveys', { title: 'x', definitely_not_a_field: 1 }],
     ] as const) {
-      const r = await hr.api.post(p, body);
+      // assets need assets:manage, which hr_admin does not hold (403 before validation): use the role that owns the module
+      const r = await (p === '/admin/assets' ? it : hr).api.post(p, body);
       expect([400, 422], `${p} must reject unknown fields, got ${r.status()}`).toContain(r.status());
     }
   });

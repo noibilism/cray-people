@@ -7,6 +7,23 @@ import { API_URL } from '../../e2e/support/env';
 
 /** Runs LAST (file name) because it deliberately triggers lockouts; the account is unlocked again in `finally`. */
 test.describe('rate limiting and lockout', () => {
+  // First on purpose: the per-IP login budget (20 a minute) is spent by the throttling tests below, and this one needs a login.
+  test('MFA endpoint is throttled and the mfa_token dies after too many wrong codes', async () => {
+    severity('High', 'ASVS 2.8.2');
+    const ctx = await request.newContext({ extraHTTPHeaders: { 'X-Tenant': TENANT_CRAY } });
+    const login = await ctx.post(`${API_URL}/auth/login`, { data: { email: PERSONAS.chidi.email, password: demoPassword(), tenant: TENANT_CRAY }, failOnStatusCode: false });
+    test.skip(!login.ok(), 'login unavailable or throttled by previous test');
+    const lj = await login.json();
+    const tok = (lj.data ?? lj).mfa_token; // the login response is not wrapped in `data`
+    test.skip(!tok, 'no mfa step');
+    const statuses: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const r = await ctx.post(`${API_URL}/auth/mfa/verify`, { data: { mfa_token: tok, code: String(100000 + i) }, failOnStatusCode: false });
+      statuses.push(r.status());
+    }
+    expect(statuses.some((s) => s === 429 || s === 423), `MFA brute force not throttled: ${statuses.join(',')}`).toBeTruthy();
+  });
+
   test('repeated bad logins for one account lock it or throttle (429/423) with backoff, and the right password then fails while locked', async () => {
     severity('High', 'ARCHITECTURE 5.1/5.6; ASVS 2.2.1');
     const hr = await apiLogin('amina');
@@ -37,21 +54,6 @@ test.describe('rate limiting and lockout', () => {
       statuses.push(r.status());
     }
     expect(statuses.includes(429), `no 429 in ${statuses.length} unknown-account attempts`).toBeTruthy();
-  });
-
-  test('MFA endpoint is throttled and the mfa_token dies after too many wrong codes', async () => {
-    severity('High', 'ASVS 2.8.2');
-    const ctx = await request.newContext({ extraHTTPHeaders: { 'X-Tenant': TENANT_CRAY } });
-    const login = await ctx.post(`${API_URL}/auth/login`, { data: { email: PERSONAS.chidi.email, password: demoPassword(), tenant: TENANT_CRAY }, failOnStatusCode: false });
-    test.skip(!login.ok(), 'login unavailable or throttled by previous test');
-    const tok = ((await login.json()).data ?? {}).mfa_token;
-    test.skip(!tok, 'no mfa step');
-    const statuses: number[] = [];
-    for (let i = 0; i < 12; i++) {
-      const r = await ctx.post(`${API_URL}/auth/mfa/verify`, { data: { mfa_token: tok, code: String(100000 + i) }, failOnStatusCode: false });
-      statuses.push(r.status());
-    }
-    expect(statuses.some((s) => s === 429 || s === 423), `MFA brute force not throttled: ${statuses.join(',')}`).toBeTruthy();
   });
 
   test('password reset, report export and search endpoints are rate limited', async () => {

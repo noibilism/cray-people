@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { actor, send, severity } from '../lib/principals';
+import { actor, idem, send, severity } from '../lib/principals';
 import { parseContract, materialize } from '../lib/routes';
 
 /** Collect ids visible to tenant A through list endpoints, then replay them with tenant B and cross-user tokens. */
@@ -35,7 +35,7 @@ test.describe('IDOR and tenant isolation', () => {
         for (const [label, who, tenant] of [['acme token on cray host', other.api, 'cray'], ['acme token on acme host', other.api, 'acme']] as const) {
           const prev = who.tenant; who.tenant = tenant;
           for (const method of ['GET', 'POST'] as const) {
-            const r = await send(who, method, ep.detail(id));
+            const r = await send(who, method, ep.detail(id), { headers: idem() });
             const body = await r.text();
             if (![401, 403, 404].includes(r.status())) leaks.push(`${label} ${method} ${ep.detail(id)} -> ${r.status()}`);
             if (body.includes(id) && r.status() === 404 && /cray|other tenant|exists/i.test(body)) leaks.push(`${label}: error message reveals existence for ${id}`);

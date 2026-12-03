@@ -101,7 +101,8 @@ func login(t *testing.T) users {
 
 func call(t *testing.T, method, path string, tok testkit.Tokens, body any) *testkit.Resp {
 	t.Helper()
-	return testkit.Do(t, testkit.Req{Method: method, Path: path, Token: tok.Access, Body: body})
+	// every mutating call carries a fresh Idempotency-Key (mandatory on provisioning, secret and offboarding routes)
+	return testkit.Do(t, testkit.Req{Method: method, Path: path, Token: tok.Access, Body: body, Headers: map[string]string{"Idempotency-Key": "t-" + testkit.Unique() + "-key"}})
 }
 
 // hire creates an employee and emits employee.hired, returning the employee id and the new onboarding case id.

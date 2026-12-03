@@ -33,7 +33,7 @@ const (
 const (
 	CreditFlat          = "flat"            // fixed annual amount off the tax
 	CreditBaseAtRate    = "base_at_rate"    // amount * rate off the tax (e.g. basic personal amount)
-	CreditContribAtRate = "contrib_at_rate" // annual employee contributions (Codes) * rate
+	CreditContribAtRate = "contrib_at_rate" // #nosec G101 -- name of a tax credit kind, not a credential; annual employee contributions (Codes) * rate
 )
 
 // RuleSet is one versioned statutory table for a country. Rules are DATA:

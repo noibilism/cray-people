@@ -56,6 +56,33 @@ func storageRoot() string {
 	return "storage/app"
 }
 
+// storedMagic marks a payroll file encrypted at rest (SEC-004). Files written before the change are plain and
+// still readable; they are re-encrypted when the run's output is next regenerated.
+const storedMagic = "enc:v1:"
+
+const fileCryptoLabel = "payroll-file"
+
+// writeStored seals b with the tenant key (AES-256-GCM, via core crypto) and writes it with mode 0600.
+func writeStored(tenant uuid.UUID, full string, b []byte) error {
+	env, err := core.Svc().Crypto.Encrypt(tenant, fileCryptoLabel, b)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(full, []byte(env), 0o600)
+}
+
+// readStored reads a stored payroll file, decrypting it when sealed.
+func readStored(tenant uuid.UUID, full string) ([]byte, error) {
+	raw, err := os.ReadFile(full) // #nosec G304 -- path is storageRoot joined with a server generated key from payroll_files
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.HasPrefix(raw, []byte(storedMagic)) {
+		return raw, nil
+	}
+	return core.Svc().Crypto.Decrypt(tenant, fileCryptoLabel, string(raw))
+}
+
 func contentTypeFor(format string) string {
 	switch format {
 	case "json":
@@ -233,7 +260,7 @@ func ensureFile(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInfo,
 		return nil, nil, err
 	}
 	if err == nil && f.CalcVersion == r.CalcVersion && f.RunStatus == r.Status {
-		if b, rerr := os.ReadFile(filepath.Join(storageRoot(), filepath.FromSlash(f.Path))); rerr == nil {
+		if b, rerr := readStored(tenant, filepath.Join(storageRoot(), filepath.FromSlash(f.Path))); rerr == nil {
 			return &f, b, nil
 		}
 	}
@@ -247,7 +274,7 @@ func ensureFile(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInfo,
 	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
 		return nil, nil, err
 	}
-	if err := os.WriteFile(full, b, 0o640); err != nil {
+	if err := writeStored(tenant, full, b); err != nil {
 		return nil, nil, err
 	}
 	f = fileRec{Path: rel, CT: contentTypeFor(format), Size: int64(len(b)), CalcVersion: r.CalcVersion, RunStatus: r.Status}
@@ -327,24 +354,42 @@ func asAppErr(err error) error {
 	return internal(err)
 }
 
-func fileSignKey() []byte { return []byte("payroll-file|" + core.Svc().Cfg.JWTSecret) }
+// fileSignKey is derived with its own purpose label so the link MAC key is not the JWT secret (SEC-010).
+func fileSignKey() []byte { return core.DeriveKey(core.Svc().Cfg.JWTSecret, "payroll-file-link") }
 
+// signFileToken returns "exp.jti.mac"; jti makes the link single use (see redeemFileToken).
 func signFileToken(fileID, user uuid.UUID, exp time.Time) string {
-	msg := fileID.String() + "|" + user.String() + "|" + strconv.FormatInt(exp.Unix(), 10)
-	return strconv.FormatInt(exp.Unix(), 10) + "." + core.HMACHex(fileSignKey(), msg)
+	jti := core.RandomToken(12)
+	e := strconv.FormatInt(exp.Unix(), 10)
+	return e + "." + jti + "." + core.HMACHex(fileSignKey(), fileID.String()+"|"+user.String()+"|"+e+"|"+jti)
 }
 
-func verifyFileToken(tok string, fileID, user uuid.UUID, now time.Time) bool {
-	i := strings.IndexByte(tok, '.')
-	if i < 1 {
-		return false
+// verifyFileToken checks the MAC, the binding to file and user, and the expiry; it returns the link id.
+func verifyFileToken(tok string, fileID, user uuid.UUID, now time.Time) (string, bool) {
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		return "", false
 	}
-	exp, err := strconv.ParseInt(tok[:i], 10, 64)
-	if err != nil || now.Unix() > exp {
-		return false
+	exp, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || now.Unix() > exp || len(parts[1]) < 8 || len(parts[1]) > 64 {
+		return "", false
 	}
-	want := core.HMACHex(fileSignKey(), fileID.String()+"|"+user.String()+"|"+tok[:i])
-	return len(tok[i+1:]) == len(want) && core.VerifyHMAC(fileSignKey(), []byte(fileID.String()+"|"+user.String()+"|"+tok[:i]), mustHex(tok[i+1:]))
+	mac := mustHex(parts[2])
+	if mac == nil || !core.VerifyHMAC(fileSignKey(), []byte(fileID.String()+"|"+user.String()+"|"+parts[0]+"|"+parts[1]), mac) {
+		return "", false
+	}
+	return parts[1], true
+}
+
+// redeemFileToken marks the link used; false means it was already redeemed.
+func redeemFileToken(ctx context.Context, db core.DBTX, tenant uuid.UUID, jti string, exp time.Time) (bool, error) {
+	_, _ = db.ExecContext(ctx, `DELETE FROM payroll_file_link_uses WHERE tenant_id=$1 AND expires_at < now() - interval '1 hour'`, tenant)
+	res, err := db.ExecContext(ctx, `INSERT INTO payroll_file_link_uses (tenant_id, jti, expires_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, tenant, jti, exp)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
 }
 
 func mustHex(s string) []byte {
@@ -385,11 +430,21 @@ func DownloadFile(ctx contractshttp.Context) contractshttp.Response {
 		return core.Fail(ctx, err)
 	}
 	p := actor(ctx)
-	if !verifyFileToken(ctx.Request().Query("token"), fid, p.UserID, time.Now()) {
+	tokStr := ctx.Request().Query("token")
+	jti, valid := verifyFileToken(tokStr, fid, p.UserID, time.Now())
+	if !valid {
 		return core.Fail(ctx, core.ErrForbidden("the download link is invalid or has expired"))
 	}
 	tenant := core.TenantID(ctx)
 	db := dbFor(ctx)
+	expUnix, _ := strconv.ParseInt(tokStr[:strings.IndexByte(tokStr, '.')], 10, 64)
+	first, rerr := redeemFileToken(ctx, db, tenant, jti, time.Unix(expUnix, 0))
+	if rerr != nil {
+		return core.Fail(ctx, internal(rerr))
+	}
+	if !first {
+		return core.Fail(ctx, core.ErrForbidden("the download link was already used; request a new one"))
+	}
 	var runID uuid.UUID
 	var path, ct, kind, format string
 	if err := db.QueryRowContext(ctx, `SELECT run_id, storage_path, content_type, kind, format FROM payroll_files WHERE tenant_id=$1 AND id=$2`, tenant, fid).Scan(&runID, &path, &ct, &kind, &format); err != nil {
@@ -402,7 +457,7 @@ func DownloadFile(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil {
 		return core.Fail(ctx, err)
 	}
-	b, err := os.ReadFile(filepath.Join(storageRoot(), filepath.FromSlash(path)))
+	b, err := readStored(tenant, filepath.Join(storageRoot(), filepath.FromSlash(path)))
 	if err != nil {
 		return core.Fail(ctx, notFound("File"))
 	}

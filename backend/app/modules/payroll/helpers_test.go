@@ -38,6 +38,10 @@ func call(t *testing.T, method, path, token string, body any, hdr ...string) *te
 	for i := 0; i+1 < len(hdr); i += 2 {
 		h[hdr[i]] = hdr[i+1]
 	}
+	if _, has := h["Idempotency-Key"]; !has && method != "GET" {
+		// a key is mandatory on approve, reverse and pay (SEC-003); tests that probe that send none explicitly via testkit.Do
+		h["Idempotency-Key"] = "t-" + testkit.Unique() + "-key"
+	}
 	return testkit.Do(t, testkit.Req{Method: method, Path: path, Token: token, Body: body, Headers: h})
 }
 

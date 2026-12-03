@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -75,7 +76,7 @@ func EnvList(key string) []string {
 func LoadDotEnv(dir string) {
 	for d := dir; ; d = filepath.Dir(d) {
 		p := filepath.Join(d, ".env")
-		if f, err := os.Open(p); err == nil {
+		if f, err := os.Open(p); err == nil { // #nosec G304 -- reads the operator supplied .env path at boot, not user input
 			sc := bufio.NewScanner(f)
 			for sc.Scan() {
 				line := strings.TrimSpace(sc.Text())
@@ -221,13 +222,12 @@ func LoadConfig() (*Config, error) {
 		AuthCacheTTL:   EnvDuration("AUTH_CACHE_TTL", 5*time.Second),
 		ImpersonateMax: 30 * time.Minute,
 
-		ArgonMemoryKB: uint32(EnvInt("ARGON_MEMORY_KB", 19456)),
-		ArgonTime:     uint32(EnvInt("ARGON_TIME", 2)),
-		ArgonThreads:  uint8(EnvInt("ARGON_THREADS", 1)),
+		ArgonMemoryKB: clampU32(EnvInt("ARGON_MEMORY_KB", 19456), 8),
+		ArgonTime:     clampU32(EnvInt("ARGON_TIME", 2), 1),
+		ArgonThreads:  clampU8(EnvInt("ARGON_THREADS", 1), 1),
 
 		CORSOrigins:    EnvList("CORS_ALLOWED_ORIGINS"),
 		BodyLimitBytes: int64(EnvInt("BODY_LIMIT_KB", 1024)) << 10,
-		TrustedHops:    EnvInt("TRUSTED_PROXY_HOPS", 0),
 		CookieDomain:   os.Getenv("COOKIE_DOMAIN"),
 		RateLimitIP:    EnvInt("RATE_LIMIT_IP_PER_MIN", 600),
 		RequestTimeout: EnvDuration("REQUEST_TIMEOUT", 30*time.Second),
@@ -243,6 +243,9 @@ func LoadConfig() (*Config, error) {
 		MailFrom:         Env("MAIL_FROM_ADDRESS", "no-reply@cray-people.local"),
 	}
 	// PORT (Railway) wins over APP_PORT.
+	// SEC-006: behind the web proxy (Railway) the socket peer is never the client; staging and production
+	// default to one trusted hop. An explicit TRUSTED_PROXY_HOPS (including 0) always wins.
+	c.TrustedHops = EnvInt("TRUSTED_PROXY_HOPS", DefaultTrustedHops(c.Env))
 	c.Port = Env("PORT", Env("APP_PORT", "3000"))
 	c.CookieSecure = EnvBool("COOKIE_SECURE", !c.IsDev())
 	if c.DBPass == "" {
@@ -300,6 +303,24 @@ func decodeKey(s string) ([]byte, error) {
 		}
 	}
 	return nil, errors.New("must be 32 bytes, base64 encoded")
+}
+
+// clampU32 and clampU8 bound an environment integer so the narrowing conversions of the argon2
+// parameters cannot wrap.
+func clampU32(v, lo int) uint32 {
+	return uint32(min(max(v, lo), math.MaxUint32)) // #nosec G115 -- clamped to the uint32 range on this line
+}
+
+func clampU8(v, lo int) uint8 {
+	return uint8(min(max(v, lo), math.MaxUint8)) // #nosec G115 -- clamped to the uint8 range on this line
+}
+
+// DefaultTrustedHops is the number of trusted reverse proxies assumed when TRUSTED_PROXY_HOPS is unset.
+func DefaultTrustedHops(env string) int {
+	if env == "staging" || env == "production" {
+		return 1
+	}
+	return 0
 }
 
 // Validate fails closed on missing or weak secrets.

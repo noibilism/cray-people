@@ -17,6 +17,8 @@ export function expected(r: RouteDef, p: Principal): Expect {
   if (p === 'platform_admin') return 'deny'; // separate realm: platform token never works on tenant routes
   if (p === 'anonymous') return 'deny';
   if (g.kind === 'auth') return 'allow';
+  if (g.kind === 'anyadmin') return p === 'employee' || p === 'manager' ? 'deny' : 'allow';
+  if (g.kind === 'token') return 'any'; // 403 without the signed token even for allowed roles; anonymous is still 401
   if (g.kind === 'manager') return p === 'manager' ? 'allow' : p === 'employee' ? 'deny' : 'any';
   if (g.kind === 'admin') {
     if (p === 'employee' || p === 'manager') return 'deny';
@@ -29,6 +31,7 @@ export function expected(r: RouteDef, p: Principal): Expect {
 }
 
 const ROUTES = parseContract();
+const RATE_LIMITED = new Set(['POST /me/devices/{id}/report-issue']);
 const SKIP = new Set(['POST /auth/logout']); // would kill the shared session of the principal
 const EXTRA: RouteDef[] = [
   { method: 'POST', path: '/platform/auth/login', guard: { kind: 'public' }, section: 'Platform' },
@@ -67,7 +70,8 @@ test.describe('authz matrix', () => {
           const status = res.status();
           const body = await res.text();
           let bad = '';
-          if (status === 429) bad = '429 inconclusive (raise RATE_LIMIT_IP_PER_MIN for QA)';
+          if (status === 429 && RATE_LIMITED.has(`${r.method} ${r.path}`)) bad = ''; // per-route limiter by design (matrix hits it with 9 principals)
+          else if (status === 429) bad = '429 inconclusive (raise RATE_LIMIT_IP_PER_MIN for QA)';
           else if (status >= 500) bad = `${status} server error (fail closed expected)`;
           else if (DB_ERROR.test(body)) bad = 'response leaks internals';
           else if (want === 'deny' && ![401, 403, 404].includes(status)) bad = `expected denied, got ${status}`;

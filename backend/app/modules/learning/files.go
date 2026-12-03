@@ -107,7 +107,7 @@ func (c clamScanner) Scan(_ string, data []byte) error {
 			end = len(data)
 		}
 		var l [4]byte
-		binary.BigEndian.PutUint32(l[:], uint32(end-off))
+		binary.BigEndian.PutUint32(l[:], uint32(end-off)) // #nosec G115 -- chunk length is below the 4 byte limit enforced by the caller
 		if _, err := conn.Write(append(l[:], data[off:end]...)); err != nil {
 			return fmt.Errorf("%w: virus scanner unavailable", ErrUploadUnsafe)
 		}
@@ -189,7 +189,7 @@ func ServeFile(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil {
 		return core.Fail(ctx, core.ErrNotFound("File"))
 	}
-	fh, err := os.Open(p)
+	fh, err := os.Open(p) // #nosec G304 -- path is the storage root joined with a server generated key and checked to stay under the root
 	if err != nil {
 		return core.Fail(ctx, core.ErrNotFound("File"))
 	}
@@ -351,7 +351,7 @@ func AdminUploadContent(ctx contractshttp.Context) contractshttp.Response {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}
 	tmp := full + ".part"
-	if err := os.WriteFile(tmp, data, 0o640); err != nil {
+	if err := os.WriteFile(tmp, data, 0o640); err != nil { // #nosec G306 -- 0640: readable by the service group only; content files are not secrets (payroll files use 0600 and encryption)
 		return core.Fail(ctx, core.ErrInternal(err))
 	}
 	if err := os.Rename(tmp, full); err != nil {

@@ -27,6 +27,9 @@ function session(sql: string): string {
   return psql(`BEGIN; ${sql}; ROLLBACK;`, true);
 }
 
+/** Tables with a tenant_id column that are intentionally outside tenant scope (ARCHITECTURE section 4): checked by their own test. */
+const NON_TENANT = ['platform_audit_log'];
+
 let reachable = false;
 let tenantTables: string[] = [];
 let tenants: Array<{ id: string; slug: string }> = [];
@@ -35,8 +38,9 @@ test.beforeAll(() => {
   try {
     psql('select 1');
     reachable = true;
-    tenantTables = psql(`select table_name from information_schema.columns where table_schema='public' and column_name='tenant_id' and table_name in (select table_name from information_schema.tables where table_schema='public' and table_type='BASE TABLE') order by 1`).split('\n').filter(Boolean);
-    tenants = psql('select id, slug from tenants order by slug').split('\n').filter(Boolean).map((l) => { const [id, slug] = l.split('|'); return { id, slug }; });
+    tenantTables = psql(`select table_name from information_schema.columns where table_schema='public' and column_name='tenant_id' and table_name in (select table_name from information_schema.tables where table_schema='public' and table_type='BASE TABLE') and table_name <> all('{${NON_TENANT.join(',')}}') order by 1`).split('\n').filter(Boolean);
+    // `tenants` is itself RLS protected (own row, or realm platform/system); list them the way the platform realm does.
+    tenants = session(`set local app.realm='system'; select id, slug from tenants order by slug`).split('\n').filter((l) => /^[0-9a-f-]{36}\|/.test(l)).map((l) => { const [id, slug] = l.split('|'); return { id, slug }; });
   } catch { reachable = false; }
 });
 test.beforeEach(() => test.skip(!reachable, 'database not reachable with psql (set QA_DB_URL or DB_* env); RLS probes need the real DB'));
@@ -63,7 +67,7 @@ test.describe('RLS bypass probes (direct DB, application role)', () => {
 
   test('tenant_id is NOT NULL on every tenant table and first column of an index', async () => {
     severity('Medium', 'ARCHITECTURE 1b/4');
-    const nullable = psql(`select table_name from information_schema.columns where table_schema='public' and column_name='tenant_id' and is_nullable='YES' and table_name <> all('{tenants,platform_admins}')`).split('\n').filter(Boolean);
+    const nullable = psql(`select table_name from information_schema.columns where table_schema='public' and column_name='tenant_id' and is_nullable='YES' and table_name <> all('{tenants,platform_admins,platform_audit_log}')`).split('\n').filter(Boolean);
     expect(nullable, `nullable tenant_id: ${nullable.join(', ')}`).toEqual([]);
     const unindexed = psql(`select t from unnest('{${tenantTables.join(',')}}'::text[]) t where not exists (select 1 from pg_index i join pg_class c on c.oid=i.indrelid join pg_attribute a on a.attrelid=c.oid and a.attnum=i.indkey[0] where c.relname=t and a.attname='tenant_id')`).split('\n').filter(Boolean);
     expect(unindexed, `no index leading with tenant_id: ${unindexed.join(', ')}`).toEqual([]);
@@ -133,10 +137,23 @@ test.describe('RLS bypass probes (direct DB, application role)', () => {
     severity('High', 'ARCHITECTURE 4 Audit');
     const t = psql(`select table_name from information_schema.tables where table_schema='public' and table_name in ('audit_log','audit_events','audit') limit 1`);
     test.skip(!t, 'audit table name not found');
-    const u = session(`update ${t} set action='tampered' where id = (select id from ${t} limit 1)`);
+    test.skip(tenants.length < 1, 'need a tenant');
+    // Row level security hides every audit row without a tenant context, so UPDATE 0 would prove nothing: set one.
+    const ctx = `set local app.tenant_id='${tenants[0].id}'; `;
+    const u = session(`${ctx}update ${t} set action='tampered' where id = (select id from ${t} limit 1)`);
     expect(u, 'UPDATE on audit must fail').toMatch(/ERROR|append|immutable|not allowed/i);
-    const d = session(`delete from ${t} where id = (select id from ${t} limit 1)`);
+    const d = session(`${ctx}delete from ${t} where id = (select id from ${t} limit 1)`);
     expect(d, 'DELETE on audit must fail').toMatch(/ERROR|append|immutable|not allowed/i);
+  });
+
+  test('platform_audit_log is outside tenant scope but RLS-forced to the platform and system realms', async () => {
+    severity('High', 'ARCHITECTURE 4: separate platform audit chain');
+    const [rls, force] = psql(`select relrowsecurity, relforcerowsecurity from pg_class where relname='platform_audit_log'`).split('|');
+    expect([rls, force], 'platform_audit_log must have RLS enabled and forced').toEqual(['t', 't']);
+    const pol = psql(`select qual from pg_policies where tablename='platform_audit_log'`);
+    expect(pol).toMatch(/app_realm/);
+    const none = session(`select count(*) from platform_audit_log`);
+    expect(none.split('\n').find((l) => /^\d+$/.test(l)) ?? '0', 'no rows without a platform realm').toBe('0');
   });
 
   test('sensitive columns are not stored in plaintext (bank account, national id, salary)', async () => {

@@ -224,7 +224,7 @@ func (m Money) Allocate(weights []int64) ([]Money, error) {
 	parts := make([]part, len(weights))
 	var assigned uint64
 	for i, w := range weights {
-		q, r, err := mulDivU(total, uint64(w), sum)
+		q, r, err := mulDivU(total, uint64(w), sum) // #nosec G115 -- weights are validated non-negative at the top of the function
 		if err != nil {
 			return nil, err
 		}
@@ -409,7 +409,7 @@ func addInt64(a, b int64) (int64, error) {
 
 func absU64(v int64) uint64 {
 	if v < 0 {
-		return uint64(-(v + 1)) + 1
+		return uint64(-(v + 1)) + 1 // #nosec G115 -- v is negative here and v+1 cannot overflow; the negation fits uint64
 	}
 	return uint64(v)
 }
@@ -422,7 +422,7 @@ func fromMag(mag uint64, neg bool) (int64, error) {
 		if mag == 1<<63 {
 			return math.MinInt64, nil
 		}
-		return -int64(mag), nil
+		return -int64(mag), nil // #nosec G115 -- magnitude was range-checked against the int64 minimum just above
 	}
 	if mag > math.MaxInt64 {
 		return 0, ErrOverflow

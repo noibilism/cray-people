@@ -537,9 +537,10 @@ func Logout(ctx contractshttp.Context) contractshttp.Response {
 		return Fail(ctx, err)
 	}
 	var tenant, sid uuid.UUID
-	if tok, _, _, err := readRefresh(ctx, true); err == nil {
+	cookieCred := false
+	if tok, fromCookie, _, err := readRefresh(ctx, true); err == nil {
 		if op, perr := parseOpaque(tok); perr == nil {
-			tenant, sid = op.Tenant, op.ID
+			tenant, sid, cookieCred = op.Tenant, op.ID, fromCookie
 		}
 	}
 	if sid == uuid.Nil {
@@ -547,7 +548,14 @@ func Logout(ctx contractshttp.Context) contractshttp.Response {
 			if c, err := ParseClaims(at.token, TypAccess, AudTenant); err == nil {
 				tenant, _ = uuid.Parse(c.TID)
 				sid, _ = uuid.Parse(c.SID)
+				cookieCred = at.fromCookie
 			}
+		}
+	}
+	// SEC-014: a browser session (cookie credential) needs the double-submit CSRF token like every other unsafe route.
+	if sid != uuid.Nil && cookieCred {
+		if err := csrfCheck(ctx, sid.String()); err != nil {
+			return Fail(ctx, err)
 		}
 	}
 	if sid != uuid.Nil && tenant != uuid.Nil {

@@ -76,6 +76,9 @@ export async function actor(p: Principal): Promise<Actor> {
   return (await actors())[p];
 }
 
+/** A fresh Idempotency-Key header: money, secret and provisioning routes refuse a request without one (SEC-003). */
+export const idem = (): Record<string, string> => ({ 'Idempotency-Key': `qa-${Date.now()}-${Math.random().toString(36).slice(2, 12)}` });
+
 /** Send with bounded retry on 429 (honours Retry-After) so global rate limits do not poison the matrix. */
 export async function send(api: Api, method: string, p: string, opts: { data?: unknown; headers?: Record<string, string> } = {}): Promise<APIResponse> {
   let res = await api.call(method, p, { data: method === 'GET' || method === 'DELETE' ? undefined : (opts.data ?? {}), headers: opts.headers });

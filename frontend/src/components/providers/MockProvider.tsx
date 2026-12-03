@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 /** Starts MSW in the browser when NEXT_PUBLIC_API_MOCKING=enabled. Never ships handlers otherwise. */
 export function MockProvider({ children }: { children: ReactNode }) {
-  const enabled = process.env.NEXT_PUBLIC_API_MOCKING === 'enabled';
+  // SEC-012: the NODE_ENV test is inlined at build time, so a production bundle never contains the MSW chunk.
+  const enabled = process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_API_MOCKING === 'enabled';
   const [ready, setReady] = useState(!enabled);
   useEffect(() => {
     if (!enabled) return;

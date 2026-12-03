@@ -87,7 +87,7 @@ func (l *localStorage) Put(_ context.Context, key string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 		return err
 	}
-	return os.WriteFile(p, data, 0o640)
+	return os.WriteFile(p, data, 0o640) // #nosec G306 -- 0640: readable by the service group only; content files are not secrets (payroll files use 0600 and encryption)
 }
 
 func (l *localStorage) Get(_ context.Context, key string) ([]byte, error) {
@@ -95,7 +95,7 @@ func (l *localStorage) Get(_ context.Context, key string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(p)
+	return os.ReadFile(p) // #nosec G304 -- path is the storage root joined with a server generated key and checked to stay under the root
 }
 
 func (l *localStorage) Delete(_ context.Context, key string) error {

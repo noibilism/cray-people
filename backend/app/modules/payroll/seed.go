@@ -83,7 +83,7 @@ func bankFor(country, number string) (code, name, acct string) {
 	switch country {
 	case "NG":
 		bs := [][2]string{{"044", "Access Bank"}, {"058", "Guaranty Trust Bank"}, {"057", "Zenith Bank"}, {"033", "United Bank for Africa"}, {"011", "First Bank of Nigeria"}}
-		b := bs[h32("bank|"+number)%uint32(len(bs))]
+		b := bs[h32("bank|"+number)%uint32(len(bs))] // #nosec G115 -- demo seed data only, never runs outside seeding (bounded index arithmetic)
 		return b[0], b[1], numDigits("acct|"+number, 10)
 	case "KE":
 		return "68", "Equity Bank", numDigits("acct|"+number, 10)

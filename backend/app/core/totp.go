@@ -2,7 +2,7 @@ package core
 
 import (
 	"crypto/hmac"
-	"crypto/sha1" //nolint:gosec // RFC 6238 default algorithm, required for authenticator app compatibility
+	"crypto/sha1" // #nosec G505 -- RFC 6238 default algorithm, required for authenticator app compatibility
 	"encoding/base32"
 	"encoding/binary"
 	"fmt"
@@ -39,7 +39,7 @@ func totpAt(secret string, step int64) (string, error) {
 		return "", err
 	}
 	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], uint64(step))
+	binary.BigEndian.PutUint64(buf[:], uint64(step)) // #nosec G115 -- RFC 6238 time step is a positive counter
 	m := hmac.New(sha1.New, key)
 	m.Write(buf[:])
 	sum := m.Sum(nil)

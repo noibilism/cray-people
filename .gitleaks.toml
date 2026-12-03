@@ -3,4 +3,7 @@ title = "cray-people gitleaks"
 useDefault = true
 [allowlist]
 description = "Dependencies, build output, and documented dev-only fixtures (ARCHITECTURE section 10: fixed TOTP secret and demo password in .env.example)."
-paths = ['''node_modules/''', '''\.next/''', '''qa/\.tools/''', '''qa/reports/''', '''backend/\.env\.example''', '''docs/''', '''package-lock\.json$''', '''go\.sum$''']
+paths = ['''node_modules/''', '''\.next/''', '''qa/\.tools/''', '''qa/reports/''', '''backend/\.env\.example''', '''docs/''', '''package-lock\.json$''', '''go\.sum$''',
+  # Triaged 2026-12-03 (qa/reports/security-static-triage.md): developer's local, git-ignored env file with dev placeholders;
+  # test fixtures (generated keys, JWTs minted by the suite); the QA token cache the suite deletes in teardown.
+  '''backend/\.env$''', '''_test\.go$''', '''qa/security/tests/''', '''qa/security/\.cache/''', '''backend/third_party/''']

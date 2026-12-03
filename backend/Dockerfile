@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1.7
 # Cray People API. Multi-stage, static binary, non-root, no secrets baked in.
-FROM golang:1.25.0-alpine3.22 AS build
+FROM golang:1.26.11-alpine3.22 AS build
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 WORKDIR /src
 COPY go.mod go.sum ./
+COPY third_party ./third_party
 RUN go mod download && go mod verify
 COPY . .
 RUN go build -ldflags "-s -w" -o /out/crayhr .

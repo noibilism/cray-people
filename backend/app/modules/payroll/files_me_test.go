@@ -3,6 +3,8 @@ package payroll_test
 import (
 	"archive/zip"
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +63,14 @@ func TestFilesContentCachingAndSignedLinks(t *testing.T) {
 	require.EqualValues(t, 1, scalar[int64](t, `SELECT count(*) FROM payroll_files WHERE tenant_id=$1 AND run_id=$2 AND kind='bank'`, tenantID(t), id))
 	path1 := scalar[string](t, `SELECT storage_path FROM payroll_files WHERE tenant_id=$1 AND run_id=$2 AND kind='bank'`, tenantID(t), id)
 	require.True(t, strings.HasPrefix(path1, "tenants/"+tenantID(t).String()+"/payroll/"))
+	// SEC-004: the stored copy is sealed with the tenant key (mode 0600), never the plaintext bank file
+	raw, rerr := os.ReadFile(filepath.Join("storage/app", filepath.FromSlash(path1)))
+	require.NoError(t, rerr)
+	require.True(t, strings.HasPrefix(string(raw), "enc:v1:"), "stored payroll file must be encrypted")
+	require.NotContains(t, string(raw), "account")
+	st, serr := os.Stat(filepath.Join("storage/app", filepath.FromSlash(path1)))
+	require.NoError(t, serr)
+	require.Equal(t, os.FileMode(0o600), st.Mode().Perm())
 	again := ok(t, get(t, runPath(id, "/files/bank"), a.fin.Access), 200)
 	require.Equal(t, bank.Body, again.Body)
 	require.Equal(t, path1, scalar[string](t, `SELECT storage_path FROM payroll_files WHERE tenant_id=$1 AND run_id=$2 AND kind='bank'`, tenantID(t), id))
@@ -80,6 +90,7 @@ func TestFilesContentCachingAndSignedLinks(t *testing.T) {
 	require.WithinDuration(t, time.Now().Add(5*time.Minute), exp, 10*time.Second)
 	dl := ok(t, get(t, strings.TrimPrefix(url, "/api/v1"), a.fin.Access), 200)
 	require.Equal(t, bank.Body, dl.Body)
+	ok(t, get(t, strings.TrimPrefix(url, "/api/v1"), a.fin.Access), 403)                       // SEC-010: a link works once
 	ok(t, get(t, "/admin/payroll/files/"+fid+"/download?token="+tok, a.owner.Access), 403)     // another user cannot use it
 	ok(t, get(t, "/admin/payroll/files/"+fid+"/download?token="+tok+"x", a.fin.Access), 403)   // tampered
 	ok(t, get(t, "/admin/payroll/files/"+fid+"/download", a.fin.Access), 403)                  // missing

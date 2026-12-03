@@ -271,7 +271,7 @@ func seedEnrolments(ctx context.Context, db core.DBTX, tenant uuid.UUID, planIDs
 				rel = "spouse"
 				dob = now.AddDate(-(27 + pickBy(e.Number, "sdob")%18), -pickBy(e.Number, "sdobm")%11, 0)
 			}
-			name := firstNames[(hv(e.Number, "fn")+uint32(i)*3)%uint32(len(firstNames))] + " " + lastNames[hv(e.Number, "ln")%uint32(len(lastNames))]
+			name := firstNames[(hv(e.Number, "fn")+uint32(i)*3)%uint32(len(firstNames))] + " " + lastNames[hv(e.Number, "ln")%uint32(len(lastNames))] // #nosec G115 -- demo seed data only, never runs outside seeding (bounded index arithmetic)
 			status := "verified"
 			switch r := pickBy(e.Number, "docs", fmt.Sprint(i)); {
 			case persona:

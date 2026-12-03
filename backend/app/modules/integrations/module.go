@@ -35,31 +35,35 @@ func (*Module) Migrations() fs.FS { return migrationsFS }
 
 // Register mounts the module routes on r (rooted at /api/v1, no auth middleware).
 func (*Module) Register(r route.Router) {
-	a := core.WithPerm(core.Admin(r), "integrations:manage")
-	w := a.Middleware(core.Idempotent(false))
+	// goravel appends Middleware to a shared slice: build a fresh chain per route (docs/CORE-REQUESTS.md).
+	fresh := func() route.Router { return core.WithPerm(core.Admin(r), "integrations:manage") }
+	a := fresh()
+	idem := func() route.Router { return fresh().Middleware(core.Idempotent(false)) }
+	// credentials, webhook secrets and provisioning actions: a key is mandatory (SEC-003).
+	must := func() route.Router { return fresh().Middleware(core.Idempotent(true)) }
 
 	a.Get("/integrations/apps", ListApps)
-	w.Post("/integrations/apps/{provider}/connect", Connect)
-	w.Post("/integrations/apps/{provider}/test", TestApp)
-	w.Post("/integrations/apps/{provider}/disconnect", Disconnect)
-	w.Post("/integrations/apps/{provider}/webhook", EnableWebhook)
-	w.Delete("/integrations/apps/{provider}/webhook", DisableWebhook)
+	must().Post("/integrations/apps/{provider}/connect", Connect)
+	idem().Post("/integrations/apps/{provider}/test", TestApp)
+	must().Post("/integrations/apps/{provider}/disconnect", Disconnect)
+	must().Post("/integrations/apps/{provider}/webhook", EnableWebhook)
+	must().Delete("/integrations/apps/{provider}/webhook", DisableWebhook)
 
 	a.Get("/integrations/access-packs", ListPacks)
-	w.Post("/integrations/access-packs", CreatePack)
-	w.Post("/integrations/access-packs/preview", PreviewPacks)
+	idem().Post("/integrations/access-packs", CreatePack)
+	idem().Post("/integrations/access-packs/preview", PreviewPacks)
 	a.Get("/integrations/access-packs/{id}", GetPack)
-	w.Patch("/integrations/access-packs/{id}", PatchPack)
+	idem().Patch("/integrations/access-packs/{id}", PatchPack)
 
 	a.Get("/integrations/activity", ListActivity)
 	a.Get("/integrations/activity/{id}", GetActivity)
-	w.Post("/integrations/activity/{id}/retry", RetryActivity)
-	w.Post("/integrations/activity/{id}/approve", ApproveActivity)
-	w.Post("/integrations/activity/{id}/cancel", CancelActivity)
+	must().Post("/integrations/activity/{id}/retry", RetryActivity)
+	must().Post("/integrations/activity/{id}/approve", ApproveActivity)
+	must().Post("/integrations/activity/{id}/cancel", CancelActivity)
 
 	a.Get("/integrations/manual-tasks", ListManualTasks)
-	w.Post("/integrations/manual-tasks", CreateManualTask)
-	w.Post("/integrations/manual-tasks/{id}/complete", CompleteManualTask)
+	idem().Post("/integrations/manual-tasks", CreateManualTask)
+	idem().Post("/integrations/manual-tasks/{id}/complete", CompleteManualTask)
 
 	// Inbound webhooks: no session. The tenant slug and the secret per-connector path token select the
 	// connector, the signature authenticates the sender.

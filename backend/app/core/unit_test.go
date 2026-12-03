@@ -397,6 +397,31 @@ func TestClientIPTrustsOnlyConfiguredProxies(t *testing.T) {
 	require.Equal(t, "noport", ClientIP(r, 0))
 }
 
+func TestClientIPHopCounts(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "10.0.0.2:4000"
+	// browser sent a forged entry, the edge appended the real client, the web proxy appended the edge
+	r.Header.Set("X-Forwarded-For", "6.6.6.6, 198.51.100.7, 100.64.0.1")
+	require.Equal(t, "10.0.0.2", ClientIP(r, 0))
+	require.Equal(t, "100.64.0.1", ClientIP(r, 1))
+	require.Equal(t, "198.51.100.7", ClientIP(r, 2), "two trusted hops reach the real client, not the forged prefix")
+	require.Equal(t, "6.6.6.6", ClientIP(r, 3))
+	require.Equal(t, "10.0.0.2", ClientIP(r, 4))
+	// several header lines count as one chain, IPv6 is normalised
+	r.Header.Del("X-Forwarded-For")
+	r.Header.Add("X-Forwarded-For", "6.6.6.6")
+	r.Header.Add("X-Forwarded-For", "2001:db8:0:0:0:0:0:1")
+	require.Equal(t, "2001:db8::1", ClientIP(r, 1))
+	require.Equal(t, "6.6.6.6", ClientIP(r, 2))
+}
+
+func TestTrustedHopsDefaults(t *testing.T) {
+	require.Equal(t, 1, DefaultTrustedHops("production"))
+	require.Equal(t, 1, DefaultTrustedHops("staging"))
+	require.Equal(t, 0, DefaultTrustedHops("local"))
+	require.Equal(t, 0, DefaultTrustedHops("test"))
+}
+
 func TestCompressible(t *testing.T) {
 	require.True(t, compressible("application/json; charset=utf-8"))
 	require.True(t, compressible("text/csv"))

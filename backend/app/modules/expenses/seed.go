@@ -398,7 +398,7 @@ func (*Module) Seed(ctx context.Context, db core.DBTX, sc core.SeedCtx) error {
 		return err
 	}
 	g := &gen{now: time.Now().UTC(), cats: map[string]category{}, rules: rules, byEmail: map[string]*seedEmp{}, byID: map[uuid.UUID]*seedEmp{}}
-	g.rng = rand.New(rand.NewSource(int64(len(sc.TenantSlug))*7919 + 20260101))
+	g.rng = rand.New(rand.NewSource(int64(len(sc.TenantSlug))*7919 + 20260101)) // #nosec G404 -- demo seed data only, never runs outside seeding (not security relevant)
 	for _, c := range cats {
 		g.cats[c.Code] = c
 	}

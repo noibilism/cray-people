@@ -69,7 +69,7 @@ func Read(r *http.Request, field string, max int64, allowed []Kind) (*Result, er
 	if !strings.HasPrefix(ct, "multipart/form-data") {
 		return nil, core.ErrUnsupportedMedia()
 	}
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
+	if err := r.ParseMultipartForm(1 << 20); err != nil { // #nosec G120 -- core body limit (UPLOAD_LIMIT_MB) is enforced before parsing; the remainder goes to temp files that are removed
 		return nil, core.ErrBadRequest("Could not read the upload")
 	}
 	if r.MultipartForm != nil {

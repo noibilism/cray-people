@@ -246,7 +246,7 @@ func recordOutcome(ctx context.Context, tenant uuid.UUID, cl claimed, res ledger
 			return err
 		}
 		delay := Backoff(cl.attempts)
-		delay += time.Duration(rand.Int63n(int64(delay/10) + 1)) //nolint:gosec // jitter only
+		delay += time.Duration(rand.Int63n(int64(delay/10) + 1)) // #nosec G404 -- retry jitter only, no security value
 		_, err := db.ExecContext(c, `UPDATE ledger_outbox SET status='failed', next_attempt_at=now()+($3 * interval '1 millisecond'), locked_until=NULL, last_error=$4, updated_at=now() WHERE tenant_id=$1 AND id=$2`,
 			tenant, cl.id, delay.Milliseconds(), msg)
 		return err

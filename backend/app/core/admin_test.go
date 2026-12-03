@@ -218,3 +218,39 @@ func TestBodyLimitAndContentType(t *testing.T) {
 	ct := testkit.Do(t, testkit.Req{Method: "POST", Path: "/auth/login", Tenant: "cray", IP: "10.70.0.2", Raw: []byte(`{"email":"a@b.co","password":"x"}`), Headers: map[string]string{"Content-Type": "text/plain"}})
 	require.Equal(t, 415, ct.Status, string(ct.Body))
 }
+
+// SEC-002: a settings-only admin must not reset MFA, lock, disable or demote users who hold permissions
+// the admin lacks (tenant owner, finance and payroll approvers).
+func TestSettingsAdminCannotActOnMorePrivilegedUsers(t *testing.T) {
+	o := owner(t)
+	hr := testkit.Demo(t, "cray", "amina.okafor@cray.test")
+	idOf := func(email string) string {
+		r := testkit.Do(t, testkit.Req{Path: "/admin/users?q=" + email + "&limit=5", Token: o.Access})
+		require.Equal(t, 200, r.Status, string(r.Body))
+		for _, it := range r.List() {
+			m := it.(map[string]any)
+			if m["email"] == email {
+				return m["id"].(string)
+			}
+		}
+		t.Fatalf("user %s not found", email)
+		return ""
+	}
+	ownerID := idOf("owner@cray.test")
+	financeID := idOf("ngozi.amadi@cray.test")
+	for _, target := range []string{ownerID, financeID} {
+		for _, a := range []string{"reset-mfa", "lock"} {
+			r := testkit.Do(t, testkit.Req{Method: "POST", Path: "/admin/users/" + target + "/" + a, Token: hr.Access, Body: map[string]any{}})
+			require.Equal(t, 403, r.Status, "%s on %s: %s", a, target, r.Body)
+		}
+		r := testkit.Do(t, testkit.Req{Method: "PATCH", Path: "/admin/users/" + target, Token: hr.Access, Body: map[string]any{"status": "disabled"}})
+		require.Equal(t, 403, r.Status, string(r.Body))
+		r = testkit.Do(t, testkit.Req{Method: "POST", Path: "/admin/users/" + target + "/roles", Token: hr.Access, Body: map[string]any{"roles": []map[string]any{{"role": "employee"}}}})
+		require.Equal(t, 403, r.Status, string(r.Body))
+	}
+	// the owner may still manage the finance user, and the HR admin may manage a peer with no more rights
+	require.Equal(t, 204, testkit.Do(t, testkit.Req{Method: "POST", Path: "/admin/users/" + financeID + "/unlock", Token: o.Access, Body: map[string]any{}}).Status)
+	email, _ := testkit.NewUser(t, "cray", "employee")
+	low := idOf(email)
+	require.Equal(t, 204, testkit.Do(t, testkit.Req{Method: "POST", Path: "/admin/users/" + low + "/reset-mfa", Token: hr.Access, Body: map[string]any{}}).Status)
+}

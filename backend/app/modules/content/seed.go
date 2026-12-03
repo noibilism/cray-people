@@ -231,7 +231,7 @@ func (*Module) Seed(ctx context.Context, db core.DBTX, sc core.SeedCtx) error {
 	}
 	h := fnv.New64a()
 	_, _ = h.Write([]byte("content:" + sc.TenantSlug))
-	rng := rand.New(rand.NewSource(int64(h.Sum64() & 0x7fffffffffffffff)))
+	rng := rand.New(rand.NewSource(int64(h.Sum64() & 0x7fffffffffffffff))) // #nosec G404 -- demo seed data only, never runs outside seeding (not security relevant)
 	now := time.Now().UTC().Truncate(time.Hour)
 	small := sc.TenantSlug != "cray"
 
@@ -580,7 +580,7 @@ func seedSocial(ctx context.Context, db core.DBTX, sc core.SeedCtx, rng *rand.Ra
 	var ct, cid, cauthor, cbody []string
 	var cat []time.Time
 	for _, t := range targets {
-		rt, rid, rdens = append(rt, t.typ), append(rid, t.id.String()), append(rdens, int32(3+rng.Intn(35)))
+		rt, rid, rdens = append(rt, t.typ), append(rid, t.id.String()), append(rdens, int32(3+rng.Intn(35))) // #nosec G115 -- demo seed data only, never runs outside seeding (bounded index arithmetic)
 		if rng.Intn(100) < 65 {
 			for k := 0; k < 1+rng.Intn(5); k++ {
 				span := int(now.Sub(t.at).Minutes())

@@ -19,11 +19,17 @@ import (
 	"crayhr/app/lib/exprec/files"
 )
 
-// Public application limits.
+// Public application limits. Per email and per IP stop one person; the per vacancy and per tenant caps bound
+// what a botnet rotating emails and addresses can store (SEC-011). Variables so tests can lower them.
 const (
 	applyPerEmailPerHour = 5
 	applyPerIPPerHour    = 30
 	maxVacancyAgeList    = 100
+)
+
+var (
+	applyPerVacancyPerHour = 200
+	applyPerTenantPerDay   = 2000
 )
 
 // honeypotFields are hidden form fields real people leave empty. A filled one gets a fake success.
@@ -254,6 +260,12 @@ func PublicApply(ctx contractshttp.Context) contractshttp.Response {
 		return core.Fail(ctx, core.ErrValidation(errs))
 	}
 	if err := core.CheckRate(ctx, emailKey(tenant, a.Email), applyPerEmailPerHour, time.Hour); err != nil {
+		return core.Fail(ctx, err)
+	}
+	if err := core.CheckRate(ctx, "apply:vac:"+tenant.String()+":"+id.String(), applyPerVacancyPerHour, time.Hour); err != nil {
+		return core.Fail(ctx, err)
+	}
+	if err := core.CheckRate(ctx, "apply:tenant:"+tenant.String(), applyPerTenantPerDay, 24*time.Hour); err != nil {
 		return core.Fail(ctx, err)
 	}
 	ss, err := loadStages(ctx, db, tenant)

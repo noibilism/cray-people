@@ -62,7 +62,7 @@ test.describe('JWT attacks', () => {
   test('refresh token cannot be used as an access token', async () => {
     severity('High');
     const ctx = await (await import('@playwright/test')).request.newContext();
-    const r = await ctx.post(`${API_URL}/auth/login`, { data: { email: PERSONAS.tunde.email, password: demoPassword(), tenant: TENANT_CRAY }, headers: { 'X-Tenant': TENANT_CRAY } });
+    const r = await ctx.post(`${API_URL}/auth/login`, { data: { email: PERSONAS.tunde.email, password: demoPassword(), tenant: TENANT_CRAY, token_delivery: 'body' }, headers: { 'X-Tenant': TENANT_CRAY } });
     const j = await r.json();
     const refresh = (j.data ?? j).refresh_token;
     test.skip(!refresh, 'refresh token is cookie-only in this build (covered by cookie tests)');

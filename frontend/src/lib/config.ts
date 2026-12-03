@@ -8,7 +8,8 @@ export const COOKIES = {
 
 export const API_PREFIX = '/api/v1';
 export const DEV_TENANT = process.env.NEXT_PUBLIC_DEV_TENANT ?? '';
-export const MOCKING = process.env.NEXT_PUBLIC_API_MOCKING === 'enabled';
+/** Mock mode exists only outside production builds (SEC-012). */
+export const MOCKING = process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_API_MOCKING === 'enabled';
 
 /** Where server components reach the API. */
 export function internalApiBase(): string {

@@ -32,7 +32,7 @@ import (
 // Demo credentials created by the seed (SEED=true).
 const (
 	DemoPassword = "CrayDemo#2025!"
-	TOTPSecret   = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+	TOTPSecret   = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP" // #nosec G101 -- documented dev TOTP seed used only by the test kit
 	SuperEmail   = "super@cray-platform.test"
 )
 

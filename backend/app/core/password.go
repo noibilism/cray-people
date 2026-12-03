@@ -80,7 +80,7 @@ func (h *PasswordHasher) Verify(pw, encoded string) (ok bool, needsRehash bool) 
 	}
 	h.sem <- struct{}{}
 	defer func() { <-h.sem }()
-	got := argon2.IDKey(h.prehash(pw), salt, t, m, p, uint32(len(want)))
+	got := argon2.IDKey(h.prehash(pw), salt, t, m, p, uint32(len(want))) // #nosec G115 -- length of a stored argon2 hash, bounded far below 2^32
 	ok = subtle.ConstantTimeCompare(got, want) == 1
 	return ok, ok && (m != h.memory || t != h.time || p != h.threads)
 }

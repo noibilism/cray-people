@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { actor, severity, raw } from '../lib/principals';
+import { actor, idem, severity, raw } from '../lib/principals';
 import { API_URL, TENANT_CRAY } from '../../e2e/support/env';
 
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
@@ -124,14 +124,14 @@ test.describe('SSRF against integration connect URLs', () => {
       for (const u of SSRF_URLS) {
         const body = { token: 'qa-fake-token', api_token: 'qa-fake-token', ...Object.fromEntries(FIELDS.map((f) => [f, u])) };
         const t0 = Date.now();
-        const r = await it.api.post(`/admin/integrations/apps/${prov}/connect`, body);
+        const r = await it.api.post(`/admin/integrations/apps/${prov}/connect`, body, { headers: idem() });
         const dt = Date.now() - t0;
         const text = await r.text();
         if (r.status() >= 500) bad.push(`${prov} ${u}: ${r.status()}`);
         if (r.ok() && !/simulated/i.test(text)) bad.push(`${prov} ${u}: accepted (${r.status()}) without simulated mode`);
         if (/ami-id|instance-id|AccessKeyId|root:x:0:0|PostgreSQL|redis_version|"status":"ok"/i.test(text)) bad.push(`${prov} ${u}: response contains fetched internal content`);
         if (dt > 8000) bad.push(`${prov} ${u}: slow ${dt}ms (outbound connection attempted?)`);
-        await it.api.post(`/admin/integrations/apps/${prov}/disconnect`);
+        await it.api.post(`/admin/integrations/apps/${prov}/disconnect`, undefined, { headers: idem() });
       }
     }
     expect(bad.slice(0, 30), bad.slice(0, 30).join('\n')).toEqual([]);
@@ -148,7 +148,7 @@ test.describe('SSRF against integration connect URLs', () => {
   test('integration secrets are never returned by the API after connect', async () => {
     severity('High', 'ARCHITECTURE 5.7');
     const it = await actor('it_admin');
-    const c = await it.api.post('/admin/integrations/apps/slack/connect', { token: 'xoxb-QA-SECRET-123456' });
+    const c = await it.api.post('/admin/integrations/apps/slack/connect', { token: 'xoxb-QA-SECRET-123456' }, { headers: idem() });
     test.skip(!c.ok(), 'connect not available');
     expect(await c.text()).not.toContain('xoxb-QA-SECRET-123456');
     const list = await (await it.api.get('/admin/integrations/apps')).text();
@@ -159,7 +159,7 @@ test.describe('SSRF against integration connect URLs', () => {
     severity('High');
     for (const p of ['employee', 'manager', 'finance'] as const) {
       const a = await actor(p);
-      expect((await a.api.post('/admin/integrations/apps/slack/connect', { token: 'x' })).status()).toBe(403);
+      expect((await a.api.post('/admin/integrations/apps/slack/connect', { token: 'x' }, { headers: idem() })).status()).toBe(403);
     }
   });
 });

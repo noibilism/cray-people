@@ -206,7 +206,7 @@ func seedOne(ctx context.Context, db core.DBTX, sc core.SeedCtx, si int, s seedS
 		} else {
 			rEmp = append(rEmp, e.id.String())
 		}
-		rDay = append(rDay, launched.AddDate(0, 0, int(h64(sid.String(), rid.String(), "day")%uint64(span))).Format("2006-01-02"))
+		rDay = append(rDay, launched.AddDate(0, 0, int(h64(sid.String(), rid.String(), "day")%uint64(span))).Format("2006-01-02")) // #nosec G115 -- demo seed data only, never runs outside seeding (bounded index arithmetic)
 		// department level bias so breakdowns differ
 		bias := 0.0
 		if e.dept != nil {
@@ -226,7 +226,7 @@ func seedOne(ctx context.Context, db core.DBTX, sc core.SeedCtx, si int, s seedS
 			default:
 				if h%100 < 45 {
 					aNum = append(aNum, "")
-					aText = append(aText, seedComments[int(h/100)%len(seedComments)])
+					aText = append(aText, seedComments[int(h/100)%len(seedComments)]) // #nosec G115 -- demo seed data only, never runs outside seeding (bounded index arithmetic)
 				} else { // optional text not answered: drop the row
 					aResp, aQ = aResp[:len(aResp)-1], aQ[:len(aQ)-1]
 				}

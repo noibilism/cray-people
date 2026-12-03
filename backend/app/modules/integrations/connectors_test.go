@@ -62,7 +62,7 @@ func TestConnectValidationAndSSRF(t *testing.T) {
 	require.Equal(t, 404, call(t, "POST", p+"nope/test", u.it, nil).Status)
 	require.Equal(t, 422, call(t, "POST", p+"slack/connect", u.it, map[string]any{"bogus": 1}).Status)
 	require.Equal(t, 422, call(t, "POST", p+"slack/connect", u.it, map[string]any{"config": map[string]string{"not_a_key": "x"}}).Status)
-	require.Equal(t, 400, testkit.Do(t, testkit.Req{Method: "POST", Path: p + "slack/connect", Token: u.it.Access, Raw: []byte("{bad")}).Status)
+	require.Equal(t, 400, testkit.Do(t, testkit.Req{Method: "POST", Path: p + "slack/connect", Token: u.it.Access, Raw: []byte("{bad"), Headers: map[string]string{"Idempotency-Key": "t-" + testkit.Unique() + "-key"}}).Status)
 	// a tenant can never point an adapter at an arbitrary host
 	for _, host := range []string{"http://169.254.169.254/latest", "https://localhost", "http://localhost:8080", "https://10.0.0.5", "https://intranet", "https://user:pw@x.example.com"} {
 		r := call(t, "POST", p+"jira/connect", u.it, map[string]any{"config": map[string]string{"site_url": host}})
@@ -145,6 +145,7 @@ func TestWebhookEnableReceiveReplayAndTenantIsolation(t *testing.T) {
 	dup := testkit.Do(t, testkit.Req{Method: "POST", Path: path, Raw: body, Headers: hdr(delivery, sign)})
 	require.Equal(t, 200, dup.Status)
 	require.Equal(t, "duplicate", dup.Data()["status"])
+	require.EqualValues(t, "1", e.scalar(t, `SELECT count(*)::text FROM audit_log WHERE tenant_id=$1 AND action='integrations.webhook.replayed'`, e.id), "SEC-016: a replay is audited")
 	// a missing delivery header is rejected
 	require.Equal(t, 401, testkit.Do(t, testkit.Req{Method: "POST", Path: path, Raw: body, Headers: map[string]string{"X-Hub-Signature-256": sign}}).Status)
 	// wrong token, wrong tenant slug, unsupported provider: all plain 404
@@ -154,7 +155,8 @@ func TestWebhookEnableReceiveReplayAndTenantIsolation(t *testing.T) {
 	require.Equal(t, 404, testkit.Do(t, testkit.Req{Method: "POST", Path: "/public/cray/integrations/webhooks/github/short", Raw: body}).Status)
 
 	// rotating the token kills the old URL
-	en2 := call(t, "POST", base, u.it, map[string]any{"secret": "a-chosen-secret-0123456789"})
+	require.Equal(t, 422, call(t, "POST", base, u.it, map[string]any{"secret": "a-chosen-secret-0123456789"}).Status, "SEC-016: a chosen secret needs 32+ characters")
+	en2 := call(t, "POST", base, u.it, map[string]any{"secret": "a-chosen-secret-0123456789-abcdefghij"})
 	require.Equal(t, 200, en2.Status, string(en2.Body))
 	require.Nil(t, en2.Data()["secret"], "a supplied secret is never echoed")
 	require.Equal(t, 404, testkit.Do(t, testkit.Req{Method: "POST", Path: path, Raw: body, Headers: hdr("z"+testkit.Unique(), sign)}).Status)

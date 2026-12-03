@@ -134,7 +134,7 @@ func seedTenant(ctx context.Context, db core.DBTX, sc core.SeedCtx) error {
 		return err
 	}
 	now := time.Now().UTC()
-	rng := rand.New(rand.NewSource(int64(len(sc.TenantSlug))*104729 + 450))
+	rng := rand.New(rand.NewSource(int64(len(sc.TenantSlug))*104729 + 450)) // #nosec G404 -- demo seed data only, never runs outside seeding (not security relevant)
 
 	open, closed, draft, plan := crayVacancies, crayClosed, crayDraft, crayPlan
 	if sc.TenantSlug != "cray" {

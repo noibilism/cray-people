@@ -168,3 +168,26 @@ func TestSessionsListAndRevoke(t *testing.T) {
 	sb := testkit.Do(t, testkit.Req{Path: "/auth/me", Token: b.Access}).Status
 	require.ElementsMatch(t, []int{200, 401}, []int{sa, sb})
 }
+
+// SEC-014: logging out a cookie session needs the CSRF double-submit token; bearer logout does not.
+func TestLogoutNeedsCSRFForCookieSessions(t *testing.T) {
+	email, pw := testkit.NewUser(t, "cray")
+	r := testkit.Do(t, testkit.Req{Method: "POST", Path: "/auth/login", Tenant: "cray", Body: map[string]any{"email": email, "password": pw}})
+	require.Equal(t, 200, r.Status, string(r.Body))
+	var at, csrf *http.Cookie
+	for _, c := range r.Cookies {
+		switch c.Name {
+		case "cray_at":
+			at = c
+		case "cray_csrf":
+			csrf = c
+		}
+	}
+	require.NotNil(t, at)
+	require.NotNil(t, csrf)
+	require.Equal(t, 403, testkit.Do(t, testkit.Req{Method: "POST", Path: "/auth/logout", Cookies: []*http.Cookie{at, csrf}}).Status, "no CSRF header")
+	require.Equal(t, 403, testkit.Do(t, testkit.Req{Method: "POST", Path: "/auth/logout", Cookies: []*http.Cookie{at, csrf}, Headers: map[string]string{"X-CSRF-Token": "forged"}}).Status)
+	require.Equal(t, 200, testkit.Do(t, testkit.Req{Path: "/auth/me", Cookies: []*http.Cookie{at}}).Status, "the session survives a forged logout")
+	require.Equal(t, 204, testkit.Do(t, testkit.Req{Method: "POST", Path: "/auth/logout", Cookies: []*http.Cookie{at, csrf}, Headers: map[string]string{"X-CSRF-Token": csrf.Value}}).Status)
+	require.Equal(t, 401, testkit.Do(t, testkit.Req{Path: "/auth/me", Cookies: []*http.Cookie{at}}).Status)
+}

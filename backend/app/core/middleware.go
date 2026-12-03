@@ -23,7 +23,8 @@ func (m *mw) Handle(ctx contractshttp.Context) { m.fn(ctx) }
 func next(ctx contractshttp.Context) { ctx.Request().Next() }
 
 // impersonationBlocked are path fragments an impersonating (support) session can never reach.
-var impersonationBlocked = regexp.MustCompile(`(?i)/(payroll|payslips?|pay-summary|bank|salary|salaries|loans|deductions|bonuses|statutory)(/|$)`)
+// SEC-008: also bulk exports, file and receipt downloads, and the impersonated person's own personal data.
+var impersonationBlocked = regexp.MustCompile(`(?i)/(payroll|payslips?|pay-summary|bank|salary|salaries|loans|deductions|bonuses|statutory|export|receipts?|download|documents?|files|dependants|change-requests)(/|$)|/me/(profile|expenses|benefits|leave)(/|$)`)
 
 // authenticate validates the access token and loads the principal. required=false
 // lets anonymous requests through (principal stays nil) but still rejects bad tokens.

@@ -27,7 +27,7 @@ const (
 
 // jitter adds up to 20% so retries of many actions do not synchronise. Replaced in tests.
 var jitter = func(d time.Duration) time.Duration {
-	return d + time.Duration(rand.Int64N(int64(d)/5+1))
+	return d + time.Duration(rand.Int64N(int64(d)/5+1)) // #nosec G404 -- retry jitter only, no security value
 }
 
 // backoff is the delay before retry number n (n counts attempts already made).
