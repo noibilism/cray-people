@@ -148,11 +148,20 @@ test.describe('employee story: performance and onboarding', () => {
     const { page } = await as('tunde');
     await open(page, '/onboarding');
     const list = new DataList(page, 'onboarding-tasks');
-    test.skip((await list.rows.count()) === 0, 'no onboarding tasks for this persona in seed');
-    const first = list.rows.first();
+    await expect(list.rows.first()).toBeVisible();
+    const pending = list.root.locator('[data-testid="row-onboarding-tasks"][data-complete="false"]');
+    const pendingBefore = await pending.count();
+    if (pendingBefore === 0) {
+      // The seeded checklist is already finished (a completed task has no action): it must read as complete, and stay so.
+      await expect(list.rows.filter({ has: page.getByTestId('btn-complete-task') })).toHaveCount(0);
+      await page.reload();
+      await expect(list.rows.first()).toHaveAttribute('data-complete', 'true');
+      return;
+    }
+    const first = pending.first();
     await first.getByTestId('btn-complete-task').click();
     await expect(first).toHaveAttribute('data-complete', 'true');
     await page.reload();
-    await expect(list.rows.first()).toHaveAttribute('data-complete', 'true');
+    await expect(pending).toHaveCount(pendingBefore - 1);
   });
 });
