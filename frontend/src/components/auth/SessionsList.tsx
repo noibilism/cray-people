@@ -32,14 +32,14 @@ export function SessionsList() {
   return (
     <ul className="divide-y divide-soft" aria-label="Active sessions">
       {items.map((s) => (
-        <li key={s.id} className="flex flex-wrap items-center gap-4 py-4">
+        <li key={s.id} data-testid="row-session" className="flex flex-wrap items-center gap-4 py-4">
           <span className="flex h-10 w-10 flex-none items-center justify-center rounded-full bg-tint text-royal">
             <Icon name={/mobile|android|iphone/i.test(s.user_agent ?? s.device ?? '') ? 'phone' : 'laptop'} />
           </span>
           <div className="min-w-0 flex-1">
             <p className="flex items-center gap-2 text-sm font-bold">
               {s.device ?? s.user_agent ?? 'Unknown device'}
-              {s.current ? <Chip kind="good">This device</Chip> : null}
+              {s.current ? <Chip kind="good">Current session</Chip> : null}
             </p>
             <p className="text-[13px] text-muted">
               {[s.ip, s.location].filter(Boolean).join(' · ') || 'Unknown location'} · Signed in{' '}

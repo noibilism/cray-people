@@ -29,13 +29,22 @@ export function HealthView() {
       </Card>
     );
   const h = q.data;
-  const lag = [...h.tenants].sort((a, b) => b.job_lag_s - a.job_lag_s).slice(0, 8);
+  const lag = [...h.job_lag].sort((a, b) => b.job_lag_s - a.job_lag_s).slice(0, 8);
   return (
-    <div className="space-y-5">
+    <div data-testid="page-platform-health" className="space-y-5">
       <PageHeader
         title="Platform health"
         description="Refreshes every 15 seconds."
-        actions={h.version ? <Chip kind="neutral">v{h.version}</Chip> : undefined}
+        actions={
+          h.migrations?.version != null ? (
+            <Chip kind={h.migrations.pending ? 'warn' : 'neutral'}>
+              Schema {h.migrations.version}
+              {h.migrations.pending ? `, ${h.migrations.pending} pending` : ''}
+            </Chip>
+          ) : h.version ? (
+            <Chip kind="neutral">v{h.version}</Chip>
+          ) : undefined
+        }
       />
       <KpiGrid>
         <Kpi
@@ -55,14 +64,18 @@ export function HealthView() {
         />
         <Kpi
           label="Failed jobs"
-          value={formatNumber(h.tenants.reduce((a, t) => a + t.failed_jobs, 0))}
+          value={formatNumber(h.job_lag.reduce((a, t) => a + t.failed_jobs, 0))}
           sub="across tenants"
         />
       </KpiGrid>
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Job lag by tenant" description="Seconds behind, slowest first">
           {lag.length === 0 ? (
-            <p className="text-sm text-muted">No tenant jobs reported.</p>
+            <p className="text-sm text-muted">
+              {h.queue.status === 'not_configured'
+                ? 'The job queue is not configured yet.'
+                : 'No tenant jobs reported.'}
+            </p>
           ) : (
             <HBars
               rows={lag.map((t) => ({
@@ -86,7 +99,7 @@ export function HealthView() {
               </tr>
             </THead>
             <TBody>
-              {h.tenants.map((t) => (
+              {h.job_lag.map((t) => (
                 <Tr key={t.tenant}>
                   <Td className="font-semibold">{t.tenant}</Td>
                   <Td align="right">{t.job_lag_s}</Td>

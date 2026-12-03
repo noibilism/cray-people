@@ -15,9 +15,14 @@ Work copy: /home/claude/work/feint/{frontend,qa}. Delivered into /home/claude/cr
 - Platform: tenants list/detail/new, audit paging, health, plans reconciled to real shapes; mocks mirror wire shapes.
 - Admin: expenses status mapping, asset assign picker uses /directory and no longer overlays the submit button, payroll history row ids, People "Change requests" tab.
 
-## Results
-See the final report in the session. Remaining notes: backend items are in CORE-REQUESTS.md under "Frontend integration findings".
+## Results (real stack, own DB cray_feint, API 18080, web 13000)
+Backend copy was refreshed from main before the final runs. The API is restarted between spec files (`/tmp/e2e-batch.sh` style loop) because of the hard-coded login limit (CORE-REQUESTS item 8).
+- desktop, per spec file after restart: dashboard-people 10/12, lifecycle 1/3, ops 11/12, payroll 8/8, reports-settings 10/12, benefits-learning-surveys 6/7, devices-policies-profile 8/10, employee.portal 18/21, expenses 3/4, isolation 22/35, leave 7/7, payslips 3/4, platform 5/6, routes.admin 14/14 (all pass), auth, admin.expenses-recruitment and the smoke set passed in earlier runs. Failures left are listed in the final report; most are login 429, TOTP step replay, or backend items 8 to 12.
+- tablet (employee.portal only): 15/15.
+- mobile: 11/11.
+- vitest 344 passed, tsc and eslint clean.
+- Build: shared 103 kB, middleware 35.4 kB, /admin/people 180 kB, /time-off 179 kB, /platform/tenants 170 kB, /admin/payroll 169 kB.
 
 ## Known gaps
-- list-testids --missing still lists names that are built dynamically (DataGrid/TabBar names); they resolve at runtime.
-- Tablet and mobile projects were run on smoke only if listed in the report.
+- list-testids --missing still lists names that are built dynamically (DataGrid, TabBar, StateTabs names).
+- Open frontend-side questions: expenses.spec manager tab `row-team-expenses` did not show the new claim in one run; surveys.spec `survey-thanks` not visible; reports builder `row-preview`. Not yet triaged.

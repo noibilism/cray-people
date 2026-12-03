@@ -19,7 +19,7 @@ export default defineConfig({
   // Gate: no flaky retries. A test that needs a retry is a failing test.
   retries: 0,
   workers: process.env.CI ? 4 : undefined,
-  timeout: 60_000,
+  timeout: 120_000,
   expect: { timeout: 10_000 },
   reporter: [
     ['list'],

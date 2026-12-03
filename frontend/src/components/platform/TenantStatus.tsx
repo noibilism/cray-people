@@ -11,5 +11,9 @@ const MAP: Record<TenantStatus, { kind: ChipKind; label: string }> = {
 
 export function TenantStatusChip({ status }: { status: TenantStatus }) {
   const m = MAP[status];
-  return <Chip kind={m.kind}>{m.label}</Chip>;
+  return (
+    <Chip kind={m.kind} data-testid="status-tenant">
+      {m.label}
+    </Chip>
+  );
 }

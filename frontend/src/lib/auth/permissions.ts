@@ -17,7 +17,7 @@ export function canAll(permissions: PermissionList | null | undefined, needed: r
 }
 
 /** Prefixes that denote employee self-service rather than admin capability. */
-const SELF_PREFIXES = ['self:', 'me:', 'employee:'];
+const SELF_PREFIXES = ['self:', 'me:', 'employee:', 'team:'];
 
 /** Holding at least one non-self permission makes a user an admin-console user. The API still checks each route. */
 export function hasAdminPermission(permissions: PermissionList | null | undefined): boolean {

@@ -1,6 +1,11 @@
 import type { NextConfig } from 'next';
 
-const apiInternal = (process.env.API_INTERNAL_URL ?? 'http://localhost:8080').replace(/\/$/, '');
+const mock = process.env.NEXT_PUBLIC_API_MODE === 'mock' || process.env.NEXT_PUBLIC_API_MOCKING === 'enabled';
+// Real mode targets the Goravel API (default port 3000); mock mode targets `npm run mock-api` (8080).
+const apiInternal = (process.env.API_INTERNAL_URL ?? (mock ? 'http://localhost:8080' : 'http://localhost:3000')).replace(
+  /\/$/,
+  '',
+);
 
 const config: NextConfig = {
   output: 'standalone',
@@ -12,6 +17,13 @@ const config: NextConfig = {
     return [
       { source: '/api/v1/:path*', destination: `${apiInternal}/api/v1/:path*` },
       { source: '/healthz', destination: `${apiInternal}/healthz` },
+    ];
+  },
+  // Links the API emits (search hits, notifications, widget tasks) that differ from the web route map.
+  async redirects() {
+    return [
+      { source: '/policies/:id', destination: '/policies?doc=:id', permanent: false },
+      { source: '/people/:id', destination: '/directory', permanent: false },
     ];
   },
   async headers() {

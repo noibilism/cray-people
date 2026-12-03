@@ -1,7 +1,7 @@
 import { test, expect } from '../support/fixtures';
 import { DataList, Dialog, open, tid } from '../support/pages';
 import { expectToast, fillForm, isoDay, tiny } from '../support/helpers';
-import { TENANT_CRAY, uniq } from '../support/env';
+import { API_URL, TENANT_CRAY, WEB_URL, uniq } from '../support/env';
 
 test.describe('admin: expenses approve and flag', () => {
   test('finance approves a manager-approved claim and sees stats @smoke @admin', async ({ as }) => {
@@ -170,7 +170,7 @@ test.describe('admin story: recruitment end to end', () => {
     const { api } = await as('amina');
     const v = await api.create<{ id: string }>('/admin/recruitment/vacancies', { title, department: 'Ops', location: 'Lagos', description: 'x' });
     await api.post(`/admin/recruitment/vacancies/${v.id}/publish`);
-    const pub = await browser.newContext({ baseURL: 'http://localhost:3001' });
+    const pub = await browser.newContext({ baseURL: WEB_URL });
     const pp = await pub.newPage();
     await pp.goto('/careers');
     await expect(pp.getByTestId('vacancy-card').filter({ hasText: title })).toBeVisible();
@@ -202,9 +202,9 @@ test.describe('public careers', () => {
   });
 
   test(`public vacancies API is scoped by tenant slug (${TENANT_CRAY}) @security`, async ({ request }) => {
-    const r = await request.get(`http://localhost:3000/api/v1/public/${TENANT_CRAY}/vacancies`);
+    const r = await request.get(`${API_URL}/public/${TENANT_CRAY}/vacancies`);
     expect(r.ok()).toBeTruthy();
-    const unknown = await request.get('http://localhost:3000/api/v1/public/no-such-tenant-xyz/vacancies');
+    const unknown = await request.get(`${API_URL}/public/no-such-tenant-xyz/vacancies`);
     expect([404, 403]).toContain(unknown.status());
   });
 });

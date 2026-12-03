@@ -1,6 +1,6 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import {
   auditEventSchema,
@@ -11,6 +11,7 @@ import {
   planSchema,
   platformTenantSchema,
   tenantUsageSchema,
+  limitsToApi,
   type Plan,
 } from '@/lib/schemas';
 
@@ -60,17 +61,25 @@ export function usePlans() {
   });
 }
 
-export function useAudit(params: {
-  q?: string;
-  tenant?: string;
-  action?: string;
-  page?: number;
-  limit?: number;
-}) {
+export function useAudit(params: { tenant?: string; action?: string; limit?: number }) {
   return useQuery({
     queryKey: platformKeys.audit(params),
     queryFn: () => api.get('/platform/audit', { query: { ...params }, schema: pageOf(auditEventSchema) }),
     placeholderData: (prev) => prev,
+  });
+}
+
+/** Cursor paged audit (the API pages this log by cursor and filters by `tenant` and `action`). */
+export function useAuditPages(params: { tenant?: string; action?: string; limit?: number }) {
+  return useInfiniteQuery({
+    queryKey: [...platformKeys.audit(params), 'pages'],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      api.get('/platform/audit', {
+        query: { ...params, cursor: pageParam },
+        schema: pageOf(auditEventSchema),
+      }),
+    getNextPageParam: (last) => last.page.next_cursor ?? undefined,
   });
 }
 
@@ -97,10 +106,19 @@ export function useTenantAction(id: string) {
   });
 }
 
+/** PATCH takes `plan_id`, `limits` (API keys), `modules`, `branding`, `name`, `slug`, `country`, `default_currency`. */
+export interface TenantPatch {
+  name?: string;
+  plan_id?: string;
+  limits?: Record<string, number>;
+  modules?: string[];
+  branding?: { logo_url?: string | null; primary_color?: string; accent_color?: string };
+}
+
 export function useUpdateTenant(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (patch: Record<string, unknown>) =>
+    mutationFn: (patch: TenantPatch) =>
       api.patch(`/platform/tenants/${id}`, patch, { schema: oneOf(platformTenantSchema) }),
     onSuccess: (t) => {
       qc.setQueryData(platformKeys.tenant(id), t);
@@ -119,8 +137,24 @@ export function useImpersonate(id: string) {
 export function useSavePlan() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (plan: Partial<Plan> & { code: string; name: string }) =>
-      plan.id ? api.patch(`/platform/plans/${plan.id}`, plan) : api.post('/platform/plans', plan),
+    mutationFn: (plan: Partial<Plan> & { code: string; name: string }) => {
+      const limits = limitsToApi(plan);
+      // The API plan id is its code; PATCH takes only name, limits, modules and active.
+      return plan.id
+        ? api.patch(`/platform/plans/${encodeURIComponent(plan.id)}`, {
+            name: plan.name,
+            limits,
+            modules: plan.modules,
+            active: plan.active,
+          })
+        : api.post('/platform/plans', {
+            id: plan.code,
+            name: plan.name,
+            limits,
+            modules: plan.modules,
+            active: plan.active,
+          });
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: platformKeys.plans }),
   });
 }

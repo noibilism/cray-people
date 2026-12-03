@@ -343,7 +343,7 @@ function Register() {
           <option value="">Any status</option>
           <option value="in_stock">In stock</option>
           <option value="assigned">Assigned</option>
-          <option value="in_repair">In repair</option>
+          <option value="repair">In repair</option>
           <option value="retired">Retired</option>
         </Select>
       </FilterBar>

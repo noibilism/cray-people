@@ -16,6 +16,7 @@ interface FieldCtx {
   id: string;
   describedBy: string | undefined;
   invalid: boolean;
+  name: string | undefined;
 }
 const FieldContext = createContext<FieldCtx | null>(null);
 
@@ -30,6 +31,7 @@ export function Field({
   required,
   children,
   className,
+  name,
 }: {
   label: ReactNode;
   hint?: ReactNode;
@@ -37,13 +39,15 @@ export function Field({
   required?: boolean;
   children: ReactNode;
   className?: string;
+  /** API field name: puts `field-<name>` on the control and `error-<name>` on the error text (qa/TESTIDS.md) */
+  name?: string;
 }) {
   const id = useId();
   const hintId = hint ? `${id}-hint` : undefined;
   const errId = error ? `${id}-err` : undefined;
   const describedBy = [hintId, errId].filter(Boolean).join(' ') || undefined;
   return (
-    <FieldContext.Provider value={{ id, describedBy, invalid: Boolean(error) }}>
+    <FieldContext.Provider value={{ id, describedBy, invalid: Boolean(error), name }}>
       <div className={cn('min-w-0', className)}>
         <label htmlFor={id} className="mb-1.5 block text-[13px] font-bold">
           {label}
@@ -60,7 +64,7 @@ export function Field({
           </p>
         ) : null}
         {error ? (
-          <p id={errId} role="alert" className="mt-1 text-xs font-semibold text-bad">
+          <p id={errId} role="alert" data-testid={name ? `error-${name}` : undefined} className="mt-1 text-xs font-semibold text-bad">
             {error}
           </p>
         ) : null}
@@ -72,7 +76,12 @@ export function Field({
 export function useFieldProps() {
   const ctx = useContext(FieldContext);
   return ctx
-    ? { id: ctx.id, 'aria-describedby': ctx.describedBy, 'aria-invalid': ctx.invalid || undefined }
+    ? {
+        id: ctx.id,
+        'aria-describedby': ctx.describedBy,
+        'aria-invalid': ctx.invalid || undefined,
+        ...(ctx.name ? { 'data-testid': `field-${ctx.name}` } : {}),
+      }
     : {};
 }
 const borderFor = (p: { 'aria-invalid'?: boolean | undefined }) =>

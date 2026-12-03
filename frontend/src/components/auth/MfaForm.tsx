@@ -4,13 +4,10 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Field, Input } from '@/components/ui/Form';
-import { api } from '@/lib/api';
-import { authApi, platformAuthApi } from '@/lib/auth/actions';
+import { QrCode } from '@/components/auth/QrCode';
+import { authApi, platformAuthApi, type MfaEnrol } from '@/lib/auth/actions';
 import { clearMfaChallenge, getMfaChallenge, type MfaChallenge } from '@/lib/auth/mfa-challenge';
 import { isApiError } from '@/lib/errors';
-import { z } from 'zod';
-
-const enrollSchema = z.object({ secret: z.string(), otpauth_url: z.string(), qr_svg: z.string().nullish() });
 
 export function MfaForm({ realm = 'tenant' }: { realm?: 'tenant' | 'platform' }) {
   const router = useRouter();
@@ -21,7 +18,7 @@ export function MfaForm({ realm = 'tenant' }: { realm?: 'tenant' | 'platform' })
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [enroll, setEnroll] = useState<z.infer<typeof enrollSchema> | null>(null);
+  const [enroll, setEnroll] = useState<MfaEnrol | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
   useEffect(() => {
@@ -32,13 +29,8 @@ export function MfaForm({ realm = 'tenant' }: { realm?: 'tenant' | 'platform' })
 
   useEffect(() => {
     if (!challenge?.enrollRequired || enroll) return;
-    // The MFA token authorises enrollment for this one login only.
-    api
-      .post(platform ? '/platform/auth/mfa/enroll' : '/auth/mfa/enroll', undefined, {
-        schema: enrollSchema,
-        headers: { Authorization: `Bearer ${challenge.token}` },
-        skipRefresh: true,
-      })
+    // The step token from the login answer authorises enrolment for this one login only.
+    (platform ? platformAuthApi.enrollMfa(challenge.token) : authApi.enrollMfa(challenge.token))
       .then(setEnroll)
       .catch(() => setError('Could not start authenticator setup. Go back and sign in again.'));
   }, [challenge, enroll, platform]);
@@ -57,12 +49,10 @@ export function MfaForm({ realm = 'tenant' }: { realm?: 'tenant' | 'platform' })
     try {
       const trimmed = code.replace(/\s/g, '');
       if (challenge.enrollRequired && !recoveryCodes) {
-        const res = await api.post<{ recovery_codes?: string[] }>(
-          platform ? '/platform/auth/mfa/confirm' : '/auth/mfa/confirm',
-          { code: trimmed },
-          { headers: { Authorization: `Bearer ${challenge.token}` }, skipRefresh: true },
-        );
-        setRecoveryCodes(res?.recovery_codes ?? []);
+        // Confirming also signs the user in (cookies are set); the codes are shown once before continuing.
+        const body = { mfa_token: challenge.token, code: trimmed };
+        const res = await (platform ? platformAuthApi.confirmMfa(body) : authApi.confirmMfa(body));
+        setRecoveryCodes(res.recovery_codes);
         setCode('');
         return;
       }
@@ -127,15 +117,10 @@ export function MfaForm({ realm = 'tenant' }: { realm?: 'tenant' | 'platform' })
           </p>
           {enroll ? (
             <>
-              {enroll.qr_svg ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  alt="QR code for your authenticator app"
-                  width={160}
-                  height={160}
-                  src={`data:image/svg+xml;base64,${enroll.qr_svg}`}
-                  className="mx-auto rounded-lg border border-line bg-white p-2"
-                />
+              {enroll.otpauth_uri ? (
+                <div className="flex justify-center">
+                  <QrCode value={enroll.otpauth_uri} />
+                </div>
               ) : null}
               <p className="break-all text-center font-mono text-[13px] font-bold" aria-label="Setup key">
                 {enroll.secret}

@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { BrandLogo } from '@/components/auth/BrandLogo';
+import { SupportSessionBanner } from '@/components/auth/SupportSessionBanner';
+import { UserMenu } from '@/components/auth/UserMenu';
 import { SignOutButton } from '@/components/auth/SignOutButton';
 import { Avatar } from '@/components/ui/Avatar';
 import { CommandPalette, CommandPaletteTrigger, type CommandItem } from '@/components/ui/CommandPalette';
@@ -69,7 +71,9 @@ export function AdminShell({
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-[13px] font-bold">All entities</p>
-          <p className="truncate text-[11px] text-muted">{session?.tenant.name}</p>
+          <p data-testid="tenant-name" className="truncate text-[11px] text-muted">
+            {session?.tenant.name}
+          </p>
         </div>
       </div>
       <nav aria-label="Admin">
@@ -91,6 +95,7 @@ export function AdminShell({
                   key={i.key}
                   href={i.href}
                   aria-current={on ? 'page' : undefined}
+                  data-testid={i.href === '/admin' ? 'nav-admin' : `nav-admin-${i.key}`}
                   className={cn(
                     'mx-3 my-0.5 flex h-10 items-center gap-3 rounded-ctl px-3 text-sm',
                     on ? 'bg-tint font-extrabold text-navy' : 'font-semibold text-[#3F5680] hover:bg-page',
@@ -141,6 +146,7 @@ export function AdminShell({
   return (
     <div className="min-h-dvh bg-page">
       <aside
+        data-testid="sidebar"
         className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-line bg-white lg:block"
         aria-label="Admin sidebar"
       >
@@ -161,7 +167,11 @@ export function AdminShell({
       ) : null}
 
       <div className="lg:pl-64">
-        <div className="flex items-center gap-3 bg-navy px-4 py-1.5 text-xs font-semibold text-sky lg:px-8">
+        <SupportSessionBanner />
+        <div
+          data-testid="admin-audit-banner"
+          className="flex items-center gap-3 bg-navy px-4 py-1.5 text-xs font-semibold text-sky lg:px-8"
+        >
           <span className="font-extrabold tracking-wider text-yellow">ADMIN CONSOLE</span>
           <span className="hidden sm:inline">Restricted to HR and Finance roles. Actions are audited.</span>
         </div>
@@ -184,6 +194,7 @@ export function AdminShell({
               {title}
             </strong>
             <code
+              data-testid="route-pill"
               className="ml-2.5 hidden truncate rounded-md bg-soft px-2 py-0.5 font-mono text-[11px] text-[#3F5680] sm:inline"
               aria-label="Route"
             >
@@ -212,6 +223,12 @@ export function AdminShell({
             >
               <Icon name="shield" />
             </Link>
+            <UserMenu
+              name={name}
+              subtitle={session?.user.email}
+              src={session?.user.avatar_url}
+              profileHref="/profile/security"
+            />
           </div>
         </header>
         <main

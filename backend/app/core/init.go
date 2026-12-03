@@ -32,6 +32,7 @@ func Svc() *Services {
 // Init wires configuration, logging, database pool, crypto, token signing and mail.
 func Init(cfg *Config) error {
 	InitLogger(cfg.LogLevel, os.Stdout)
+	SetRateScale(cfg.IsProd(), EnvInt("PERF_RATE_LIMIT_MULTIPLIER", 1))
 	cr, err := NewCrypto(cfg.DataKeys)
 	if err != nil {
 		return err

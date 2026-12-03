@@ -38,6 +38,7 @@ export const assetStatusMap = {
   in_stock: { label: 'In stock', kind: 'good' },
   available: { label: 'In stock', kind: 'good' },
   in_repair: { label: 'In repair', kind: 'warn' },
+  repair: { label: 'In repair', kind: 'warn' },
   ack_pending: { label: 'Acknowledgement pending', kind: 'warn' },
   retired: { label: 'Retired', kind: 'neutral' },
   lost: { label: 'Lost', kind: 'bad' },

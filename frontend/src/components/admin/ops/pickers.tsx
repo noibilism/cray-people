@@ -66,7 +66,7 @@ export function PersonPicker({
           id={listId}
           role="listbox"
           aria-label={`${label} suggestions`}
-          className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-ctl border border-line bg-white shadow-pop"
+          className="relative z-20 mt-1 max-h-56 w-full overflow-auto rounded-ctl border border-line bg-white shadow-pop"
         >
           {items.map((p) => (
             <li key={p.id} role="option" aria-selected={false}>

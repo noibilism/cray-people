@@ -237,7 +237,7 @@ export function PayrollHistoryView() {
       <ReportsNav />
       <FilterBar>
         <SearchBox
-          name="payroll-runs"
+          name="payroll-history"
           value={search}
           onChange={(v) => {
             setSearch(v);
@@ -331,7 +331,7 @@ export function PayrollHistoryView() {
               </div>
               <div className="px-6 pb-6">
                 <DataGrid
-                  name="payroll-runs"
+                  name="payroll-history"
                   caption="Payroll run history"
                   columns={columns}
                   rows={rows.slice((page - 1) * PAGE, page * PAGE)}

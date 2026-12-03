@@ -24,8 +24,8 @@ export interface ApiClientConfig {
   /** '' for same origin (default), or an absolute origin on the server */
   baseUrl?: string;
   fetchImpl?: typeof fetch;
-  /** Returns the CSRF token (browser: reads the cookie) */
-  getCsrf?: () => string | undefined;
+  /** Returns the CSRF token for the realm (browser: reads the realm's cookie) */
+  getCsrf?: (realm: Realm) => string | undefined;
   /** Called when refresh fails; use to redirect to login */
   onSessionExpired?: (realm: Realm) => void;
   /** Extra headers on every request (server: forwarded Cookie) */
@@ -114,7 +114,7 @@ export function createApiClient(config: ApiClientConfig = {}) {
     const p = (async () => {
       try {
         const headers: Record<string, string> = { ...(config.defaultHeaders?.() ?? {}) };
-        const csrf = config.getCsrf?.();
+        const csrf = config.getCsrf?.(realm);
         if (csrf) headers['X-CSRF-Token'] = csrf;
         const res = await doFetch(buildUrl(base, path), {
           method: 'POST',
@@ -149,7 +149,7 @@ export function createApiClient(config: ApiClientConfig = {}) {
         body = JSON.stringify(opts.body);
       }
       if (UNSAFE.has(method)) {
-        const csrf = config.getCsrf?.();
+        const csrf = config.getCsrf?.(realm);
         if (csrf) headers['X-CSRF-Token'] = csrf;
       }
       if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
@@ -245,10 +245,10 @@ export type ApiClient = ReturnType<typeof createApiClient>;
 
 export const SESSION_EXPIRED_EVENT = 'cray:session-expired';
 
-/** Browser singleton. Same origin (`/api/v1`, proxied by Next) unless NEXT_PUBLIC_API_URL is set. */
+/** Browser singleton. Always same origin (`/api/v1`, proxied by Next to API_INTERNAL_URL) so cookies stay first party. */
 export const api: ApiClient = createApiClient({
-  baseUrl: process.env.NEXT_PUBLIC_API_URL ?? '',
-  getCsrf: () => readCookie(COOKIES.csrf),
+  baseUrl: '',
+  getCsrf: (realm) => readCookie(realm === 'platform' ? COOKIES.platformCsrf : COOKIES.csrf),
   onSessionExpired: (realm) => {
     if (typeof window !== 'undefined')
       window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { detail: { realm } }));

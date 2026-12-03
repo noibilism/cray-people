@@ -50,7 +50,7 @@ export function ForgotPasswordForm() {
   if (done)
     return (
       <div role="status" className="space-y-4 text-sm">
-        <p className="rounded-ctl bg-good-bg px-3.5 py-3 font-semibold text-good">
+        <p data-testid="form-success" className="rounded-ctl bg-good-bg px-3.5 py-3 font-semibold text-good">
           If an account exists for {email}, a reset link is on its way. It expires in 30 minutes.
         </p>
         <Link href="/login" className="font-bold text-royal hover:underline">
@@ -65,7 +65,7 @@ export function ForgotPasswordForm() {
           {error}
         </p>
       ) : null}
-      <Field label="Work email" required>
+      <Field name="email" label="Work email" required>
         <Input
           type="email"
           autoComplete="username"
@@ -74,7 +74,7 @@ export function ForgotPasswordForm() {
           onChange={(e) => setEmail(e.target.value)}
         />
       </Field>
-      <Button type="submit" size="lg" className="w-full" loading={busy} disabled={!email}>
+      <Button type="submit" size="lg" className="w-full" loading={busy} disabled={!email} data-testid="btn-submit">
         Send reset link
       </Button>
     </form>
@@ -118,7 +118,7 @@ export function ResetPasswordForm() {
   if (done)
     return (
       <div role="status" className="space-y-4 text-sm">
-        <p className="rounded-ctl bg-good-bg px-3.5 py-3 font-semibold text-good">
+        <p data-testid="form-success" className="rounded-ctl bg-good-bg px-3.5 py-3 font-semibold text-good">
           Password updated. You can sign in now.
         </p>
         <Link
@@ -136,7 +136,7 @@ export function ResetPasswordForm() {
           {error}
         </p>
       ) : null}
-      <Field label="New password" required>
+      <Field name="password" label="New password" required>
         <Input
           type="password"
           autoComplete="new-password"
@@ -146,7 +146,7 @@ export function ResetPasswordForm() {
         />
       </Field>
       <Rules password={password} />
-      <Field label="Confirm new password" error={mismatch ? 'Passwords do not match' : null} required>
+      <Field name="password_confirm" label="Confirm new password" error={mismatch ? 'Passwords do not match' : null} required>
         <Input
           type="password"
           autoComplete="new-password"
@@ -161,6 +161,7 @@ export function ResetPasswordForm() {
         className="w-full"
         loading={busy}
         disabled={!checkPassword(password).ok || password !== confirm}
+        data-testid="btn-submit"
       >
         Set new password
       </Button>
@@ -175,6 +176,7 @@ export function ChangePasswordForm() {
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
 
   const mismatch = confirm.length > 0 && confirm !== password;
   const submit = async (e: FormEvent) => {
@@ -184,6 +186,7 @@ export function ChangePasswordForm() {
     try {
       await authApi.changePassword({ current_password: current, new_password: password });
       toast.success('Password changed', 'Other devices were signed out.');
+      setDone(true);
       setCurrent('');
       setPassword('');
       setConfirm('');
@@ -195,12 +198,17 @@ export function ChangePasswordForm() {
   };
   return (
     <form onSubmit={submit} className="max-w-md space-y-4">
+      {done ? (
+        <p data-testid="form-success" role="status" className="rounded-ctl bg-good-bg px-3.5 py-3 text-sm font-semibold text-good">
+          Password changed. Other devices were signed out.
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="text-sm font-semibold text-bad">
           {error}
         </p>
       ) : null}
-      <Field label="Current password" required>
+      <Field name="current_password" label="Current password" required>
         <Input
           type="password"
           autoComplete="current-password"
@@ -209,7 +217,7 @@ export function ChangePasswordForm() {
           required
         />
       </Field>
-      <Field label="New password" required>
+      <Field name="new_password" label="New password" required>
         <Input
           type="password"
           autoComplete="new-password"
@@ -219,7 +227,7 @@ export function ChangePasswordForm() {
         />
       </Field>
       <Rules password={password} />
-      <Field label="Confirm new password" error={mismatch ? 'Passwords do not match' : null} required>
+      <Field name="password_confirm" label="Confirm new password" error={mismatch ? 'Passwords do not match' : null} required>
         <Input
           type="password"
           autoComplete="new-password"
@@ -232,6 +240,7 @@ export function ChangePasswordForm() {
         type="submit"
         loading={busy}
         disabled={!current || !checkPassword(password).ok || password !== confirm}
+        data-testid="btn-submit"
       >
         Change password
       </Button>

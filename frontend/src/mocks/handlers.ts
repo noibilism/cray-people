@@ -9,6 +9,7 @@ import {
   health,
   plans,
   sessions,
+  tenantStats,
   tenants,
 } from './data';
 
@@ -182,7 +183,7 @@ export const handlers: HttpHandler[] = [
     const b = (await request.json()) as {
       name: string;
       slug: string;
-      plan: string;
+      plan_id: string;
       country?: string;
       default_currency?: string;
       modules?: string[];
@@ -193,18 +194,19 @@ export const handlers: HttpHandler[] = [
       id: `t-${b.slug}`,
       slug: b.slug,
       name: b.name,
-      status: 'trial' as const,
-      plan: b.plan,
+      status: 'active' as const,
+      plan_id: b.plan_id,
       country: b.country ?? null,
       default_currency: b.default_currency ?? null,
       modules: b.modules ?? [],
       limits: b.limits ?? {},
       branding: {},
-      employees: 0,
-      active_users: 0,
-      entities: 0,
+      allow_support_access: false,
+      suspended_at: null,
+      deletion_scheduled_at: null,
       created_at: new Date().toISOString(),
     };
+    tenantStats[t.id] = { employees: 0, active_users: 0, entities: 0 };
     tenants.push(t as never);
     return HttpResponse.json({ data: t }, { status: 201 });
   }),
@@ -226,30 +228,56 @@ export const handlers: HttpHandler[] = [
       reason?: string;
       days?: number;
     };
+    const needReason = (min: number) =>
+      (body.reason ?? '').trim().length < min
+        ? err(422, 'validation_failed', 'Validation failed', {
+            fields: { reason: `Enter at least ${min} characters` },
+          })
+        : null;
     switch (params.action) {
-      case 'suspend':
+      case 'suspend': {
+        const bad = needReason(5);
+        if (bad) return bad;
         t.status = 'suspended';
+        t.suspended_at = new Date().toISOString();
         break;
+      }
       case 'reactivate':
         t.status = 'active';
+        t.suspended_at = null;
         break;
-      case 'schedule-deletion':
+      case 'schedule-deletion': {
+        const bad = needReason(5);
+        if (bad) return bad;
         t.status = 'pending_deletion';
-        t.deletion_scheduled_for = new Date(Date.now() + (body.days ?? 30) * 86_400_000).toISOString();
+        t.deletion_scheduled_at = new Date(Date.now() + (body.days ?? 30) * 86_400_000).toISOString();
         break;
+      }
       case 'cancel-deletion':
         t.status = 'active';
-        t.deletion_scheduled_for = null;
+        t.deletion_scheduled_at = null;
         break;
       case 'invite-admin':
-        return new HttpResponse(null, { status: 202 });
-      case 'impersonate':
-        if (!t.impersonation_allowed) return err(403, 'forbidden', 'Tenant has not allowed impersonation');
+        return HttpResponse.json({ data: { invited: true } }, { status: 201 });
+      case 'impersonate': {
+        if (!t.allow_support_access) return err(403, 'forbidden', 'Tenant has not allowed support access');
+        const bad = needReason(10);
+        if (bad) return bad;
         if (!body.minutes || body.minutes > 30)
-          return err(422, 'validation_failed', 'minutes must be 30 or less');
+          return err(422, 'validation_failed', 'Validation failed', {
+            fields: { minutes: 'Must be between 1 and 30' },
+          });
         return HttpResponse.json({
-          data: { expires_at: new Date(Date.now() + body.minutes * 60_000).toISOString(), url: null },
+          data: {
+            access_token: 'mock-impersonation-token',
+            as_user: { id: 'u-owner', email: `owner@${t.slug}.test` },
+            expires_at: new Date(Date.now() + body.minutes * 60_000).toISOString(),
+            read_only: true,
+            session_id: 'mock-session',
+            tenant: { id: t.id, slug: t.slug },
+          },
         });
+      }
       default:
         return err(404, 'not_found', 'Unknown action');
     }
@@ -257,15 +285,20 @@ export const handlers: HttpHandler[] = [
   }),
   http.get(`${API}/platform/tenants/:id/usage`, ({ params }) => {
     const t = tenants.find((x) => x.id === params.id);
-    return t
+    const st = t ? tenantStats[t.id] : undefined;
+    return t && st
       ? HttpResponse.json({
           data: {
-            employees: t.employees ?? 0,
-            active_users: t.active_users ?? 0,
-            entities: t.entities ?? 0,
-            storage_bytes: (t.employees ?? 0) * 18_000_000,
-            last_activity_at: t.last_activity_at ?? null,
-            logins_30d: Array.from({ length: 30 }, (_, i) => 20 + ((i * 7) % 23)),
+            ...st,
+            users: st.active_users,
+            audit_events: 12,
+            limits: t.limits,
+            modules: t.modules,
+            plan_id: t.plan_id,
+            status: t.status,
+            storage_bytes: null,
+            tenant_id: t.id,
+            last_activity_at: new Date().toISOString(),
           },
         })
       : err(404, 'not_found', 'Tenant not found');
@@ -292,7 +325,7 @@ export const handlers: HttpHandler[] = [
     const tSlug = tenants.find((t) => t.id === tenant)?.slug;
     const rows = audit.filter(
       (a) =>
-        (!q || `${a.actor} ${a.action} ${a.tenant}`.toLowerCase().includes(q)) &&
+        (!q || `${a.actor_label} ${a.action} ${a.tenant}`.toLowerCase().includes(q)) &&
         (!tSlug || a.tenant === tSlug),
     );
     return HttpResponse.json({

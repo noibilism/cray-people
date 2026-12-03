@@ -3,7 +3,7 @@ import { BrandLogo } from './BrandLogo';
 
 export function Forbidden({ home = '/' }: { home?: string }) {
   return (
-    <main id="main" className="flex min-h-dvh items-center justify-center bg-page px-4">
+    <main id="main" data-testid="page-403" className="flex min-h-dvh items-center justify-center bg-page px-4">
       <div className="w-full max-w-md rounded-card border border-line bg-white p-8 text-center shadow-card">
         <div className="mb-6 flex justify-center">
           <BrandLogo />

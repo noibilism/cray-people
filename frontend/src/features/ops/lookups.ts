@@ -60,7 +60,7 @@ function normPerson(p: z.infer<typeof personSchema>): PersonRef {
 }
 
 export async function searchPeople(q: string): Promise<PersonRef[]> {
-  const res = await api.get('/admin/people', { query: { q, limit: 8 }, schema: listOf(personSchema) });
+  const res = await api.get('/directory', { query: { q, limit: 8 }, schema: listOf(personSchema) });
   return res.data.map(normPerson);
 }
 

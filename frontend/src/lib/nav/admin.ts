@@ -78,6 +78,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
       { key: 'surveys', label: 'Surveys', href: '/admin/surveys', icon: 'pulse', anyOf: ['surveys:manage'] },
       { key: 'assets', label: 'Assets', href: '/admin/assets', icon: 'laptop', anyOf: ['assets:manage'] },
       { key: 'policies', label: 'Policies', href: '/admin/policies', icon: 'doc', anyOf: ['content:manage'] },
+      { key: 'news', label: 'News', href: '/admin/news', icon: 'doc', anyOf: ['content:manage'] },
       {
         key: 'integrations',
         label: 'Integrations',

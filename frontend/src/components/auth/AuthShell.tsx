@@ -7,15 +7,17 @@ export function AuthShell({
   children,
   footer,
   tag,
+  testId,
 }: {
   title: string;
   subtitle?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   tag?: string;
+  testId?: string;
 }) {
   return (
-    <main id="main" className="flex min-h-dvh flex-col bg-page">
+    <main id="main" data-testid={testId} className="flex min-h-dvh flex-col bg-page">
       <TriBar />
       <div className="flex flex-1 items-center justify-center px-4 py-10">
         <div className="w-full max-w-[440px]">

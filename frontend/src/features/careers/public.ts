@@ -126,15 +126,7 @@ export function jobPostingJsonLd(v: PublicVacancy, orgName: string, url: string)
   return ld;
 }
 
-/** Serialise JSON for an inline ld+json block without letting content close the script tag. */
-export function safeJson(value: unknown): string {
-  return JSON.stringify(value)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replaceAll(String.fromCharCode(0x2028), '\\u2028')
-    .replaceAll(String.fromCharCode(0x2029), '\\u2029');
-}
+export { safeJsonLd as safeJson } from '@/components/ui/JsonLd';
 
 export const CV_MAX_BYTES = 5 * 1024 * 1024;
 export const CV_TYPES: Record<string, string[]> = {

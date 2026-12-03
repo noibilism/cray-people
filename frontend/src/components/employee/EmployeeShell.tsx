@@ -2,12 +2,17 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { BrandLogo, TriBar } from '@/components/auth/BrandLogo';
 import { SignOutButton } from '@/components/auth/SignOutButton';
 import { Avatar } from '@/components/ui/Avatar';
 import { Breadcrumb } from '@/components/ui/Breadcrumb';
-import { CommandPalette, CommandPaletteTrigger, type CommandItem } from '@/components/ui/CommandPalette';
+import { SupportSessionBanner } from '@/components/auth/SupportSessionBanner';
+import { UserMenu } from '@/components/auth/UserMenu';
+import { GlobalSearch, MobileSearch } from '@/components/employee/search/GlobalSearch';
+import { NotificationsMenu } from '@/components/employee/notifications/NotificationsMenu';
+import type { CommandItem } from '@/components/ui/CommandPalette';
+import { useIsDesktop } from '@/lib/hooks/useMediaQuery';
 import { Icon } from '@/components/ui/Icon';
 import { useSession } from '@/lib/auth/context';
 import { cn } from '@/lib/cn';
@@ -20,7 +25,6 @@ import {
   titleFor,
   type NavItem,
 } from '@/lib/nav/employee';
-import { NotificationsButton } from './Notifications';
 
 function SideLink({ item, pathname }: { item: NavItem; pathname: string }) {
   const on = isActive(pathname, item.href);
@@ -28,6 +32,7 @@ function SideLink({ item, pathname }: { item: NavItem; pathname: string }) {
     <Link
       href={item.href}
       aria-current={on ? 'page' : undefined}
+      data-testid={`nav-${item.key}`}
       className={cn(
         'mx-3 my-0.5 flex h-10 items-center gap-3 rounded-ctl px-3 text-sm',
         on ? 'bg-tint font-extrabold text-navy' : 'font-semibold text-[#3F5680] hover:bg-page',
@@ -46,7 +51,7 @@ function SideLink({ item, pathname }: { item: NavItem; pathname: string }) {
 export function EmployeeShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { session, isAdmin } = useSession();
-  const [palette, setPalette] = useState(false);
+  const desktop = useIsDesktop();
   const title = titleFor(pathname);
   const name = session?.user.name ?? 'You';
 
@@ -76,6 +81,7 @@ export function EmployeeShell({ children }: { children: ReactNode }) {
     <div className="min-h-dvh bg-page">
       {/* Desktop sidebar */}
       <aside
+        data-testid="sidebar"
         className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col overflow-y-auto border-r border-line bg-white pb-4 md:flex"
         aria-label="Sidebar"
       >
@@ -89,7 +95,9 @@ export function EmployeeShell({ children }: { children: ReactNode }) {
             {(session?.tenant.name ?? 'C').slice(0, 1)}
           </span>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[13px] font-bold">{session?.tenant.name ?? 'Cray Group'}</p>
+            <p data-testid="tenant-name" className="truncate text-[13px] font-bold">
+              {session?.tenant.name ?? 'Cray Group'}
+            </p>
             <p className="truncate text-[11px] text-muted">
               {session?.user.entity_name ?? 'Employee portal'}
             </p>
@@ -113,6 +121,7 @@ export function EmployeeShell({ children }: { children: ReactNode }) {
           {isAdmin ? (
             <Link
               href="/admin"
+              data-testid="nav-admin-console"
               className="mb-3 flex h-10 items-center justify-center gap-2 rounded-ctl bg-yellow text-[13px] font-extrabold text-navy hover:brightness-95"
             >
               <Icon name="shield" size={16} />
@@ -138,14 +147,12 @@ export function EmployeeShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="md:pl-64">
+        <SupportSessionBanner />
         {/* Desktop header */}
         <header className="sticky top-0 z-20 hidden items-center gap-4 border-b border-line bg-white px-8 py-3 md:flex">
           <Breadcrumb items={[{ label: 'People', href: '/' }, { label: title }]} className="flex-1" />
           <div className="flex-[2] basis-80">
-            <CommandPaletteTrigger
-              onClick={() => setPalette(true)}
-              placeholder="Search people, policies, courses"
-            />
+            <GlobalSearch commands={commands} />
           </div>
           <div className="flex flex-1 items-center justify-end gap-2.5">
             <Link
@@ -155,7 +162,14 @@ export function EmployeeShell({ children }: { children: ReactNode }) {
             >
               ?
             </Link>
-            <NotificationsButton />
+            <NotificationsMenu />
+            <UserMenu
+              name={name}
+              subtitle={session?.user.email}
+              src={session?.user.avatar_url}
+              profileHref="/profile/security"
+              testId={desktop ? 'user-menu' : null}
+            />
           </div>
         </header>
 
@@ -164,15 +178,16 @@ export function EmployeeShell({ children }: { children: ReactNode }) {
           <div className="flex h-14 items-center gap-3 px-4">
             <BrandLogo height={22} />
             <h2 className="flex-1 truncate text-base font-extrabold">{title}</h2>
-            <button
-              type="button"
-              onClick={() => setPalette(true)}
-              aria-label="Search"
-              className="flex h-10 w-10 items-center justify-center rounded-ctl text-navy"
-            >
-              <Icon name="search" />
-            </button>
-            <NotificationsButton />
+            <MobileSearch commands={commands} />
+            <NotificationsMenu />
+            <UserMenu
+              compact
+              name={name}
+              subtitle={session?.user.email}
+              src={session?.user.avatar_url}
+              profileHref="/profile/security"
+              testId={desktop ? null : 'user-menu'}
+            />
           </div>
         </header>
 
@@ -188,6 +203,7 @@ export function EmployeeShell({ children }: { children: ReactNode }) {
       {/* Mobile tab bar */}
       <nav
         aria-label="App tabs"
+        data-testid="tab-bar"
         className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white md:hidden"
       >
         <ul className="grid grid-cols-5">
@@ -198,6 +214,7 @@ export function EmployeeShell({ children }: { children: ReactNode }) {
                 <Link
                   href={t.href}
                   aria-current={on ? 'page' : undefined}
+                  data-testid={`tab-${t.key}`}
                   className={cn(
                     'flex h-16 flex-col items-center justify-center gap-1 text-[11px]',
                     on ? 'font-extrabold text-navy' : 'font-semibold text-muted',
@@ -215,13 +232,6 @@ export function EmployeeShell({ children }: { children: ReactNode }) {
           })}
         </ul>
       </nav>
-
-      <CommandPalette
-        items={commands}
-        open={palette}
-        onOpenChange={setPalette}
-        placeholder="Search people, policies, courses"
-      />
     </div>
   );
 }

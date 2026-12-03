@@ -6,18 +6,17 @@ import { Chip } from '@/components/ui/Chip';
 import { Field, Input } from '@/components/ui/Form';
 import { Panel } from '@/components/ui/Card';
 import { useToast } from '@/components/ui/Toast';
-import { authApi } from '@/lib/auth/actions';
+import { QrCode } from '@/components/auth/QrCode';
+import { authApi, type MfaEnrol } from '@/lib/auth/actions';
 import { useSession } from '@/lib/auth/context';
 import { errorMessage } from '@/lib/errors';
-
-type Enrol = { secret: string; otpauth_url: string; qr_svg?: string | null | undefined };
 
 /** Two-factor sign in: start enrolment, confirm with a code, then save the recovery codes. */
 export function MfaPanel() {
   const toast = useToast();
   const { session, refresh } = useSession();
   const enabled = session?.user.mfa_enabled === true;
-  const [enrol, setEnrol] = useState<Enrol | null>(null);
+  const [enrol, setEnrol] = useState<MfaEnrol | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -92,7 +91,9 @@ export function MfaPanel() {
               Add this account in Google Authenticator, 1Password or a similar app, then enter the 6-digit
               code it shows.
             </p>
-            {enrol.qr_svg ? (
+            {enrol.otpauth_uri ? (
+              <QrCode value={enrol.otpauth_uri} />
+            ) : enrol.qr_svg ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 alt="QR code for your authenticator app"

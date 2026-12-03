@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { TenantStatusChip } from './TenantStatus';
-import { ButtonLink } from '@/components/ui/Button';
+import { Button, ButtonLink } from '@/components/ui/Button';
+import { ImpersonateDialog } from './Impersonate';
 import { PageHeader, Card } from '@/components/ui/Card';
 import { ErrorState } from '@/components/ui/EmptyState';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -11,18 +12,16 @@ import { FilterBar, FilterChip, SearchInput, useDebounced } from '@/components/u
 import { Select } from '@/components/ui/Form';
 import { Kpi, KpiGrid } from '@/components/ui/Kpi';
 import { Pagination } from '@/components/ui/Pagination';
-import { Progress } from '@/components/ui/Progress';
 import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table';
 import { Avatar } from '@/components/ui/Avatar';
 import { errorMessage, isApiError } from '@/lib/errors';
-import { formatNumber, formatRelative } from '@/lib/format';
+import { formatDate, formatNumber } from '@/lib/format';
 import { useTenants } from '@/lib/platform/queries';
 
 const STATUSES = [
   { value: '', label: 'All' },
   { value: 'active', label: 'Active' },
-  { value: 'trial', label: 'Trial' },
   { value: 'suspended', label: 'Suspended' },
   { value: 'pending_deletion', label: 'Pending deletion' },
 ];
@@ -39,11 +38,10 @@ export function TenantsView() {
 
   const all = useTenants({ limit: 100 });
   const list = all.data?.data ?? [];
-  const sum = (f: (t: (typeof list)[number]) => number | null | undefined) =>
-    list.reduce((a, t) => a + (f(t) ?? 0), 0);
+  const [impersonating, setImpersonating] = useState<{ id: string; name: string; slug: string } | null>(null);
 
   return (
-    <div className="space-y-5">
+    <div data-testid="page-platform-tenants" className="space-y-5">
       <PageHeader
         title="Tenants"
         description="Every company on the platform. Usage numbers only, never HR contents."
@@ -73,7 +71,11 @@ export function TenantsView() {
           sub="need attention"
           color="#F76C6C"
         />
-        <Kpi label="Employees" value={formatNumber(sum((t) => t.employees))} sub="across all tenants" />
+        <Kpi
+          label="Support access"
+          value={formatNumber(list.filter((t) => t.impersonation_allowed).length)}
+          sub="tenants that allow read-only support"
+        />
       </KpiGrid>
 
       <FilterBar>
@@ -84,6 +86,7 @@ export function TenantsView() {
             setPage(1);
           }}
           placeholder="Search by name or slug"
+          data-testid="search-tenants"
         />
         <div className="hidden flex-wrap gap-2 md:flex" role="group" aria-label="Status filter">
           {STATUSES.map((s) => (
@@ -142,69 +145,67 @@ export function TenantsView() {
         </Card>
       ) : (
         <>
-          <Table caption="Tenants" minWidth={820}>
+          <Table data-testid="list-tenants" caption="Tenants" minWidth={820}>
             <THead>
               <tr>
                 <Th>Tenant</Th>
                 <Th>Status</Th>
                 <Th>Plan</Th>
-                <Th>Employees</Th>
-                <Th align="right">Entities</Th>
-                <Th>Last activity</Th>
+                <Th align="right">Employee limit</Th>
+                <Th>Created</Th>
+                <Th>
+                  <span className="sr-only">Actions</span>
+                </Th>
               </tr>
             </THead>
             <TBody>
-              {rows.map((t) => {
-                const max = t.limits.max_employees ?? null;
-                return (
-                  <Tr key={t.id}>
-                    <Td>
-                      <Link
-                        href={`/platform/tenants/${t.id}`}
-                        className="flex items-center gap-3 hover:underline"
-                      >
-                        <Avatar name={t.name} size={36} />
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-bold">{t.name}</span>
-                          <span className="block truncate font-mono text-xs text-muted">{t.slug}</span>
-                        </span>
-                      </Link>
-                    </Td>
-                    <Td>
-                      <TenantStatusChip status={t.status} />
-                    </Td>
-                    <Td className="capitalize">{t.plan}</Td>
-                    <Td className="w-56">
-                      <div className="flex items-center gap-3">
-                        <span className="w-16 text-sm font-bold tabular-nums">
-                          {formatNumber(t.employees ?? 0)}
-                          {max ? (
-                            <span className="font-normal text-muted"> / {formatNumber(max)}</span>
-                          ) : null}
-                        </span>
-                        {max ? (
-                          <Progress
-                            label={`${t.name} employees against limit`}
-                            value={t.employees ?? 0}
-                            max={max}
-                            color={(t.employees ?? 0) / max > 0.9 ? '#F76C6C' : '#1E498F'}
-                            className="flex-1"
-                          />
-                        ) : null}
-                      </div>
-                    </Td>
-                    <Td align="right">{t.entities ?? '-'}</Td>
-                    <Td className="text-muted">
-                      {t.last_activity_at ? formatRelative(t.last_activity_at) : 'Never'}
-                    </Td>
-                  </Tr>
-                );
-              })}
+              {rows.map((t) => (
+                <Tr key={t.id} data-testid="row-tenants">
+                  <Td>
+                    <Link
+                      href={`/platform/tenants/${t.id}`}
+                      className="flex items-center gap-3 hover:underline"
+                    >
+                      <Avatar name={t.name} size={36} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-bold">{t.name}</span>
+                        <span className="block truncate font-mono text-xs text-muted">{t.slug}</span>
+                      </span>
+                    </Link>
+                  </Td>
+                  <Td>
+                    <TenantStatusChip status={t.status} />
+                  </Td>
+                  <Td className="capitalize">{t.plan}</Td>
+                  <Td align="right">
+                    {t.limits.max_employees ? formatNumber(t.limits.max_employees) : 'Unlimited'}
+                  </Td>
+                  <Td className="text-muted">{formatDate(t.created_at)}</Td>
+                  <Td align="right">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon="eye"
+                      disabled={!t.impersonation_allowed || t.status !== 'active'}
+                      title={
+                        t.impersonation_allowed
+                          ? undefined
+                          : 'The tenant owners have not allowed support access'
+                      }
+                      onClick={() => setImpersonating({ id: t.id, name: t.name, slug: t.slug })}
+                      data-testid="btn-impersonate"
+                    >
+                      Support session
+                    </Button>
+                  </Td>
+                </Tr>
+              ))}
             </TBody>
           </Table>
           <Pagination page={page} pageSize={PAGE} total={total} onChange={setPage} />
         </>
       )}
+      <ImpersonateDialog tenant={impersonating} onClose={() => setImpersonating(null)} />
     </div>
   );
 }

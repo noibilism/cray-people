@@ -17,14 +17,18 @@ export function Chip({
   kind = 'info',
   children,
   className,
+  'data-testid': testId,
 }: {
   kind?: ChipKind;
   children: ReactNode;
   className?: string;
+  /** e.g. `status-tenant` (qa/TESTIDS.md) */
+  'data-testid'?: string;
 }) {
   const s = styles[kind];
   return (
     <span
+      data-testid={testId}
       className={cn(
         'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-[3px] text-xs font-bold leading-[18px]',
         s.box,

@@ -136,8 +136,26 @@ func RunSeed(ctx context.Context) error {
 			}
 		}
 	}
+	analyzeAfterSeed(ctx)
 	Log().Info("seed complete", "tenants", len(seedTenants))
 	return nil
+}
+
+// analyzeAfterSeed refreshes planner statistics after the bulk load. Without it a freshly seeded database has no
+// statistics until autovacuum catches up, and the planner picks nested loops over million-row estimates of 1 (one
+// dashboard query took 2.3 s instead of 12 ms). Best effort: uses the owner connection (ANALYZE skips tables the
+// role does not own) and never fails the seed.
+func analyzeAfterSeed(ctx context.Context) {
+	db, err := OwnerPool()
+	if err != nil || db == nil {
+		db = Pool()
+	}
+	if db == nil {
+		return
+	}
+	if _, err := db.ExecContext(ctx, `ANALYZE`); err != nil {
+		Log().Warn("post-seed ANALYZE failed", "error", err.Error())
+	}
 }
 
 func allModuleNames() []string {

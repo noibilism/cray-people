@@ -1,7 +1,7 @@
 import { test, expect } from '../support/fixtures';
 import { open } from '../support/pages';
 import { watchHealth } from '../support/helpers';
-import type { PersonaKey } from '../support/env';
+import { API_URL, type PersonaKey } from '../support/env';
 
 // Every route of the web route map (API-CONTRACT.md) loads for a persona that is allowed to see it.
 const ADMIN: Array<[string, PersonaKey]> = [
@@ -43,7 +43,7 @@ test.describe('admin route map', () => {
 
   test('public routes: /careers and /careers/[vacancyId] @smoke', async ({ page, request }) => {
     await open(page, '/careers');
-    const v = await (await request.get('http://localhost:3000/api/v1/public/cray/vacancies')).json();
+    const v = await (await request.get(`${API_URL}/public/cray/vacancies`)).json();
     const id = (v.data ?? v)[0]?.id;
     test.skip(!id, 'no open vacancy in seed');
     await open(page, `/careers/${id}`);

@@ -33,7 +33,7 @@ const assets: Asset[] = [
     asset_tag: 'CRY-LT-0291',
     model: 'MacBook Air M2',
     type: 'laptop',
-    status: 'in_repair',
+    status: 'repair',
     condition: 'damaged',
     assignee_name: 'Tunde Bello',
   },

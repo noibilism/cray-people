@@ -13,6 +13,8 @@ interface OverlayProps {
   footer?: ReactNode;
   /** Close when the backdrop is clicked (default true) */
   dismissible?: boolean;
+  /** Set on the <dialog> itself, e.g. `dialog-leave-request` (qa/TESTIDS.md) */
+  'data-testid'?: string;
 }
 
 /** Native <dialog>: focus trap, Esc to close and inert background come from the browser. */
@@ -25,6 +27,7 @@ function Overlay({
   footer,
   dismissible = true,
   variant,
+  'data-testid': testId,
 }: OverlayProps & { variant: 'modal' | 'drawer' }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -40,6 +43,7 @@ function Overlay({
   return (
     <dialog
       ref={ref}
+      data-testid={testId}
       aria-labelledby={titleId}
       aria-describedby={description ? descId : undefined}
       onClose={onClose}

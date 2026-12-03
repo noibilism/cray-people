@@ -8,15 +8,19 @@ export function Table({
   minWidth = 640,
   maxHeight,
   className,
+  'data-testid': testId,
 }: {
   children: ReactNode;
   caption?: string;
   minWidth?: number;
   maxHeight?: number | string;
   className?: string;
+  /** `list-<name>` (qa/TESTIDS.md) */
+  'data-testid'?: string;
 }) {
   return (
     <div
+      data-testid={testId}
       className={cn('overflow-auto rounded-xl border border-line bg-white', className)}
       style={{ maxHeight }}
       tabIndex={0}

@@ -5,23 +5,22 @@ import { Card, PageHeader } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
 import { EmptyState, ErrorState } from '@/components/ui/EmptyState';
 import { FilterBar, SearchInput, useDebounced } from '@/components/ui/FilterBar';
-import { Pagination } from '@/components/ui/Pagination';
+import { LoadMore } from '@/components/ui/Pagination';
 import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table';
 import { errorMessage } from '@/lib/errors';
 import { formatDateTime } from '@/lib/format';
-import { useAudit } from '@/lib/platform/queries';
+import { useAuditPages } from '@/lib/platform/queries';
 
 const PAGE = 50;
 
 export function AuditView() {
   const [q, setQ] = useState('');
-  const [page, setPage] = useState(1);
   const dq = useDebounced(q);
-  const query = useAudit({ q: dq || undefined, page, limit: PAGE });
-  const rows = query.data?.data ?? [];
+  const query = useAuditPages({ action: dq.trim() || undefined, limit: PAGE });
+  const rows = query.data?.pages.flatMap((p) => p.data) ?? [];
   return (
-    <div className="space-y-5">
+    <div data-testid="page-platform-audit" className="space-y-5">
       <PageHeader
         title="Platform audit"
         description="Append-only record of every action taken in the platform console."
@@ -29,11 +28,9 @@ export function AuditView() {
       <FilterBar>
         <SearchInput
           value={q}
-          onChange={(v) => {
-            setQ(v);
-            setPage(1);
-          }}
-          placeholder="Search actor, action or tenant"
+          onChange={setQ}
+          placeholder="Filter by action, for example platform.login"
+          data-testid="search-audit"
         />
       </FilterBar>
       {query.isLoading ? (
@@ -48,7 +45,7 @@ export function AuditView() {
         </Card>
       ) : (
         <>
-          <Table caption="Platform audit events" minWidth={860} maxHeight="70vh">
+          <Table data-testid="list-audit" caption="Platform audit events" minWidth={860} maxHeight="70vh">
             <THead>
               <tr>
                 <Th>When</Th>
@@ -78,11 +75,10 @@ export function AuditView() {
               ))}
             </TBody>
           </Table>
-          <Pagination
-            page={page}
-            pageSize={PAGE}
-            total={query.data?.page.total ?? rows.length}
-            onChange={setPage}
+          <LoadMore
+            hasMore={Boolean(query.hasNextPage)}
+            loading={query.isFetchingNextPage}
+            onLoad={() => void query.fetchNextPage()}
           />
         </>
       )}

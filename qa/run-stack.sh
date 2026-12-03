@@ -45,10 +45,15 @@ start_api() {
 }
 start_web() {
   cd "$ROOT/frontend"
-  export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-http://localhost:$API_PORT/api/v1}" API_URL="${API_URL:-http://localhost:$API_PORT/api/v1}" PORT="$WEB_PORT"
+  # Real mode: the browser calls same-origin /api/v1 and Next proxies it to API_INTERNAL_URL. Both the rewrite and
+  # NEXT_PUBLIC_* are baked at build time, so rebuild when the target changed since the last build.
+  export API_INTERNAL_URL="${API_INTERNAL_URL:-http://localhost:$API_PORT}" NEXT_PUBLIC_API_MODE=real CSP_UPGRADE_INSECURE=0 NEXT_PUBLIC_DEV_TENANT="${NEXT_PUBLIC_DEV_TENANT:-cray}" PORT="$WEB_PORT"
+  unset NEXT_PUBLIC_API_URL
   if [ -n "${QA_WEB_CMD:-}" ]; then exec bash -c "$QA_WEB_CMD"; fi
   [ -d node_modules ] || npm ci
-  [ -d .next ] || npm run build
+  if [ ! -d .next ] || [ "$(cat .next/.api-internal 2>/dev/null)" != "$API_INTERNAL_URL" ]; then
+    npm run build && echo "$API_INTERNAL_URL" > .next/.api-internal
+  fi
   exec npx next start -p "$WEB_PORT"
 }
 

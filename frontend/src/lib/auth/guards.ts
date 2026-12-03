@@ -21,6 +21,7 @@ export const PUBLIC_PREFIXES = [
   '/403',
   '/offline',
   '/platform/login',
+  '/session/impersonate',
 ];
 const PUBLIC_FILES = [
   '/manifest.webmanifest',

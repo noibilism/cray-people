@@ -91,7 +91,8 @@ export function expenseStatus(raw: string): {
   kind: ChipKind;
   actionable: boolean;
 } {
-  const k = statusKey(raw);
+  const k0 = statusKey(raw);
+  const k = k0 === 'finance_approved' ? 'approved' : k0;
   const actionable = !CLOSED.includes(k);
   if (k === 'approved') return { key: k, label: 'Approved', kind: 'good', actionable };
   if (k === 'paid') return { key: k, label: 'Paid', kind: 'info', actionable };

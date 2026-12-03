@@ -139,9 +139,26 @@ func Limiter() RateLimiter {
 	return limiter
 }
 
+// rateScale multiplies every per-route and per-account budget. It is 1 unless PERF_RATE_LIMIT_MULTIPLIER is set
+// in a non-production environment (see SetRateScale); the perf gate needs it because a load generator is one IP and
+// a handful of accounts, so the per-user and per-IP budgets would otherwise mask real latency with 429s.
+var rateScale = 1
+
+// SetRateScale sets the budget multiplier; values below 1 and any value in a production-like environment are ignored.
+func SetRateScale(prod bool, n int) {
+	if prod || n < 1 {
+		rateScale = 1
+		return
+	}
+	rateScale = n
+}
+
 // CheckRate applies the global limiter and converts a denial to an AppError.
 // Limiter errors fail closed (deny).
 func CheckRate(ctx context.Context, key string, limit int, window time.Duration) error {
+	if rateScale > 1 {
+		limit *= rateScale
+	}
 	r, err := Limiter().Allow(ctx, key, limit, window)
 	if err != nil {
 		return ErrRateLimited(int(window.Seconds()))

@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { authenticator } = require('otplib');
-const root = path.resolve(__dirname, '..', '..');
+const root = path.resolve(__dirname, '..');
 const API = (process.env.API_ORIGIN || 'http://localhost:3000') + '/api/v1';
 const TENANT = process.env.QA_TENANT || 'cray';
 
@@ -15,7 +15,7 @@ const devenv = require('../lib/devenv.js');
 const lazy = (f) => { try { return f(); } catch { return undefined; } };
 const secret = lazy(devenv.totpSecret);
 const password = lazy(devenv.password);
-const personas = { employee: 'tunde.bello@cray.test', hr: 'amina.okafor@cray.test', finance: 'ngozi.amadi@cray.test', manager: 'kwame.mensah@cray.test' };
+const personas = { employee: 'tunde.bello@cray.test', hr: 'amina.okafor@cray.test', finance: 'ngozi.amadi@cray.test', manager: 'kwame.mensah@cray.test', owner: 'owner@cray.test' };
 
 async function post(p, body, headers = {}) {
   const r = await fetch(API + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-tenant': TENANT, ...headers }, body: JSON.stringify({ ...body, token_delivery: 'body' }) });
@@ -36,6 +36,16 @@ async function post(p, body, headers = {}) {
     }
     out.tokens[k] = r.body.access_token || r.body.token;
   }
+  // platform super admin (separate realm and endpoints)
+  {
+    const pe = process.env.SEED_PLATFORM_EMAIL || 'super@cray-platform.test';
+    let r = await post('/platform/auth/login', { email: pe, password }, { 'x-tenant': '' });
+    if (r.status === 200 && r.body.mfa_required) r = await post('/platform/auth/mfa/verify', { mfa_token: r.body.mfa_token, code: authenticator.generate(secret) });
+    out.tokens.platform = r.status === 200 ? (r.body.access_token || r.body.token) : undefined;
+    if (!out.tokens.platform) console.warn('platform login failed', r.status);
+  }
+  const runs = await fetch(API + '/admin/payroll/runs?limit=200&status=paid', { headers: { authorization: 'Bearer ' + out.tokens.finance, 'x-tenant': TENANT } }).then((r) => r.json()).catch(() => ({}));
+  out.payroll_run = ((runs.data || [])[0] || {}).id || '';
   const entities = await fetch(API + '/admin/entities', { headers: { authorization: 'Bearer ' + out.tokens.hr, 'x-tenant': TENANT } }).then((r) => r.json()).catch(() => ({}));
   out.entity = (entities.data || [])[0]?.id || '';
   const vac = await fetch(API + `/public/${TENANT}/vacancies`).then((r) => r.json()).catch(() => ({}));

@@ -19,12 +19,15 @@ export function SearchInput({
   placeholder = 'Search',
   label,
   className,
+  'data-testid': testId,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
   label?: string;
   className?: string;
+  /** Put on the <input>, e.g. `search-people` */
+  'data-testid'?: string;
 }) {
   return (
     <div
@@ -37,6 +40,7 @@ export function SearchInput({
       <Icon name="search" size={16} className="text-faint" />
       <input
         type="search"
+        data-testid={testId}
         aria-label={label ?? placeholder}
         placeholder={placeholder}
         value={value}

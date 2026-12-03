@@ -4,24 +4,22 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { Breadcrumb } from '@/components/ui/Breadcrumb';
 import { Button } from '@/components/ui/Button';
-import { Card, PageHeader } from '@/components/ui/Card';
+import { Card, PageHeader, Panel } from '@/components/ui/Card';
 import { Checkbox, Field, Input, Select } from '@/components/ui/Form';
-import { Stepper } from '@/components/ui/Stepper';
 import { useToast } from '@/components/ui/Toast';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { slugify } from '@/lib/format';
 import { usePlans } from '@/lib/platform/queries';
-import { COUNTRIES, PLATFORM_MODULES, oneOf, platformTenantSchema } from '@/lib/schemas';
+import { COUNTRIES, PLATFORM_MODULES, limitsToApi, oneOf, platformTenantSchema } from '@/lib/schemas';
 
-const STEPS = ['Company', 'Plan and modules', 'First admin', 'Review'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** One page: company, plan and modules, optional first administrator. */
 export function NewTenantWizard() {
   const router = useRouter();
   const toast = useToast();
   const plans = usePlans();
-  const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [key] = useState(() =>
@@ -39,70 +37,67 @@ export function NewTenantWizard() {
   const [adminName, setAdminName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
 
-  const planList = useMemo(() => plans.data?.data ?? [], [plans.data]);
-  const chosenPlan = planList.find((p) => p.code === plan);
-  const validate = (s: number): Record<string, string> => {
+  const planList = useMemo(() => (plans.data?.data ?? []).filter((p) => p.active), [plans.data]);
+  const planId = plan || planList[0]?.id || '';
+  const chosenPlan = planList.find((p) => p.id === planId);
+
+  const validate = (): Record<string, string> => {
     const e: Record<string, string> = {};
-    if (s === 0) {
-      if (name.trim().length < 2) e.name = 'Enter the company name';
-      if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slug))
-        e.slug = 'Use 3 to 40 lowercase letters, numbers or hyphens';
-    }
-    if (s === 1) {
-      if (!plan) e.plan = 'Choose a plan';
-      if (maxEmployees && (!/^\d+$/.test(maxEmployees) || Number(maxEmployees) < 1))
-        e.maxEmployees = 'Enter a whole number above zero';
-      if (modules.length === 0) e.modules = 'Enable at least one module';
-    }
-    if (s === 2) {
-      if (adminName.trim().length < 2) e.adminName = 'Enter the admin name';
-      if (!EMAIL.test(adminEmail.trim())) e.adminEmail = 'Enter a valid email address';
+    if (name.trim().length < 2) e.name = 'Enter the company name';
+    if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slug))
+      e.slug = 'Use 3 to 40 lowercase letters, numbers or hyphens';
+    if (!planId) e.plan_id = 'Choose a plan';
+    if (maxEmployees && (!/^\d+$/.test(maxEmployees) || Number(maxEmployees) < 1))
+      e.max_employees = 'Enter a whole number above zero';
+    if (modules.length === 0) e.modules = 'Enable at least one module';
+    if (adminName.trim() || adminEmail.trim()) {
+      if (adminName.trim().length < 2) e.admin_name = 'Enter the admin name';
+      if (!EMAIL.test(adminEmail.trim())) e.admin_email = 'Enter a valid email address';
     }
     return e;
   };
 
-  const next = () => {
-    const e = validate(step);
-    setErrors(e);
-    if (Object.keys(e).length === 0) setStep((s) => s + 1);
-  };
-
   const create = async () => {
+    const e = validate();
+    setErrors(e);
+    if (Object.keys(e).length) return;
     setBusy(true);
     try {
+      const limits = limitsToApi({
+        max_employees: maxEmployees ? Number(maxEmployees) : (chosenPlan?.max_employees ?? null),
+      });
       const tenant = await api.post(
         '/platform/tenants',
         {
           name: name.trim(),
           slug,
-          plan,
+          plan_id: planId,
           country,
           default_currency: currency,
           modules,
-          limits: {
-            max_employees: maxEmployees ? Number(maxEmployees) : (chosenPlan?.max_employees ?? null),
-          },
+          limits,
+          ...(adminEmail.trim() ? { admin: { email: adminEmail.trim(), name: adminName.trim() } } : {}),
         },
         { schema: oneOf(platformTenantSchema), idempotencyKey: key },
       );
-      try {
-        await api.post(`/platform/tenants/${tenant.id}/invite-admin`, {
-          email: adminEmail.trim(),
-          name: adminName.trim(),
-        });
-        toast.success('Tenant created', `Invitation sent to ${adminEmail.trim()}.`);
-      } catch (err) {
-        toast.error('Tenant created, invitation failed', errorMessage(err));
-      }
+      toast.success(
+        'Tenant created',
+        adminEmail.trim() ? `Invitation sent to ${adminEmail.trim()}.` : undefined,
+      );
       router.push(`/platform/tenants/${tenant.id}`);
     } catch (err) {
       if (err instanceof ApiError && err.isValidation) {
         const f = err.fieldErrors;
-        setErrors({ name: f.name ?? '', slug: f.slug ?? '' });
-        setStep(0);
+        setErrors({
+          name: f.name ?? '',
+          slug: f.slug ?? '',
+          plan_id: f.plan_id ?? '',
+          max_employees: f['limits.max_employees'] ?? f.limits ?? '',
+          admin_email: f['admin.email'] ?? '',
+          admin_name: f['admin.name'] ?? '',
+        });
       } else if (err instanceof ApiError && err.code === 'conflict') {
         setErrors({ slug: 'That slug is already taken' });
-        setStep(0);
       } else toast.error('Could not create the tenant', errorMessage(err));
     } finally {
       setBusy(false);
@@ -110,17 +105,29 @@ export function NewTenantWizard() {
   };
 
   return (
-    <div className="space-y-5">
+    <div data-testid="page-platform-tenants-new" className="space-y-5">
       <Breadcrumb items={[{ label: 'Tenants', href: '/platform/tenants' }, { label: 'Create tenant' }]} />
       <PageHeader
         title="Create tenant"
-        description="Set up a new company workspace and invite its first administrator."
+        description="Set up a new company workspace. Add its first administrator now or invite them later."
       />
-      <Stepper steps={STEPS} current={step} />
-      <Card className="max-w-3xl">
-        {step === 0 ? (
+      <form
+        className="max-w-3xl space-y-5"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void create();
+        }}
+      >
+        <Panel title="Company">
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Company name" required error={errors.name} className="sm:col-span-2">
+            <Field
+              name="name"
+              label="Company name"
+              required
+              error={errors.name || null}
+              className="sm:col-span-2"
+            >
               <Input
                 value={name}
                 onChange={(e) => {
@@ -131,9 +138,10 @@ export function NewTenantWizard() {
               />
             </Field>
             <Field
+              name="slug"
               label="Workspace slug"
               required
-              error={errors.slug}
+              error={errors.slug || null}
               hint={`Their address: ${slug || 'slug'}.${process.env.NEXT_PUBLIC_APP_DOMAIN ?? 'cray-people.app'}`}
               className="sm:col-span-2"
             >
@@ -146,7 +154,7 @@ export function NewTenantWizard() {
                 className="font-mono"
               />
             </Field>
-            <Field label="Country">
+            <Field name="country" label="Country">
               <Select
                 value={country}
                 onChange={(e) => {
@@ -162,7 +170,7 @@ export function NewTenantWizard() {
                 ))}
               </Select>
             </Field>
-            <Field label="Default currency">
+            <Field name="default_currency" label="Default currency">
               <Select value={currency} onChange={(e) => setCurrency(e.target.value)}>
                 {[...new Set(COUNTRIES.map((c) => c.currency))].map((c) => (
                   <option key={c}>{c}</option>
@@ -170,26 +178,24 @@ export function NewTenantWizard() {
               </Select>
             </Field>
           </div>
-        ) : null}
+        </Panel>
 
-        {step === 1 ? (
+        <Panel title="Plan and modules">
           <div className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Plan" required error={errors.plan}>
-                <Select value={plan} onChange={(e) => setPlan(e.target.value)}>
-                  <option value="">Choose a plan</option>
-                  {planList
-                    .filter((p) => p.active)
-                    .map((p) => (
-                      <option key={p.id} value={p.code}>
-                        {p.name}
-                      </option>
-                    ))}
+              <Field name="plan_id" label="Plan" required error={errors.plan_id || null}>
+                <Select value={planId} onChange={(e) => setPlan(e.target.value)}>
+                  {planList.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
                 </Select>
               </Field>
               <Field
+                name="max_employees"
                 label="Employee limit"
-                error={errors.maxEmployees}
+                error={errors.max_employees || null}
                 hint={
                   chosenPlan?.max_employees
                     ? `Plan default: ${chosenPlan.max_employees}`
@@ -224,19 +230,17 @@ export function NewTenantWizard() {
               ) : null}
             </fieldset>
           </div>
-        ) : null}
+        </Panel>
 
-        {step === 2 ? (
+        <Panel
+          title="First administrator"
+          description="Optional. They get a link to set a password and enrol two-factor sign in."
+        >
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Admin name" required error={errors.adminName}>
+            <Field name="admin_name" label="Admin name" error={errors.admin_name || null}>
               <Input value={adminName} onChange={(e) => setAdminName(e.target.value)} autoComplete="off" />
             </Field>
-            <Field
-              label="Admin email"
-              required
-              error={errors.adminEmail}
-              hint="They get a link to set a password and enrol two-factor authentication."
-            >
+            <Field name="admin_email" label="Admin email" error={errors.admin_email || null}>
               <Input
                 type="email"
                 value={adminEmail}
@@ -245,48 +249,17 @@ export function NewTenantWizard() {
               />
             </Field>
           </div>
-        ) : null}
+        </Panel>
 
-        {step === 3 ? (
-          <dl className="grid gap-x-8 gap-y-4 text-sm sm:grid-cols-2">
-            {[
-              ['Company', name],
-              ['Address', `${slug}.${process.env.NEXT_PUBLIC_APP_DOMAIN ?? 'cray-people.app'}`],
-              ['Country and currency', `${COUNTRIES.find((c) => c.code === country)?.name} · ${currency}`],
-              ['Plan', chosenPlan?.name ?? plan],
-              [
-                'Employee limit',
-                maxEmployees ||
-                  (chosenPlan?.max_employees ? String(chosenPlan.max_employees) : 'Plan default'),
-              ],
-              ['Modules', `${modules.length} enabled`],
-              ['First admin', `${adminName} (${adminEmail})`],
-            ].map(([k, v]) => (
-              <div key={k}>
-                <dt className="text-xs font-semibold text-muted">{k}</dt>
-                <dd className="mt-0.5 font-bold">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
-
-        <div className="mt-6 flex justify-between border-t border-line pt-5">
-          <Button
-            variant="outline"
-            onClick={() => (step === 0 ? router.push('/platform/tenants') : setStep((s) => s - 1))}
-            disabled={busy}
-          >
-            {step === 0 ? 'Cancel' : 'Back'}
+        <Card className="flex justify-between" padded>
+          <Button variant="outline" onClick={() => router.push('/platform/tenants')} disabled={busy}>
+            Cancel
           </Button>
-          {step < STEPS.length - 1 ? (
-            <Button onClick={next}>Continue</Button>
-          ) : (
-            <Button onClick={create} loading={busy}>
-              Create tenant and send invite
-            </Button>
-          )}
-        </div>
-      </Card>
+          <Button type="submit" loading={busy} data-testid="btn-create-tenant">
+            Create tenant
+          </Button>
+        </Card>
+      </form>
     </div>
   );
 }

@@ -9,15 +9,19 @@ export function SignOutButton({
   realm = 'tenant',
   className,
   children,
+  testId,
 }: {
   realm?: 'tenant' | 'platform';
   className?: string;
+  testId?: string;
   children?: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   return (
     <button
       type="button"
+      role={testId ? 'menuitem' : undefined}
+      data-testid={testId}
       disabled={busy}
       onClick={async () => {
         setBusy(true);

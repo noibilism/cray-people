@@ -7,6 +7,7 @@ export const metadata = { title: 'Platform sign in' };
 export default function PlatformLoginPage() {
   return (
     <AuthShell
+      testId="page-platform-login"
       tag="PLATFORM"
       title="Platform console"
       subtitle="Super admin access. Two-factor authentication is required."

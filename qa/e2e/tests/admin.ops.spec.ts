@@ -125,7 +125,7 @@ test.describe('admin: assets', () => {
     await list.expectRow(tag);
     await list.rowAction(tag, 'assign');
     const a = new Dialog(it.page, 'assign-asset');
-    await fillForm(a.root, { employee: 'Tunde' });
+    await fillForm(a.root, { employee: 'Tunde Bello' });
     await a.btn('submit').click();
     await expect(list.rowWith(tag).getByTestId('status-asset')).toHaveText(/assigned/i);
     await list.rowAction(tag, 'return');
@@ -190,8 +190,12 @@ test.describe('admin: integrations (simulated) and retry', () => {
     await open(page, '/admin/integrations/activity');
     const list = new DataList(page, 'activity');
     await page.getByTestId('filter-status').selectOption('failed');
+    const retried = page.waitForResponse((r) => /\/activity\/[^/]+\/retry$/.test(r.url()) && r.request().method() === 'POST');
     await list.rows.first().getByTestId('btn-retry').click();
-    await expect(list.rows.first().getByTestId('status-activity')).toHaveText(/success|retried|queued|simulated/i);
+    expect((await retried).ok()).toBeTruthy();
+    // The list is filtered to failed rows, so the retried row leaves it; check the retried row now reads as done.
+    await page.getByTestId('filter-status').selectOption('');
+    await expect(list.rows.first().getByTestId('status-activity')).toHaveText(/success|done|retried|queued|simulated/i);
   });
 
   test('access packs list and create @admin', async ({ as }) => {

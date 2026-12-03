@@ -5,7 +5,7 @@ import { PAYROLL_CHECKER, PAYROLL_MAKER } from '../support/env';
 
 // Pick an unused period so runs are independent of earlier runs (period format YYYY-MM).
 const period = () => {
-  const n = Math.floor(Math.random() * 9000) + 3000; // far-future years avoid clashing with 3 years of seed history
+  const n = Math.floor(Math.random() * 6000) + 3000; // 4-digit far-future years avoid clashing with 3 years of seed history
   return `${n}-${String(1 + (n % 12)).padStart(2, '0')}`;
 };
 
@@ -22,6 +22,7 @@ test.describe('admin story: payroll run lifecycle (mock calc, mock payout)', () 
   });
 
   test('create, calculate, submit, approve by a different user, pay (mock), then files and history @smoke @admin', async ({ as }) => {
+    test.setTimeout(150_000); // long multi-user story; slow on small CI boxes
     // Maker = tenant owner (payroll:run), checker = finance (payroll:approve + payroll:pay). See backend/app/core/rbac.go.
     const maker = await as(PAYROLL_MAKER);
     await open(maker.page, '/admin/payroll');

@@ -12,6 +12,7 @@ export function Kpi({
   spark,
   color = '#1E498F',
   className,
+  'data-testid': testId,
 }: {
   label: string;
   value: ReactNode;
@@ -21,9 +22,11 @@ export function Kpi({
   spark?: number[];
   color?: string;
   className?: string;
+  'data-testid'?: string;
 }) {
   return (
     <div
+      data-testid={testId}
       className={cn(
         'flex min-w-0 flex-col gap-2 rounded-card border border-line bg-white p-5 shadow-card',
         className,

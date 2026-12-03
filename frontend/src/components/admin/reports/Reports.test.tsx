@@ -184,7 +184,7 @@ describe('history views', () => {
   it('payroll history: KPIs per currency, files and status', async () => {
     server.use(...reportsHandlers, ...coursesHandlers);
     renderAdmin(<PayrollHistoryView />);
-    expect(await screen.findAllByTestId('row-payroll-runs')).toHaveLength(3);
+    expect(await screen.findAllByTestId('row-payroll-history')).toHaveLength(3);
     expect(screen.getAllByTestId('status-run')[0]).toHaveTextContent('Paid');
     expect(screen.getByText(/more currencies/)).toBeInTheDocument();
     expect(screen.getByTestId('btn-file-bank')).toBeInTheDocument();

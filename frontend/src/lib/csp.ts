@@ -11,6 +11,9 @@ export function buildCsp(nonce: string, opts: { dev?: boolean; apiOrigin?: strin
     // React inline style attributes (charts, progress bars) need this; scripts stay nonce-only.
     'style-src-attr': ["'unsafe-inline'"],
     'img-src': ["'self'", 'data:', 'blob:'],
+    // Course videos and policy files are served same-origin through /api/v1/public/... (signed, 15 min), so media
+    // needs no external storage origin. If the API ever signs URLs on another origin, proxy them instead of widening this.
+    'media-src': ["'self'", 'blob:'],
     'font-src': ["'self'"],
     'connect-src': connect,
     'worker-src': ["'self'"],
@@ -21,7 +24,8 @@ export function buildCsp(nonce: string, opts: { dev?: boolean; apiOrigin?: strin
     'object-src': ["'none'"],
   };
   const parts = Object.entries(directives).map(([k, v]) => `${k} ${v.join(' ')}`);
-  if (!opts.dev) parts.push('upgrade-insecure-requests');
+  // CSP_UPGRADE_INSECURE=0 turns this off for plain-http local runs (an absolute http://localhost URL in API data would otherwise be upgraded to https and fail).
+  if (!opts.dev && process.env.CSP_UPGRADE_INSECURE !== '0') parts.push('upgrade-insecure-requests');
   return parts.join('; ');
 }
 

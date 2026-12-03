@@ -11,15 +11,13 @@ import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table';
 import { useToast } from '@/components/ui/Toast';
 import { errorMessage } from '@/lib/errors';
-import { formatMoney, formatNumber } from '@/lib/format';
+import { formatNumber } from '@/lib/format';
 import { usePlans, useSavePlan } from '@/lib/platform/queries';
 import { PLATFORM_MODULES, type Plan } from '@/lib/schemas';
 
 const blank = {
   code: '',
   name: '',
-  price: '',
-  currency: 'USD',
   max_employees: '',
   max_entities: '',
   storage_gb: '',
@@ -42,8 +40,6 @@ export function PlansView() {
         : {
             code: p.code,
             name: p.name,
-            price: p.price_minor != null ? String(p.price_minor / 100) : '',
-            currency: p.currency ?? 'USD',
             max_employees: String(p.max_employees ?? ''),
             max_entities: String(p.max_entities ?? ''),
             storage_gb: String(p.storage_gb ?? ''),
@@ -54,14 +50,11 @@ export function PlansView() {
   };
   const intOrEmpty = (s: string) => s === '' || /^\d+$/.test(s);
   const valid =
-    f.code.trim() &&
-    f.name.trim() &&
-    [f.max_employees, f.max_entities, f.storage_gb].every(intOrEmpty) &&
-    (f.price === '' || /^\d+(\.\d{1,2})?$/.test(f.price));
+    f.code.trim() && f.name.trim() && [f.max_employees, f.max_entities, f.storage_gb].every(intOrEmpty);
 
   const rows = q.data?.data ?? [];
   return (
-    <div className="space-y-5">
+    <div data-testid="page-platform-plans" className="space-y-5">
       <PageHeader
         title="Plans"
         description="Commercial plans and the limits each one grants."
@@ -90,7 +83,6 @@ export function PlansView() {
           <THead>
             <tr>
               <Th>Plan</Th>
-              <Th align="right">Price / month</Th>
               <Th align="right">Employees</Th>
               <Th align="right">Entities</Th>
               <Th align="right">Tenants</Th>
@@ -106,11 +98,6 @@ export function PlansView() {
                 <Td>
                   <span className="block font-bold">{p.name}</span>
                   <span className="font-mono text-xs text-muted">{p.code}</span>
-                </Td>
-                <Td align="right">
-                  {p.price_minor != null && p.currency
-                    ? formatMoney(p.price_minor, p.currency, { compact: true })
-                    : 'Custom'}
                 </Td>
                 <Td align="right">{p.max_employees ? formatNumber(p.max_employees) : 'Unlimited'}</Td>
                 <Td align="right">{p.max_entities ?? 'Unlimited'}</Td>
@@ -146,8 +133,6 @@ export function PlansView() {
                     ...(editing && editing !== 'new' ? { id: editing.id } : {}),
                     code: f.code.trim(),
                     name: f.name.trim(),
-                    price_minor: f.price ? Math.round(Number(f.price) * 100) : null,
-                    currency: f.currency,
                     max_employees: f.max_employees ? Number(f.max_employees) : null,
                     max_entities: f.max_entities ? Number(f.max_entities) : null,
                     storage_gb: f.storage_gb ? Number(f.storage_gb) : null,
@@ -182,20 +167,6 @@ export function PlansView() {
             />
           </Field>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Price per month">
-              <Input
-                inputMode="decimal"
-                value={f.price}
-                onChange={(e) => setF({ ...f, price: e.target.value })}
-              />
-            </Field>
-            <Field label="Currency">
-              <Input
-                value={f.currency}
-                maxLength={3}
-                onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })}
-              />
-            </Field>
             <Field label="Max employees">
               <Input
                 inputMode="numeric"

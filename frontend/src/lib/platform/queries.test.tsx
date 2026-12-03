@@ -54,7 +54,7 @@ describe('platform queries', () => {
     const act = renderHook(() => useTenantAction('t-acme'), { wrapper });
     await act.result.current.mutateAsync({ action: 'suspend', body: { reason: 'test reason' } });
     const upd = renderHook(() => useUpdateTenant('t-acme'), { wrapper });
-    const updated = await upd.result.current.mutateAsync({ plan: 'enterprise' });
+    const updated = await upd.result.current.mutateAsync({ plan_id: 'enterprise' });
     expect(updated.plan).toBe('enterprise');
     const imp = renderHook(() => useImpersonate('t-acme'), { wrapper });
     await expect(
@@ -68,6 +68,6 @@ describe('platform queries', () => {
     expect(new Date(r.expires_at).getTime()).toBeGreaterThan(Date.now());
     const save = renderHook(() => useSavePlan(), { wrapper });
     await save.result.current.mutateAsync({ code: 'custom', name: 'Custom' });
-    await save.result.current.mutateAsync({ id: 'p-starter', code: 'starter', name: 'Starter+' });
+    await save.result.current.mutateAsync({ id: 'starter', code: 'starter', name: 'Starter+' });
   });
 });

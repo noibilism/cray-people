@@ -2,13 +2,14 @@
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Field, Input } from '@/components/ui/Form';
 import { authApi, platformAuthApi } from '@/lib/auth/actions';
 import { safeNext } from '@/lib/auth/guards';
 import { setMfaChallenge } from '@/lib/auth/mfa-challenge';
-import { DEV_TENANT } from '@/lib/config';
+import { api, readCookie } from '@/lib/api';
+import { COOKIES, DEV_TENANT } from '@/lib/config';
 import { isApiError } from '@/lib/errors';
 
 export function LoginForm({ realm = 'tenant' }: { realm?: 'tenant' | 'platform' }) {
@@ -21,6 +22,25 @@ export function LoginForm({ realm = 'tenant' }: { realm?: 'tenant' | 'platform' 
   const [tenant, setTenant] = useState(DEV_TENANT);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // The refresh cookie is scoped to /api/v1/auth, so server navigations cannot see it: after the 15 minute access
+  // token lapses they land here. A readable CSRF cookie means a session existed, so try one silent refresh.
+  useEffect(() => {
+    if (!readCookie(platform ? COOKIES.platformCsrf : COOKIES.csrf)) return;
+    if (readCookie('cray_sr')) return; // we just tried: do not loop
+    let alive = true;
+    api
+      .post(platform ? '/platform/auth/refresh' : '/auth/refresh', undefined, { skipRefresh: true })
+      .then(() => {
+        if (!alive) return;
+        document.cookie = 'cray_sr=1; Max-Age=15; Path=/; SameSite=Lax';
+        window.location.assign(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [platform, next]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -42,7 +62,6 @@ export function LoginForm({ realm = 'tenant' }: { realm?: 'tenant' | 'platform' 
       }
       window.location.assign(next); // full navigation so server components see the new cookies
     } catch (err) {
-      setPassword('');
       if (isApiError(err) && err.status === 429)
         setError('Too many attempts. Wait a few minutes and try again.');
       else if (isApiError(err) && err.status === 401) setError('Email or password is incorrect.');
