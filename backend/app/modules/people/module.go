@@ -76,7 +76,7 @@ func (*Module) Register(r route.Router) {
 	write.Middleware(idem).Post("/people/{id}/transfer", AdminTransfer)
 	write.Middleware(idem).Post("/people/{id}/promote", AdminPromote)
 	write.Middleware(idem).Post("/people/{id}/terminate", AdminTerminate)
-	write.Middleware(core.RateLimit("people-invite", 30, time.Minute)).Post("/people/{id}/invite", AdminInvite)
+	write.Middleware(core.RateLimit("people-invite", 30, time.Minute), core.Idempotent(true)).Post("/people/{id}/invite", AdminInvite) // rotates a login credential: a key is mandatory (SEC2-003)
 	write.Post("/people/{id}/history/{hid}/cancel", AdminCancelScheduled)
 	write.Middleware(core.RateLimit("people-upload", 60, time.Minute)).Post("/people/{id}/documents", AdminUploadDocument)
 	write.Post("/people/{id}/documents/{docId}/verify", AdminVerifyDocument)

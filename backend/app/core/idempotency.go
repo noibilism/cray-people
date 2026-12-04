@@ -19,6 +19,9 @@ var idemKeyRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,128}$`)
 
 const idemTTL = 24 * time.Hour
 
+// idemSealLabel binds a sealed response to this purpose and tenant (the AAD of the field-encryption envelope).
+const idemSealLabel = "core.idempotency.response"
+
 type idemState struct {
 	tenant uuid.UUID
 	scope  string
@@ -29,8 +32,14 @@ func (i *idemState) store(ctx context.Context, status int, body []byte, ctype st
 	if status >= 400 {
 		return nil // the transaction rolls back, freeing the key
 	}
-	_, err := DBFor(ctx).ExecContext(ctx, `UPDATE idempotency_keys SET status='completed', response_status=$4, response_type=$5, response_body=$6
-		WHERE tenant_id=$1 AND scope=$2 AND key=$3`, i.tenant, i.scope, i.key, status, ctype, body)
+	// SEC2-002: replies carry one-time secrets (webhook signing secrets, revealed bank numbers, signed download links,
+	// invite links), so the stored copy is sealed with the tenant key. A database read no longer shows them.
+	sealed, err := Svc().Crypto.Encrypt(i.tenant, idemSealLabel, body)
+	if err != nil {
+		return err
+	}
+	_, err = DBFor(ctx).ExecContext(ctx, `UPDATE idempotency_keys SET status='completed', response_status=$4, response_type=$5, response_body=$6
+		WHERE tenant_id=$1 AND scope=$2 AND key=$3`, i.tenant, i.scope, i.key, status, ctype, []byte(sealed))
 	return err
 }
 
@@ -84,7 +93,7 @@ func (m *idemMiddleware) Handle(ctx contractshttp.Context) {
 		body = b
 		r.Body = io.NopCloser(bytes.NewReader(b))
 	}
-	sum := sha256.Sum256(append([]byte(r.Method+" "+r.URL.Path+"\n"), body...))
+	sum := sha256.Sum256(append([]byte(r.Method+" "+r.URL.RequestURI()+"\n"), body...)) // the query string is part of the request
 	reqHash := hex.EncodeToString(sum[:])
 	scope := r.Method + " " + ctx.Request().OriginPath() + " u:" + st.Principal.UserID.String()
 	db := DBFor(ctx)
@@ -125,7 +134,12 @@ func (m *idemMiddleware) Handle(ctx contractshttp.Context) {
 		Abort(ctx, ErrConflict("A request with this Idempotency-Key is still in progress"))
 		return
 	}
-	rp := &Reply{ctx: ctx, status: int(rs.Int64), body: rb, contentType: rt.String, abort: true}
+	plain, derr := Svc().Crypto.Decrypt(st.TenantID, idemSealLabel, string(rb))
+	if derr != nil {
+		Abort(ctx, ErrInternal(derr))
+		return
+	}
+	rp := &Reply{ctx: ctx, status: int(rs.Int64), body: plain, contentType: rt.String, abort: true}
 	rp.Header("Idempotent-Replayed", "true")
 	_ = rp.Render()
 }

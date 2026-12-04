@@ -80,7 +80,7 @@ export function useInvitePerson(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () =>
-      api.post(`/admin/people/${encodeURIComponent(id)}/invite`, {}, { schema: oneOf(inviteLinkSchema) }),
+      api.post(`/admin/people/${encodeURIComponent(id)}/invite`, {}, { schema: oneOf(inviteLinkSchema), idempotencyKey: idem() }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'people', 'detail', id] }),
   });
 }

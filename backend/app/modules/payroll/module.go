@@ -55,7 +55,7 @@ func (*Module) Register(r route.Router) {
 	rd.Get("/payroll/runs/{id}/variance", GetVariance)
 	rd.Get("/payroll/runs/{id}/inputs", ListRunInputs)
 	rd.Get("/payroll/runs/{id}/files/{kind}", GetFile)
-	rd.Middleware(idem).Post("/payroll/runs/{id}/files/{kind}/link", CreateFileLink)
+	rd.Middleware(core.Idempotent(true)).Post("/payroll/runs/{id}/files/{kind}/link", CreateFileLink) // mints a signed download link: a key is mandatory (SEC2-003)
 	rd.Get("/payroll/files/{file_id}/download", DownloadFile)
 	rd.Get("/payroll/pay-groups", ListPayGroups)
 	rd.Get("/payroll/structures", ListStructures)

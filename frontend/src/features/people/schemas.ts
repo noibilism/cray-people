@@ -67,7 +67,7 @@ const loginAccess = z
   .passthrough();
 
 export const inviteLinkSchema = z
-  .object({ invite_link: z.string(), expires_at: z.string(), user_id: z.string() })
+  .object({ invite_link: z.string().optional(), sent_to: z.string().optional(), expires_at: z.string(), user_id: z.string() })
   .passthrough();
 
 export const personDetailSchema = personSchema

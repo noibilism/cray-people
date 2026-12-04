@@ -155,6 +155,8 @@ function applyOverrides(routes: RouteDef[]): RouteDef[] {
     }
     // Notes are returned with GET /one-on-ones/{id}; only POST exists on /notes (performance/module.go).
     if (key === 'GET /one-on-ones/{id}/notes') continue;
+    // `/accept-invite` is the web page that calls POST /auth/password/reset (docs/API-CONTRACT.md hire-to-login prose); it is not an API route.
+    if (key === 'POST /accept-invite') continue;
     out.push(r);
   }
   return out;

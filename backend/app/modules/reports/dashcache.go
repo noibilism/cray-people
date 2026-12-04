@@ -49,7 +49,8 @@ func (d *dash) cachedStep(name string, perms []string, out, kpis map[string]any,
 		sc, ok := d.p.ScopeFor(p)
 		fmt.Fprintf(&kb, "|%s:%v:%v", p, ok, sc)
 	}
-	fmt.Fprintf(&kb, "|pay:%v", d.p.Has(payPerm))
+	// The same user seen through a support session is a different audience (read-only realm, filtered permissions).
+	fmt.Fprintf(&kb, "|pay:%v|imp:%v", d.p.Has(payPerm), d.p.Impersonating)
 	key := kb.String()
 	now := time.Now()
 	dashCache.Lock()

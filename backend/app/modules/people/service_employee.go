@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -1077,12 +1078,33 @@ func ApplyDueChanges(ctx context.Context, db core.DBTX, tenant uuid.UUID) (int, 
 	if c, _ := res.RowsAffected(); c > 0 {
 		n += int(c)
 	}
-	res, err = db.ExecContext(ctx, `UPDATE employees SET status = 'terminated', updated_at = now() WHERE tenant_id = $1 AND status = 'notice' AND end_date <= $2`, tenant, today())
+	rows, err := db.QueryContext(ctx, `UPDATE employees SET status = 'terminated', updated_at = now() WHERE tenant_id = $1 AND status = 'notice' AND end_date <= $2 RETURNING id`, tenant, today())
 	if err != nil {
 		return n, err
 	}
-	if c, _ := res.RowsAffected(); c > 0 {
-		n += int(c)
+	var left []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return n, err
+		}
+		left = append(left, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return n, err
+	}
+	n += len(left)
+	// SEC2-001: the notice period ended, so the person's login ends with it (the principal check already refuses it; this
+	// also marks the user disabled and kills pending links). Policy refusals (last owner) never block the status change.
+	for _, id := range left {
+		if err := core.RevokeUserSessions(ctx, db, tenant, id, "employment_ended"); err != nil {
+			var ae *core.AppError
+			if !errors.As(err, &ae) || ae.Status >= 500 {
+				return n, err
+			}
+		}
 	}
 	return n, nil
 }

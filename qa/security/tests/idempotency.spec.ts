@@ -15,6 +15,8 @@ test.describe('idempotency keys', () => {
     ['it_admin', '/admin/integrations/apps/slack/connect'],
     ['hr_admin', '/admin/offboarding'],
     ['hr_admin', `/admin/offboarding/${ID}/revoke-access`],
+    ['hr_admin', `/admin/people/${ID}/invite`], // SEC2-003: rotates a login credential
+    ['finance', `/admin/payroll/runs/${ID}/files/payslips/link`], // SEC2-003: mints a signed download link
   ];
 
   test('money moving, secret rotating and provisioning routes answer 400 without an Idempotency-Key', async () => {

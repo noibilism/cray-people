@@ -28,6 +28,8 @@ export async function serverFetch<T>(path: string, parse: (json: unknown) => T):
         // so a fixed dev tenant would make every login to another workspace (acme) look like a tenant mismatch.
       },
       cache: 'no-store',
+      // A slow API must not hang the render of every page that prefetches: give up and let the client fetch.
+      signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) return null;
     return parse(await res.json());

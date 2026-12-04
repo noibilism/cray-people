@@ -26,7 +26,10 @@ test.describe('rate limiting and lockout', () => {
 
   test('repeated bad logins for one account lock it or throttle (429/423) with backoff, and the right password then fails while locked', async () => {
     severity('High', 'ARCHITECTURE 5.1/5.6; ASVS 2.2.1');
-    const hr = await apiLogin('amina');
+    // The suite before this file spends the shared per-IP login budget; let the window reset instead of failing on a 429.
+    let hr = null as Awaited<ReturnType<typeof apiLogin>> | null;
+    for (let i = 0; i < 4 && !hr; i++) { try { hr = await apiLogin('amina'); } catch (e) { if (!/429/.test(String(e))) throw e; await new Promise((r) => setTimeout(r, 20000)); } }
+    if (!hr) hr = await apiLogin('amina');
     const users = (await (await hr.get('/admin/users', { params: { q: 'tunde' } })).json()).data ?? [];
     const victim = users.find((u: { email: string }) => u.email === PERSONAS.tunde.email);
     test.skip(!victim, 'cannot locate victim account to unlock afterwards');

@@ -36,7 +36,7 @@ func hire(t *testing.T, tk testkit.Tokens, email string) string {
 }
 
 func invite(t *testing.T, tk testkit.Tokens, empID string) (link, token string, status int) {
-	r := testkit.Do(t, testkit.Req{Method: "POST", Path: "/admin/people/" + empID + "/invite", Token: tk.Access, Body: map[string]any{}})
+	r := testkit.Do(t, testkit.Req{Method: "POST", Path: "/admin/people/" + empID + "/invite", Token: tk.Access, Headers: idemHdr(), Body: map[string]any{}})
 	if r.Status != 200 {
 		return "", "", r.Status
 	}
@@ -177,7 +177,7 @@ func TestInviteCannotCrossTenants(t *testing.T) {
 	hr := hrAdmin(t)
 	emp := hire(t, hr, newEmail())
 	acmeAdmin := testkit.Demo(t, "acme", "admin@acme.test")
-	r := testkit.Do(t, testkit.Req{Method: "POST", Path: "/admin/people/" + emp + "/invite", Token: acmeAdmin.Access, Body: map[string]any{}})
+	r := testkit.Do(t, testkit.Req{Method: "POST", Path: "/admin/people/" + emp + "/invite", Token: acmeAdmin.Access, Headers: idemHdr(), Body: map[string]any{}})
 	require.Equal(t, 404, r.Status, string(r.Body))
 	// a cray token presented against the acme tenant resolves to cray by its embedded tenant id only, never acme data
 	_, tok, _ := invite(t, hr, emp)

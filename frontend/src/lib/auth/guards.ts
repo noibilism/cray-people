@@ -44,8 +44,21 @@ export function areaOf(pathname: string): RouteArea {
   return 'employee';
 }
 
+/**
+ * A same-origin path to return to after sign-in, or the fallback.
+ * SEC2-008: URL parsers drop tab, CR and LF anywhere in the input, so "/\t/evil.test" resolves to "//evil.test" (another
+ * host). Any control character, space or backslash is therefore refused, and the result must still resolve to a path on
+ * this origin.
+ */
 export function safeNext(next: string | null | undefined, fallback = '/'): string {
-  if (!next || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return fallback;
+  if (!next || next.length > 2048 || !next.startsWith('/') || next.startsWith('//')) return fallback;
+  if (/[\u0000-\u0020\u007f-\u009f\\]/.test(next)) return fallback;
+  try {
+    const u = new URL(next, 'http://origin.invalid');
+    if (u.origin !== 'http://origin.invalid' || u.pathname.startsWith('//')) return fallback;
+  } catch {
+    return fallback;
+  }
   return next;
 }
 

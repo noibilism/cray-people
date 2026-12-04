@@ -68,6 +68,13 @@ type userAuth struct {
 
 const userAuthCols = `id, email, name, password_hash, status, admin_locked, locked_until, failed_attempts, mfa_enabled, mfa_secret_enc, mfa_pending_secret_enc, mfa_last_step, entity_id, must_change_password`
 
+// employmentEnded reports whether the user's linked employee has left (SEC2-001); such a login is treated as inactive.
+func employmentEnded(ctx context.Context, db DBTX, tenant, user uuid.UUID) (bool, error) {
+	var ended bool
+	err := db.QueryRowContext(ctx, `SELECT `+employmentEndedSQL+` FROM users u WHERE u.tenant_id=$1 AND u.id=$2`, tenant, user).Scan(&ended)
+	return ended, err
+}
+
 func scanUserAuth(row interface{ Scan(...any) error }) (userAuth, error) {
 	var u userAuth
 	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Hash, &u.Status, &u.AdminLocked, &u.LockedUntil, &u.Failed, &u.MFAEnabled, &u.MFASecret, &u.MFAPending, &u.MFAStep, &u.EntityID, &u.MustChange)
@@ -205,6 +212,13 @@ func Login(ctx contractshttp.Context) contractshttp.Response {
 		}
 		if qerr != nil {
 			return qerr
+		}
+		if ended, eerr := employmentEnded(c, db, ref.ID, u.ID); eerr != nil {
+			return eerr
+		} else if ended {
+			post = append(post, AuditEvent{TenantID: ref.ID, Action: "auth.login", Result: ResultDenied, ActorType: ActorUser, ActorID: u.ID, ActorLabel: u.Email, Meta: map[string]any{"reason": "employment_ended"}})
+			failure = errGenericLogin()
+			return nil
 		}
 		if u.locked(now) {
 			if vDone {
@@ -563,6 +577,10 @@ func Refresh(ctx contractshttp.Context) contractshttp.Response {
 			invalid = true
 			return nil
 		}
+		if ended, eerr := employmentEnded(c, db, ref.ID, uid); eerr != nil || ended {
+			invalid = true
+			return nil
+		}
 		newTok, newHash := newOpaque(ref.ID, op.ID)
 		exp := now.Add(s.Cfg.RefreshTTL)
 		if exp.After(absExp) {
@@ -798,6 +816,15 @@ func sendAuthToken(ctx context.Context, db DBTX, ref TenantRef, uid uuid.UUID, e
 	if err != nil {
 		return err
 	}
+	return sendInviteOrResetMail(ctx, ref, email, name, purpose, link, exp)
+}
+
+// sendInviteMail emails an employee invite link.
+func sendInviteMail(ctx context.Context, ref TenantRef, email, name, link string, exp time.Time) error {
+	return sendInviteOrResetMail(ctx, ref, email, name, "invite", link, exp)
+}
+
+func sendInviteOrResetMail(ctx context.Context, ref TenantRef, email, name, purpose, link string, exp time.Time) error {
 	ttl := time.Until(exp)
 	subject, lead := "Reset your Cray People password", "We received a request to reset your password."
 	if purpose == "invite" {

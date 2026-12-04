@@ -191,7 +191,7 @@ func loadPrincipal(ctx context.Context, db DBTX, c *Claims) (*Principal, error) 
 	}
 	var (
 		uStatus, uEmail, uName, sKind, tStatus, tSlug, tName, tPolicy string
-		adminLocked, mfaEnabled, sMFA, allowSupport                   bool
+		adminLocked, mfaEnabled, sMFA, allowSupport, ended            bool
 		lockedUntil, revokedAt                                        sql.NullTime
 		absExp                                                        time.Time
 		entityID, impBy                                               uuid.NullUUID
@@ -200,19 +200,20 @@ func loadPrincipal(ctx context.Context, db DBTX, c *Claims) (*Principal, error) 
 	err := db.QueryRowContext(ctx, `
 		SELECT u.status, u.email, u.name, u.admin_locked, u.locked_until, u.entity_id, u.mfa_enabled,
 		       s.revoked_at, s.absolute_expires_at, s.kind, s.mfa_verified, s.impersonated_by,
-		       t.status, t.slug, t.name, to_json(t.modules)::text, t.limits, t.allow_support_access, coalesce(t.settings->>'mfa_policy','')
+		       t.status, t.slug, t.name, to_json(t.modules)::text, t.limits, t.allow_support_access, coalesce(t.settings->>'mfa_policy',''),
+		       `+employmentEndedSQL+`
 		FROM sessions s
 		JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
 		JOIN tenants t ON t.id = s.tenant_id
 		WHERE s.id = $1 AND s.tenant_id = $2 AND s.user_id = $3`, sid, tid, uid).Scan(
 		&uStatus, &uEmail, &uName, &adminLocked, &lockedUntil, &entityID, &mfaEnabled,
 		&revokedAt, &absExp, &sKind, &sMFA, &impBy,
-		&tStatus, &tSlug, &tName, &modulesJSON, &limitsJSON, &allowSupport, &tPolicy)
+		&tStatus, &tSlug, &tName, &modulesJSON, &limitsJSON, &allowSupport, &tPolicy, &ended)
 	if err != nil {
 		return nil, errSessionInvalid
 	}
 	now := time.Now()
-	if revokedAt.Valid || !now.Before(absExp) || uStatus != "active" || adminLocked || tStatus != "active" {
+	if revokedAt.Valid || !now.Before(absExp) || uStatus != "active" || adminLocked || tStatus != "active" || ended {
 		return nil, errSessionInvalid
 	}
 	if lockedUntil.Valid && lockedUntil.Time.After(now) {

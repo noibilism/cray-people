@@ -259,7 +259,10 @@ func (t *txState) ensure() (*sql.Tx, error) {
 		t.beginErr = errors.New("core: database not initialised")
 		return nil, t.beginErr
 	}
-	tx, err := pool.BeginTx(t.base, &sql.TxOptions{ReadOnly: t.opts.ReadOnly})
+	// READ COMMITTED is pinned, not inherited from the server default: the audit chain append (audit.go insert) relies on a
+	// losing writer seeing the winner's committed row when it re-reads the head after an ON CONFLICT miss. Under
+	// REPEATABLE READ it would keep reading its old snapshot and could never recover.
+	tx, err := pool.BeginTx(t.base, &sql.TxOptions{ReadOnly: t.opts.ReadOnly, Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		t.beginErr = err
 		return nil, err

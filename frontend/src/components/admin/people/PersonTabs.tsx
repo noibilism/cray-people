@@ -543,11 +543,15 @@ function SignInPanel({ p }: { p: PersonDetail }) {
   const generate = async () => {
     try {
       const r = await invite.mutateAsync();
-      setLink(r.invite_link);
-      toast.success(
-        'Invite link ready',
-        'Copy it and send it to the person. Any earlier link no longer works.',
-      );
+      setLink(r.invite_link ?? null);
+      if (r.invite_link) {
+        toast.success(
+          'Invite link ready',
+          'Copy it and send it to the person. Any earlier link no longer works.',
+        );
+      } else {
+        toast.success('Invitation emailed', `Sent to ${r.sent_to ?? 'the person'}. Any earlier link no longer works.`);
+      }
     } catch (err) {
       toast.error('Could not create the invite', isApiError(err) ? err.message : errorMessage(err));
     }

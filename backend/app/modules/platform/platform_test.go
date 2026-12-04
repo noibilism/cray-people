@@ -146,6 +146,15 @@ func TestImpersonationIsReadOnlyAuditedAndOptIn(t *testing.T) {
 		wr := testkit.Do(t, testkit.Req{Method: w.m, Path: w.p, Token: imp, Body: map[string]any{"title": "x", "name": "x"}})
 		require.Equal(t, 403, wr.Status, "%s %s: %s", w.m, w.p, wr.Body)
 	}
+	// payroll is never visible to a support session: the path blocklist refuses the routes and the dashboard carries no payroll block
+	for _, pp := range []string{"/admin/payroll/runs", "/me/payslips"} {
+		pr := testkit.Do(t, testkit.Req{Path: pp, Token: imp})
+		require.Equal(t, 403, pr.Status, "support session reached %s: %s", pp, pr.Body)
+	}
+	if dr := testkit.Do(t, testkit.Req{Path: "/admin/dashboard", Token: imp}); dr.Status == 200 {
+		require.NotContains(t, string(dr.Body), "payroll_by_entity")
+		require.NotContains(t, string(dr.Body), "payroll_run")
+	}
 	// an impersonation token cannot be refreshed and does not reach the platform API
 	require.Equal(t, 401, testkit.Do(t, testkit.Req{Path: "/platform/tenants", Token: imp}).Status)
 

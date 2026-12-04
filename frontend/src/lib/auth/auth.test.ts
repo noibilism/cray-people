@@ -101,6 +101,12 @@ describe('route guards', () => {
     expect(safeNext('https://evil.test')).toBe('/');
     expect(safeNext('//evil.test')).toBe('/');
     expect(safeNext('/\\evil.test')).toBe('/');
+    // SEC2-008: whitespace that URL parsers strip turns "/<tab>/host" into "//host"
+    for (const bad of ['/\t/evil.test', '/\n/evil.test', '/\r/evil.test', '/ /evil.test', '/\u0000/evil.test', '/a\\evil.test', '///evil.test', 'javascript:alert(1)']) {
+      expect(safeNext(bad), JSON.stringify(bad)).toBe('/');
+    }
+    expect(safeNext('/admin/people?status=active&q=a%20b#x')).toBe('/admin/people?status=active&q=a%20b#x');
+    expect(safeNext('/session/refresh?next=%2Fadmin')).toBe('/session/refresh?next=%2Fadmin');
     expect(safeNext(null, '/x')).toBe('/x');
   });
 });

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"mime"
+	"net/mail"
 	"net/smtp"
 	"strings"
 	"sync"
@@ -80,8 +82,12 @@ func NewSMTPMailer(addr, user, pass, from string) *SMTPMailer {
 
 // Send implements Mailer.
 func (s *SMTPMailer) Send(_ context.Context, m Message) error {
-	if strings.ContainsAny(m.To+m.Subject, "\r\n") {
+	if strings.ContainsAny(m.To+m.Subject+s.from, "\r\n") {
 		return errors.New("mail: header injection attempt")
+	}
+	// SEC2-006: exactly one plain address; a display name, a list or a quoted local part could add recipients or headers.
+	if a, err := mail.ParseAddress(m.To); err != nil || a.Address != m.To || a.Name != "" || strings.ContainsAny(m.To, `,;<>"`) {
+		return errors.New("mail: recipient must be a single plain address")
 	}
 	host := s.addr
 	if i := strings.LastIndex(host, ":"); i > 0 {
@@ -91,7 +97,9 @@ func (s *SMTPMailer) Send(_ context.Context, m Message) error {
 	if s.user != "" {
 		auth = smtp.PlainAuth("", s.user, s.pass, host)
 	}
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s", s.from, m.To, m.Subject, m.Body)
+	subject := mime.QEncoding.Encode("utf-8", m.Subject)
+	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s", s.from, m.To, subject, m.Body)
+	// #nosec G707 -- recipient, sender and subject are checked for CR/LF and the recipient is a single parsed address above
 	return smtp.SendMail(s.addr, auth, s.from, []string{m.To}, []byte(msg))
 }
 

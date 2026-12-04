@@ -306,7 +306,21 @@ func syncCase(ctx context.Context, db core.DBTX, tenantID, caseID uuid.UUID) err
 			return err
 		}
 		if allSuspended(acts) {
-			if _, err := db.ExecContext(ctx, `UPDATE lifecycle_cases SET access_status='revoked', access_revoked_at=coalesce(access_revoked_at, now()), updated_at=now() WHERE tenant_id=$1 AND id=$2`, tenantID, caseID); err != nil {
+			// SEC2-001: "access revoked" on the case must mean the Cray People login is cut too, not only the connected apps.
+			// No idempotency key on purpose: a refused attempt (last owner, or an owner target) must not leave a "handled" marker
+			// that would swallow the manual button later, and the handler is idempotent. A refusal leaves the case "pending" so
+			// nobody believes the login is closed.
+			err := core.Emit(ctx, db, tenantID, core.DomainEvent{Name: "offboarding.access_revoked", ObjectType: "lifecycle_case", ObjectID: caseID,
+				Payload: map[string]any{"employee_id": h.EmployeeID.String(), "case_id": caseID.String()}})
+			var ae *core.AppError
+			switch {
+			case err == nil:
+				if _, err := db.ExecContext(ctx, `UPDATE lifecycle_cases SET access_status='revoked', access_revoked_at=coalesce(access_revoked_at, now()), updated_at=now() WHERE tenant_id=$1 AND id=$2`, tenantID, caseID); err != nil {
+					return err
+				}
+			case errors.As(err, &ae) && ae.Status < 500:
+				// refused by policy: leave the case as it is
+			default:
 				return err
 			}
 		}
