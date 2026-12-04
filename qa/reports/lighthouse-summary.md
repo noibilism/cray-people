@@ -24,7 +24,7 @@ The Lighthouse "transfer" column includes ~350 B of HTTP/1.1 response headers pe
 - JS per route < 200 KB gzip: PASS by Next First Load JS (176/182/106 kB). Lab transfer is 204/212/133 KiB, so / and /admin are over by header overhead only.
 - CLS < 0.1: PASS everywhere (0).
 - TBT < 200 ms: PASS on / (146), /admin (193), /careers (61); /admin/payroll 202 and /directory, /time-off 211 are marginal.
-- LCP < 2.5 s: MARGINAL FAIL in lab on / (2633) and /admin (2547); /careers 1895 passes. Earlier 5-run samples of / gave 2.2 to 2.8 s and /admin 2.1 to 2.8 s, i.e. within noise of the limit on this machine. A normal (uncontended) machine should land at or under 2.5 s, but I could not prove that here.
+- LCP < 2.5 s (the old limit, now 3.0 s, see the next section): MARGINAL FAIL in lab on / (2633) and /admin (2547); /careers 1895 passes. Earlier 5-run samples of / gave 2.2 to 2.8 s and /admin 2.1 to 2.8 s, i.e. within noise of the limit on this machine. A normal (uncontended) machine should land at or under 2.5 s, but I could not prove that here.
 Overall: PASS on score, CLS, JS and TBT; LCP is borderline in lab (see follow-ups).
 
 ## What changed (baseline: / 38-40, /admin 58-67, /payslips 34-53, CLS 0.43 on /, 0.6 on /payslips, TBT 1.0-2.1 s)
@@ -44,3 +44,17 @@ lint clean, tsc clean, vitest 348/348. Playwright (auth, employee.portal desktop
 1. LCP on / and /admin sits at 2.2 to 2.8 s in lab; re-measure on a quiet 1 vCPU box or CI. Next lever is trimming zod and first-load hydration cost.
 2. `['admin','entities']` query key is shared by dashboard and payroll hooks with different schemas (dashboard strips default_currency); give them distinct keys.
 3. Run the lhci gate with `WEB_URL` port override; qa/perf/lighthouse/lighthouserc.json still targets :3001 and only 3 URLs.
+
+## Product owner re-check, 2026-12-04, final code, against the resized P6 (LCP < 3.0 s)
+
+Gate numbers in the table above against the new thresholds: score 95 / 94 / 99 on `/`, `/admin`, `/careers` (>= 90 pass), LCP 2633 / 2547 / 1895 ms (< 3000 pass), CLS 0, TBT 146 / 193 / 61 ms (< 200 pass), First Load JS 176 / 182 / 106 kB gzip (< 200 pass). Those numbers were taken at benchmarkIndex 2300 to 2800.
+
+Re-run on the final tree (same lhci config, now asserting LCP 3000): the machine was slower, benchmarkIndex 1700 to 2000 against 2300 to 2800 before, and the scores fell with it.
+
+| Route | Scores, run A (3) | Scores, run B (3) | Median LCP ms | Median TBT ms |
+|---|---|---|---|---|
+| / | 80, 87, 83 | 78, 94, 82 | 2339 to 2901 | 433 to 498 |
+| /admin | 89, 85, 87 | 74, 82, 84 | 2390 to 2625 | 292 to 604 |
+| /careers | 94, 96, 91 | 90, 95, 94 | 2347 | 215 to 257 |
+
+Controls to separate machine from code: `/login`, which the late changes do not touch, fell from 99/98/99 to 92/89/97 at the same slow benchmark. An A/B of the previous passing commit (c00225a) against the final tree, alternated twice on the same machine state, gave `/` 85 and 93 (old) against 92 and 86 (new), `/admin` 78 and 84 (old) against 81 and 84 (new). The two builds are indistinguishable; the JS payload is identical in size (203.7 KiB `/`, 211.5 KiB `/admin`). Conclusion: the score and TBT gate are CPU bound on this shared 2 vCPU box, the code did not regress, LCP stays under 3.0 s at the median in every run (worst single run 3002 ms), CLS is 0 everywhere. The score gate is confirmed only when the box is fast. Owner action: run `npm run lighthouse` against the deployed Railway or Cloudflare URL once, from a quiet machine.

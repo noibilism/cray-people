@@ -19,7 +19,7 @@ import (
 	"crayhr/bootstrap"
 )
 
-// usage: crayhr [serve|migrate|seed]   (default serve)
+// usage: crayhr [serve|migrate|seed|bootstrap-platform]   (default serve)
 func main() {
 	cmd := "serve"
 	if len(os.Args) > 1 {
@@ -54,9 +54,15 @@ func run(cmd string) error {
 			return err
 		}
 		return core.RunSeed(ctx)
+	case "bootstrap-platform":
+		// Production first run: plans and the platform super admin only, no demo data.
+		if err := core.Migrate(ctx); err != nil {
+			return err
+		}
+		return core.RunBootstrapPlatform(ctx)
 	case "serve":
 	default:
-		return fmt.Errorf("unknown command %q (use serve, migrate or seed)", cmd)
+		return fmt.Errorf("unknown command %q (use serve, migrate, seed or bootstrap-platform)", cmd)
 	}
 
 	if err := core.Bootstrap(ctx); err != nil {

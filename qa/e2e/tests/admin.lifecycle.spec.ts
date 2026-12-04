@@ -1,7 +1,7 @@
 import { test, expect } from '../support/fixtures';
 import { DataList, Dialog, open } from '../support/pages';
 import { expectToast, fillForm, isoDay } from '../support/helpers';
-import { uniq } from '../support/env';
+import { uniq, WEB_URL } from '../support/env';
 import { anonApi } from '../support/api';
 
 async function createHire(api: import('../support/api').Api, tag: string) {
@@ -89,7 +89,7 @@ test.describe('admin: offboarding revokes access', () => {
     expect(new Date(invite.expires_at).getTime()).toBeGreaterThan(Date.now() + 6 * 24 * 3600_000);
 
     // 2. the person opens the link in a clean browser and sets a password
-    const ctx = await browser.newContext({ baseURL: process.env.WEB_URL });
+    const ctx = await browser.newContext({ baseURL: WEB_URL });
     const page = await ctx.newPage();
     await page.goto(new URL(invite.invite_link).pathname + new URL(invite.invite_link).search);
     await page.getByLabel('Choose a password').fill(password);

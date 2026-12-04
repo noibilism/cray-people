@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -156,6 +158,41 @@ func analyzeAfterSeed(ctx context.Context) {
 	if _, err := db.ExecContext(ctx, `ANALYZE`); err != nil {
 		Log().Warn("post-seed ANALYZE failed", "error", err.Error())
 	}
+}
+
+// RunBootstrapPlatform is the production first-run command (`crayhr bootstrap-platform`). It loads only the
+// subscription plans and the platform super admin, never the demo tenants, users or payroll data that RunSeed
+// creates. Required: SEED_PLATFORM_EMAIL, SEED_DEMO_PASSWORD (the initial password, policy checked) and
+// SEED_TOTP_SECRET (base32, enrols the admin's authenticator). Idempotent: an existing admin is left untouched.
+func RunBootstrapPlatform(ctx context.Context) error {
+	s := Svc()
+	cfg := s.Cfg
+	if strings.TrimSpace(os.Getenv("SEED_PLATFORM_EMAIL")) == "" {
+		return errors.New("SEED_PLATFORM_EMAIL must be set to bootstrap the platform admin")
+	}
+	if cfg.SeedDemoPassword == "" || cfg.DevTOTPSecret == "" {
+		return errors.New("SEED_DEMO_PASSWORD (initial password) and SEED_TOTP_SECRET (base32) must be set to bootstrap the platform admin")
+	}
+	if err := ValidatePasswordPolicy(cfg.SeedDemoPassword, ""); err != nil {
+		return fmt.Errorf("SEED_DEMO_PASSWORD: %w", err)
+	}
+	_ = PermissionCatalogue()
+	base := SeedCtx{Env: cfg.Env, DemoPassword: cfg.SeedDemoPassword, TOTPSecret: cfg.DevTOTPSecret, Crypto: s.Crypto, Hasher: s.Hasher}
+	return WithSystemTx(ctx, func(c context.Context, db DBTX) error {
+		for _, p := range seedPlans {
+			if _, err := db.ExecContext(c, `INSERT INTO plans (id, name, limits, modules) VALUES ($1,$2,$3::jsonb,$4) ON CONFLICT (id) DO NOTHING`, p.ID, p.Name, p.Limits, allModuleNames()); err != nil {
+				return err
+			}
+		}
+		for _, m := range Modules() {
+			if g, ok := m.(GlobalSeeder); ok {
+				if err := g.SeedGlobal(c, db, base); err != nil {
+					return fmt.Errorf("%s global seed: %w", m.Name(), err)
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func allModuleNames() []string {
