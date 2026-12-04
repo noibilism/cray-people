@@ -113,6 +113,68 @@ describe('PeopleView', () => {
     await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(4));
   });
 
+  it('lets the system create the work email in Google Workspace', async () => {
+    const user = userEvent.setup();
+    const posts: Record<string, unknown>[] = [];
+    server.use(
+      http.post('*/api/v1/admin/people/work-email/suggest', () =>
+        HttpResponse.json({
+          data: {
+            connected: true,
+            domain: 'cray.test',
+            options: [
+              { email: 'nia.okoro@cray.test', available: false, reason: 'in_google' },
+              { email: 'n.okoro@cray.test', available: true },
+            ],
+          },
+        }),
+      ),
+      http.post('*/api/v1/admin/people', async ({ request }) => {
+        posts.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json(
+          { data: { id: 'new1', employee_no: 'CRY-9', name: 'Nia Okoro', email: 'n.okoro@cray.test', status: 'onboarding' } },
+          { status: 201 },
+        );
+      }),
+    );
+    renderAdminA(<PeopleView />);
+    await user.click(await screen.findByTestId('btn-add-person'));
+    const d = await screen.findByTestId('dialog-person');
+    await user.click(within(d).getByTestId('email-mode-create'));
+    expect(within(d).queryByTestId('field-email')).not.toBeInTheDocument();
+    expect(within(d).getByTestId('btn-suggest-email')).toBeDisabled();
+    await user.type(within(d).getByTestId('field-first_name'), 'Nia');
+    await user.type(within(d).getByTestId('field-last_name'), 'Okoro');
+    await user.click(within(d).getByTestId('btn-suggest-email'));
+    const opts = await within(d).findAllByTestId('email-option');
+    expect(opts).toHaveLength(2);
+    expect(opts[0]).toBeDisabled();
+    expect(opts[0]).toHaveTextContent('Taken in Google Workspace');
+    await user.click(opts[1] as HTMLElement);
+    expect(within(d).getByTestId('email-create-note')).toHaveTextContent('n.okoro@cray.test is created in Google Workspace');
+    await pickOption(user, within(d).getByTestId('field-entity'), 'e-bloc', { by: 'value' });
+    await user.click(within(d).getByTestId('btn-submit'));
+    await screen.findByText('Employee added');
+    expect(posts[0]).toMatchObject({ create_work_email: true, email: 'n.okoro@cray.test', first_name: 'Nia' });
+  });
+
+  it('says so when Google Workspace is not connected', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post('*/api/v1/admin/people/work-email/suggest', () =>
+        HttpResponse.json({ data: { connected: false, domain: '', options: [] } }),
+      ),
+    );
+    renderAdminA(<PeopleView />);
+    await user.click(await screen.findByTestId('btn-add-person'));
+    const d = await screen.findByTestId('dialog-person');
+    await user.click(within(d).getByTestId('email-mode-create'));
+    await user.type(within(d).getByTestId('field-first_name'), 'Nia');
+    await user.type(within(d).getByTestId('field-last_name'), 'Okoro');
+    await user.click(within(d).getByTestId('btn-suggest-email'));
+    expect(await within(d).findByTestId('email-not-connected')).toHaveTextContent('not connected');
+  });
+
   it('fills pay from the pay structure when entity and level are chosen, and leaves it to the hire', async () => {
     const user = userEvent.setup();
     const puts: unknown[] = [];

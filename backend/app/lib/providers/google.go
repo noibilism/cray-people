@@ -268,3 +268,14 @@ func (g *google) ListGroups(ctx context.Context) ([]GroupRef, error) {
 	}
 	return out, nil
 }
+
+// UserExists reports whether the primary email is already taken in the directory.
+func (g *google) UserExists(ctx context.Context, email string) (bool, error) {
+	if _, err := g.get(ctx, "lookup", email); err != nil {
+		if isKind(err, ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}

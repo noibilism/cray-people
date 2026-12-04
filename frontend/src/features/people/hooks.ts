@@ -15,6 +15,7 @@ import {
   loginUserSchema,
   refItemSchema,
   revealSchema,
+  workEmailSuggestionSchema,
   type Person,
 } from './schemas';
 
@@ -72,6 +73,14 @@ export function useCreatePerson() {
     mutationFn: (body: Record<string, unknown>) =>
       api.post('/admin/people', body, { idempotencyKey: idem(), schema: oneOf(personSchema) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'people'] }),
+  });
+}
+
+/** Asks for free work email addresses built from the name, checked in HR and in Google Workspace. */
+export function useSuggestWorkEmail() {
+  return useMutation({
+    mutationFn: (body: { first_name: string; last_name: string }) =>
+      api.post('/admin/people/work-email/suggest', body, { schema: oneOf(workEmailSuggestionSchema) }),
   });
 }
 

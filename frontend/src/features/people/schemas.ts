@@ -263,6 +263,17 @@ export const newPersonSchema = z.object({
   start_date: z.string().optional(),
 });
 export type NewPerson = z.infer<typeof newPersonSchema>;
+/** The same form when the system creates the work email, so no address is typed. */
+export const newPersonNoEmailSchema = newPersonSchema.omit({ email: true });
+
+export const workEmailSuggestionSchema = z.object({
+  connected: z.boolean(),
+  domain: z.string().default(''),
+  options: z
+    .array(z.object({ email: z.string(), available: z.boolean(), reason: z.string().nullish() }))
+    .default([]),
+});
+export type WorkEmailSuggestion = z.infer<typeof workEmailSuggestionSchema>;
 
 export const bankSchema = z
   .object({

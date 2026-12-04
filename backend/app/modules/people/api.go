@@ -268,6 +268,10 @@ type NewEmployee struct {
 	// LenientRefs makes department, location and grade optional lookups: free text that matches no reference row
 	// is dropped instead of failing the hire (the ATS keeps free-text department and location names).
 	LenientRefs bool
+	// WorkEmailFromDirectory treats Email as the person's own address (for example a candidate's) and, when Google
+	// Workspace is connected, builds a company address and creates the mailbox for it instead. Without a connected
+	// directory, or when no free address can be built, Email stays the work email as before.
+	WorkEmailFromDirectory bool
 }
 
 // CreateEmployee creates an employee exactly like POST /admin/people (history, employee.hired event, audit) inside
@@ -292,6 +296,17 @@ func CreateEmployee(ctx context.Context, db core.DBTX, p *core.Principal, in New
 					continue
 				}
 				return EmployeeBrief{}, err
+			}
+		}
+	}
+	if in.WorkEmailFromDirectory && core.WorkEmails != nil {
+		if domain, connected, err := core.WorkEmails.Domain(ctx, db, p.TenantID); err == nil && connected && domain != "" {
+			probe := createEmployeeReq{FirstName: in.FirstName, LastName: in.LastName}
+			if addr, err := resolveCreateEmail(ctx, db, p.TenantID, probe); err == nil && addr != "" {
+				if strings.TrimSpace(in.PersonalEmail) == "" {
+					in.PersonalEmail = in.Email
+				}
+				in.Email = addr
 			}
 		}
 	}

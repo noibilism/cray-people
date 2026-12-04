@@ -238,6 +238,12 @@ func defaultEntity(ctx context.Context, db core.DBTX, p *core.Principal) (string
 func createEmployee(ctx context.Context, db core.DBTX, p *core.Principal, scope *core.Scope, req createEmployeeReq, source string, alloc *numberAlloc) (*empRec, error) {
 	tenant := p.TenantID
 	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if req.CreateWorkEmail {
+		var err error
+		if email, err = resolveCreateEmail(ctx, db, tenant, req); err != nil {
+			return nil, err
+		}
+	}
 	if !validEmail(email) {
 		return nil, core.ErrValidation(map[string]string{"email": "must be a valid email address"})
 	}

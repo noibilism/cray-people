@@ -5,8 +5,8 @@ import { useToast } from '@/components/ui';
 import { PayLinesEditor } from '@/components/admin/payroll/PayLinesEditor';
 import { putEmployeePay, useComponents, useResolvedPay } from '@/features/admin-payroll/hooks';
 import { bodyFromPayLines, defaultDrafts, draftsFromLines, linesFromDrafts, sameLines, type Draft } from '@/features/admin-payroll/lines';
-import { useCreatePerson } from '@/features/people/hooks';
-import { newPersonSchema } from '@/features/people/schemas';
+import { useCreatePerson, useSuggestWorkEmail } from '@/features/people/hooks';
+import { newPersonNoEmailSchema, newPersonSchema } from '@/features/people/schemas';
 import { useSession } from '@/lib/auth/context';
 import { isApiError, errorMessage } from '@/lib/errors';
 import { FormDialog, PickField, TextField } from './form';
@@ -19,6 +19,10 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const create = useCreatePerson();
+  const suggest = useSuggestWorkEmail();
+  const resetSuggest = suggest.reset;
+  // 'have': the address is typed (already set up in Google Workspace). 'create': the system makes the mailbox.
+  const [mailMode, setMailMode] = useState<'have' | 'create'>('have');
   const { can } = useSession();
   const canSetPay = can('payroll:run');
   // pay for the chosen level and department; the admin can accept it or type another amount
@@ -37,18 +41,23 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
   useEffect(() => {
     if (open) {
       setV(empty);
+      setMailMode('have');
+      resetSuggest();
       setErrors({});
       setFormError(null);
       setEdited(null);
       setLineErrors({});
       setLinesError(null);
     }
-  }, [open]);
+  }, [open, resetSuggest]);
   const set = (k: keyof typeof empty) => (val: string) => setV((s) => ({ ...s, [k]: val }));
 
   const submit = () => {
     setFormError(null);
-    const parsed = newPersonSchema.safeParse({ ...v, entity_id: v.entity });
+    const parsed =
+      mailMode === 'create'
+        ? newPersonNoEmailSchema.safeParse({ ...v, entity_id: v.entity })
+        : newPersonSchema.safeParse({ ...v, entity_id: v.entity });
     if (!parsed.success) {
       const e: Record<string, string> = {};
       for (const i of parsed.error.issues) {
@@ -59,7 +68,13 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
       return;
     }
     setErrors({});
-    const body: Record<string, unknown> = { first_name: parsed.data.first_name, last_name: parsed.data.last_name, email: parsed.data.email };
+    const body: Record<string, unknown> = { first_name: parsed.data.first_name, last_name: parsed.data.last_name };
+    if (mailMode === 'create') {
+      body.create_work_email = true;
+      if (v.email.trim()) body.email = v.email.trim();
+    } else {
+      body.email = v.email.trim().toLowerCase();
+    }
     if (v.entity) body.entity_id = v.entity;
     if (v.country) body.country = v.country;
     if (v.pay_currency) body.pay_currency = v.pay_currency;
@@ -127,7 +142,101 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
         <TextField name="first_name" label="First name" required value={v.first_name} onChange={set('first_name')} error={errors.first_name} autoComplete="off" />
         <TextField name="last_name" label="Last name" required value={v.last_name} onChange={set('last_name')} error={errors.last_name} autoComplete="off" />
       </div>
-      <TextField name="email" label="Work email" type="email" required value={v.email} onChange={set('email')} error={errors.email} autoComplete="off" />
+      <fieldset className="flex flex-col gap-2" data-testid="work-email">
+        <legend className="mb-1 text-[13px] font-bold">Work email</legend>
+        <div role="radiogroup" aria-label="Work email" className="grid gap-2 sm:grid-cols-2">
+          {(
+            [
+              ['have', 'I have their work email', 'Already set up in Google Workspace'],
+              ['create', 'Create it in Google Workspace', 'The system makes the mailbox'],
+            ] as const
+          ).map(([m, title, sub]) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={mailMode === m}
+              data-testid={`email-mode-${m}`}
+              onClick={() => {
+                setMailMode(m);
+                setV((s) => ({ ...s, email: '' }));
+                setErrors((e) => ({ ...e, email: '' }));
+                suggest.reset();
+              }}
+              className={`rounded-ctl border px-3.5 py-2.5 text-left ${mailMode === m ? 'border-royal bg-tint' : 'border-[#D5E2F5] bg-white'}`}
+            >
+              <span className="block text-sm font-bold">{title}</span>
+              <span className="block text-xs text-muted">{sub}</span>
+            </button>
+          ))}
+        </div>
+        {mailMode === 'have' ? (
+          <TextField name="email" label="Email address" type="email" required value={v.email} onChange={set('email')} error={errors.email} autoComplete="off" hint="If this mailbox does not exist yet, it is created for them." />
+        ) : (
+          <div className="flex flex-col gap-2" data-testid="email-create">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                data-testid="btn-suggest-email"
+                disabled={!v.first_name.trim() || !v.last_name.trim() || suggest.isPending}
+                onClick={() => {
+                  setV((s) => ({ ...s, email: '' }));
+                  suggest.mutate({ first_name: v.first_name.trim(), last_name: v.last_name.trim() });
+                }}
+                className="inline-flex h-10 items-center rounded-ctl border border-[#D5E2F5] bg-white px-4 text-sm font-bold disabled:opacity-50"
+              >
+                {suggest.isPending ? 'Checking Google Workspace…' : 'Suggest an address'}
+              </button>
+              <span className="text-[13px] text-muted">
+                {!v.first_name.trim() || !v.last_name.trim() ? 'Enter the first and last name first.' : 'Checked against HR and Google Workspace.'}
+              </span>
+            </div>
+            {suggest.isError ? (
+              <p role="alert" data-testid="email-suggest-error" className="text-[13px] font-semibold text-bad">
+                {errorMessage(suggest.error)}
+              </p>
+            ) : null}
+            {suggest.data && !suggest.data.connected ? (
+              <p role="alert" data-testid="email-not-connected" className="text-[13px] font-semibold text-bad">
+                Google Workspace is not connected. Connect it under Integrations, or choose &quot;I have their work email&quot;.
+              </p>
+            ) : null}
+            {suggest.data && suggest.data.connected && !suggest.data.domain ? (
+              <p role="alert" className="text-[13px] font-semibold text-bad">
+                Set the primary domain on the Google Workspace connection first.
+              </p>
+            ) : null}
+            {suggest.data && suggest.data.options.length > 0 ? (
+              <ul role="radiogroup" aria-label="Suggested addresses" className="flex flex-col gap-1.5" data-testid="email-options">
+                {suggest.data.options.map((o) => (
+                  <li key={o.email}>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={v.email === o.email}
+                      disabled={!o.available}
+                      data-testid="email-option"
+                      onClick={() => set('email')(o.email)}
+                      className={`flex w-full items-center justify-between gap-3 rounded-ctl border px-3 py-2 text-left text-sm ${v.email === o.email ? 'border-royal bg-tint' : 'border-[#D5E2F5] bg-white'} disabled:opacity-60`}
+                    >
+                      <span className="font-bold">{o.email}</span>
+                      <span className="text-xs text-muted">
+                        {o.available ? 'Free' : o.reason === 'in_google' ? 'Taken in Google Workspace' : 'Used in HR'}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <p className="text-[13px] text-muted" data-testid="email-create-note">
+              {v.email
+                ? `The mailbox ${v.email} is created in Google Workspace when you add them.`
+                : 'If you pick nothing, the first free address is used.'}
+            </p>
+            {errors.email ? <p role="alert" className="text-[13px] font-semibold text-bad">{errors.email}</p> : null}
+          </div>
+        )}
+      </fieldset>
       <PickField kind="entity" name="entity" label="Entity" value={v.entity} onChange={set('entity')} error={errors.entity} placeholder="Select an entity" />
       <div className="grid gap-4 sm:grid-cols-2">
         <PickField kind="country" name="country" label="Work country" value={v.country} onChange={set('country')} error={errors.country} hint="Leave empty to use the entity's country." />

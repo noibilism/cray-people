@@ -289,3 +289,11 @@ func (s *Simulated) ListGroups(context.Context) ([]GroupRef, error) {
 	}
 	return out, nil
 }
+
+// UserExists reports whether the simulated directory holds the user.
+func (s *Simulated) UserExists(_ context.Context, email string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex, ok := s.users[lc(email)]
+	return ok && !ex.Deleted, nil
+}

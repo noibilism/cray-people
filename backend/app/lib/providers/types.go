@@ -221,3 +221,9 @@ func sortedKeys[V any](m map[string]V) []string {
 	sort.Strings(k)
 	return k
 }
+
+// UserLookup is implemented by directory providers that can say whether a user already exists.
+// It is read-only and used before an address is offered or reserved.
+type UserLookup interface {
+	UserExists(ctx context.Context, email string) (bool, error)
+}

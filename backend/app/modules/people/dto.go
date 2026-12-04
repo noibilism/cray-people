@@ -5,29 +5,30 @@ import "time"
 // ---------- requests ----------
 
 type createEmployeeReq struct {
-	applicationID  string // set by CreateEmployee for recruitment hires; never bound from JSON
-	FirstName      string `json:"first_name" validate:"required,notblank,max=80"`
-	LastName       string `json:"last_name" validate:"required,notblank,max=80"`
-	PreferredName  string `json:"preferred_name" validate:"max=80"`
-	Email          string `json:"email" validate:"required,email,max=254"`
-	PersonalEmail  string `json:"personal_email" validate:"omitempty,email,max=254"`
-	Phone          string `json:"phone" validate:"max=32"`
-	EntityID       string `json:"entity_id" validate:"max=80"`
-	JobTitle       string `json:"job_title" validate:"max=120"`
-	Department     string `json:"department" validate:"max=120"`
-	DepartmentID   string `json:"department_id" validate:"max=64"`
-	Grade          string `json:"grade" validate:"max=120"`
-	GradeID        string `json:"grade_id" validate:"max=64"`
-	Location       string `json:"location" validate:"max=120"`
-	LocationID     string `json:"location_id" validate:"max=64"`
-	CostCentre     string `json:"cost_centre" validate:"max=120"`
-	CostCentreID   string `json:"cost_centre_id" validate:"max=64"`
-	ManagerID      string `json:"manager_id" validate:"max=64"`
-	EmploymentType string `json:"employment_type" validate:"omitempty,oneof=full_time part_time contract intern"`
-	StartDate      string `json:"start_date" validate:"max=10"`
-	ProbationEnd   string `json:"probation_end" validate:"max=10"`
-	Country        string `json:"country" validate:"omitempty,len=2"`
-	PayCurrency    string `json:"pay_currency" validate:"omitempty,len=3"`
+	applicationID   string // set by CreateEmployee for recruitment hires; never bound from JSON
+	FirstName       string `json:"first_name" validate:"required,notblank,max=80"`
+	LastName        string `json:"last_name" validate:"required,notblank,max=80"`
+	PreferredName   string `json:"preferred_name" validate:"max=80"`
+	Email           string `json:"email" validate:"omitempty,email,max=254"`
+	CreateWorkEmail bool   `json:"create_work_email"` // have the system pick the address and create the mailbox in Google Workspace
+	PersonalEmail   string `json:"personal_email" validate:"omitempty,email,max=254"`
+	Phone           string `json:"phone" validate:"max=32"`
+	EntityID        string `json:"entity_id" validate:"max=80"`
+	JobTitle        string `json:"job_title" validate:"max=120"`
+	Department      string `json:"department" validate:"max=120"`
+	DepartmentID    string `json:"department_id" validate:"max=64"`
+	Grade           string `json:"grade" validate:"max=120"`
+	GradeID         string `json:"grade_id" validate:"max=64"`
+	Location        string `json:"location" validate:"max=120"`
+	LocationID      string `json:"location_id" validate:"max=64"`
+	CostCentre      string `json:"cost_centre" validate:"max=120"`
+	CostCentreID    string `json:"cost_centre_id" validate:"max=64"`
+	ManagerID       string `json:"manager_id" validate:"max=64"`
+	EmploymentType  string `json:"employment_type" validate:"omitempty,oneof=full_time part_time contract intern"`
+	StartDate       string `json:"start_date" validate:"max=10"`
+	ProbationEnd    string `json:"probation_end" validate:"max=10"`
+	Country         string `json:"country" validate:"omitempty,len=2"`
+	PayCurrency     string `json:"pay_currency" validate:"omitempty,len=3"`
 }
 
 type patchEmployeeReq struct {

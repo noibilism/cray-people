@@ -68,6 +68,7 @@ func (*Module) Register(r route.Router) {
 	read.Get("/people/{id}/history", AdminHistory)
 	read.Get("/people/{id}/documents/{docId}/download", AdminDownloadDocument)
 
+	write.Post("/people/work-email/suggest", SuggestWorkEmail)
 	write.Middleware(idem).Post("/people", AdminCreate)
 	write.Middleware(core.RateLimit("people-import", 20, time.Minute)).Post("/people/import", AdminImport)
 	write.Patch("/people/{id}", AdminPatch)

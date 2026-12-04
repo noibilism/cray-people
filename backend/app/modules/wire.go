@@ -49,7 +49,7 @@ func wire() {
 		e, err := people.CreateEmployee(ctx, db, p, people.NewEmployee{
 			FirstName: h.FirstName, LastName: h.LastName, Email: h.Email, EntityID: h.EntityID.String(),
 			JobTitle: h.JobTitle, Department: h.Department, Location: h.Location, EmploymentType: empType,
-			StartDate: h.StartDate, Phone: h.Phone, Source: "recruitment", ApplicationID: h.ApplicationID.String(), LenientRefs: true,
+			StartDate: h.StartDate, Phone: h.Phone, Source: "recruitment", ApplicationID: h.ApplicationID.String(), LenientRefs: true, WorkEmailFromDirectory: true,
 		})
 		if err != nil {
 			return uuid.Nil, err
