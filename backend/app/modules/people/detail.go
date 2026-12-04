@@ -68,6 +68,7 @@ type adminDetail struct {
 	Job                   map[string]any   `json:"job"`
 	Pay                   map[string]any   `json:"pay,omitempty"`
 	Documents             []documentOut    `json:"documents"`
+	Dependants            []dependantOut   `json:"dependants"`
 	TimeOff               any              `json:"time_off"`
 	Devices               any              `json:"devices"`
 	Learning              any              `json:"learning"`
@@ -101,11 +102,17 @@ func buildDetail(ctx context.Context, db core.DBTX, p *core.Principal, e *empRec
 		"home_address": pr.Address, "emergency_contact": emergencyContact(pr), "emergency_contact_name": pr.ECName, "emergency_contact_phone": pr.ECPhone,
 		"emergency_contact_relationship": pr.ECRelation, "national_id_masked": maskLast4(pr.NationalIDL4), "tax_id_masked": maskLast4(pr.TaxIDL4),
 	}
+	for _, f := range bioFields {
+		d.Overview[f] = pr.Bio[f]
+	}
 	d.Job = map[string]any{
 		"job_title": e.Title, "department": e.Dept, "department_path": e.DeptPath, "grade": e.Grade, "cost_centre": e.CC, "location": e.Loc, "entity": e.EntityName, "manager_name": e.ManagerName,
 		"manager_id": uuidStrPtr(e.ManagerID), "employment_type": e.EmpType, "start_date": dateStr(e.Start), "probation_end": dateStrPtr(e.Probation), "country": e.Country,
 	}
 	if d.Documents, err = listDocuments(ctx, db, tenant, e.ID, "/api/v1/admin/people/"+e.ID.String()+"/documents/"); err != nil {
+		return nil, err
+	}
+	if d.Dependants, err = listDependants(ctx, db, tenant, e.ID); err != nil {
 		return nil, err
 	}
 	if d.History, err = listHistory(ctx, db, tenant, e.ID, 100); err != nil {

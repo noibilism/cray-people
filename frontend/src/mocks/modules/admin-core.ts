@@ -41,6 +41,7 @@ interface P {
   /** Id of the login in `users` (people without one show the invited default). */
   loginUser?: string;
   devs?: Record<string, unknown>[];
+  deps?: Record<string, unknown>[];
 }
 
 let people: P[] = [];
@@ -196,6 +197,7 @@ const detail = (p: P) => ({
     currency: p.country === 'KE' ? 'KES' : 'NGN', base_salary: 45_000_000, pay_group: 'Monthly', bank_name: 'Access Bank', account_name: `${p.first_name} ${p.last_name}`, bank_account_masked: '****1234', tax_id_masked: '****0099',
     payroll_link: `/admin/payroll?employee=${p.id}`, bank_history: p.banks ?? [], ...p.payx,
   },
+  dependants: p.deps ?? [],
   documents: p.docs ?? [{ id: 'd1', name: 'Employment contract', type: 'contract', status: 'verified', verification: 'verified', expires_at: null }],
   devices: p.devs ?? [{ id: 'dv1', name: 'Laptop CRY-LT-0418', tag: 'CRY-LT-0418', issued_at: '2025-01-09', status: 'Acknowledged' }],
   access: [{ provider: 'slack', name: 'Slack', status: 'active' }],
@@ -288,6 +290,21 @@ export const adminCoreHandlers: HttpHandler[] = [
     }
     p.ov = ov;
     return HttpResponse.json({ data: { employee_id: p.id, changed_fields: Object.keys(b) } });
+  }),
+  http.post(`${API}/admin/people/:id/dependants`, async ({ params, request }) => {
+    const b = await body(request);
+    const p = people.find((x) => x.id === params.id);
+    if (!p) return mockErr(404, 'not_found', 'Employee not found');
+    if (!b.full_name) return mockErr(422, 'validation_failed', 'Invalid', { fields: { full_name: 'is required' } });
+    const d = { id: mockId('dep'), full_name: String(b.full_name), relationship: String(b.relationship ?? 'other'), date_of_birth: (b.date_of_birth as string) ?? null, gender: (b.gender as string) ?? null };
+    p.deps = [...(p.deps ?? []), d];
+    return HttpResponse.json({ data: d }, { status: 201 });
+  }),
+  http.delete(`${API}/admin/people/:id/dependants/:depId`, ({ params }) => {
+    const p = people.find((x) => x.id === params.id);
+    if (!p) return mockErr(404, 'not_found', 'Employee not found');
+    p.deps = (p.deps ?? []).filter((d) => d.id !== params.depId);
+    return HttpResponse.json({ data: { ok: true } });
   }),
   http.put(`${API}/admin/people/:id/bank`, async ({ params, request }) => {
     const b = await body(request);

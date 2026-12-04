@@ -24,6 +24,7 @@ import {
   useDownloadPersonDocument,
   useInvitePerson,
   useLoginUser,
+  useRemoveDependant,
   useRemoveEmergencyContact,
   useSetLoginStatus,
 } from '@/features/people/hooks';
@@ -44,13 +45,23 @@ import {
   EditContactDialog,
   EditJobDialog,
   EditPersonalDialog,
+  DependantDialog,
   EmergencyContactDialog,
+  HealthDialog,
   HistoryNoteDialog,
   LoginRolesDialog,
+  NextOfKinDialog,
   RejectDocumentDialog,
   TaxPensionDialog,
 } from './PersonTabDialogs.lazy';
 import { StatusChip } from './status';
+
+const LABELS: Record<string, string> = {
+  male: 'Male', female: 'Female', other: 'Other', prefer_not_to_say: 'Prefer not to say',
+  single: 'Single', married: 'Married', divorced: 'Divorced', widowed: 'Widowed', separated: 'Separated',
+  spouse: 'Spouse', child: 'Child', parent: 'Parent', sibling: 'Sibling',
+};
+const pretty = (v: string | null | undefined) => (v ? (LABELS[v] ?? v) : undefined);
 
 export function Dl({ rows }: { rows: [string, ReactNode][] }) {
   return (
@@ -144,7 +155,9 @@ export function OverviewTab({
   const o = p.overview ?? {};
   const canWrite = usePerm('people:write');
   const toast = useToast();
-  const [dlg, setDlg] = useState<'personal' | 'contact' | 'address' | 'emergency' | 'remove' | null>(null);
+  const [dlg, setDlg] = useState<'personal' | 'contact' | 'address' | 'emergency' | 'remove' | 'health' | 'kin' | 'dependant' | null>(null);
+  const removeDep = useRemoveDependant(p.id);
+  const deps = p.dependants ?? [];
   const close = () => setDlg(null);
   const removeEc = useRemoveEmergencyContact(p.id);
   const [removeError, setRemoveError] = useState<string | null>(null);
@@ -161,6 +174,11 @@ export function OverviewTab({
         <Dl
           rows={[
             ['Legal name', o.legal_name ?? `${p.first_name} ${p.last_name}`],
+            ['Gender', pretty(o.gender)],
+            ['Marital status', pretty(o.marital_status)],
+            ['Nationality', o.nationality],
+            ['State of origin', o.state_of_origin],
+            ['Local government area', o.lga],
             ['Date of birth', o.date_of_birth ? dateOrDash(o.date_of_birth) : o.date_of_birth_masked ? 'On file (hidden)' : '-'],
             [
               'National ID',
@@ -193,7 +211,7 @@ export function OverviewTab({
         title="Contact"
         actions={canWrite ? <Act icon="edit" testId="btn-edit-contact" onClick={() => setDlg('contact')}>Edit contact details</Act> : null}
       >
-        <Dl rows={[['Work email', o.work_email ?? p.email], ['Personal email', o.personal_email], ['Phone', o.phone]]} />
+        <Dl rows={[['Work email', o.work_email ?? p.email], ['Personal email', o.personal_email], ['Phone', o.phone], ['Alternate phone', o.alternate_phone]]} />
       </Panel>
 
       <Panel
@@ -205,7 +223,12 @@ export function OverviewTab({
         }
       >
         {hasAddress ? (
-          <p data-testid="value-address" className="whitespace-pre-line text-sm font-semibold">{o.home_address}</p>
+          <>
+            <p data-testid="value-address" className="whitespace-pre-line text-sm font-semibold">{o.home_address}</p>
+            {o.city || o.state || o.country_of_residence ? (
+              <p data-testid="value-locality" className="mt-1 text-sm text-muted">{[o.city, o.state, o.country_of_residence].filter(Boolean).join(', ')}</p>
+            ) : null}
+          </>
         ) : (
           <EmptyState
             icon="pin"
@@ -239,6 +262,56 @@ export function OverviewTab({
         )}
       </Panel>
 
+      <Panel
+        title="Health"
+        description="Blood group and genotype. Only HR can see this."
+        actions={canWrite ? <Act icon="edit" testId="btn-edit-health" onClick={() => setDlg('health')}>Edit health information</Act> : null}
+      >
+        <Dl rows={[['Blood group', o.blood_group], ['Genotype', o.genotype]]} />
+      </Panel>
+
+      <Panel
+        title="Next of kin"
+        actions={canWrite ? <Act icon={o.next_of_kin_name ? 'edit' : 'plus'} testId="btn-edit-kin" onClick={() => setDlg('kin')}>{o.next_of_kin_name ? 'Edit next of kin' : 'Add next of kin'}</Act> : null}
+      >
+        {o.next_of_kin_name ? (
+          <Dl rows={[['Name', o.next_of_kin_name], ['Relationship', o.next_of_kin_relationship], ['Phone', o.next_of_kin_phone], ['Address', o.next_of_kin_address]]} />
+        ) : (
+          <EmptyState icon="people" title="No next of kin" description="Who we contact about this person's affairs." />
+        )}
+      </Panel>
+
+      <Panel
+        title="Dependants"
+        description="Family members for medical cover and benefits."
+        actions={canWrite ? <Act icon="plus" testId="btn-add-dependant" onClick={() => setDlg('dependant')}>Add dependant</Act> : null}
+      >
+        {deps.length === 0 ? (
+          <EmptyState icon="people" title="No dependants on record" />
+        ) : (
+          <ul data-testid="dependants" className="divide-y divide-soft">
+            {deps.map((d) => (
+              <li key={d.id} data-testid="row-dependant" className="flex items-center justify-between gap-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold">{d.full_name}</p>
+                  <p className="text-xs text-muted">
+                    {[pretty(d.relationship), d.date_of_birth ? `Born ${formatDate(d.date_of_birth)}` : null, pretty(d.gender)].filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+                {canWrite ? (
+                  <Act variant="danger" icon="trash" testId="btn-remove-dependant" onClick={() => void removeDep.mutateAsync(d.id).then(() => toast.success('Dependant removed'), (e) => toast.error('Could not remove', errorMessage(e)))}>
+                    Remove
+                  </Act>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      <HealthDialog person={p} open={dlg === 'health'} onClose={close} />
+      <NextOfKinDialog person={p} open={dlg === 'kin'} onClose={close} />
+      <DependantDialog person={p} open={dlg === 'dependant'} onClose={close} />
       <EditPersonalDialog person={p} open={dlg === 'personal'} onClose={close} />
       <EditContactDialog person={p} open={dlg === 'contact'} onClose={close} />
       <EditAddressDialog person={p} open={dlg === 'address'} onClose={close} />

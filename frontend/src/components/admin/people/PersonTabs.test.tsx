@@ -98,6 +98,38 @@ describe('Overview tab', () => {
     await screen.findByText('Contact details saved');
   });
 
+  it('records health information, next of kin and dependants', async () => {
+    const user = userEvent.setup();
+    const panel = await openTab(user, 'overview');
+    await user.click(within(panel).getByTestId('btn-edit-health'));
+    const h = await screen.findByTestId('dialog-health');
+    await user.click(within(h).getByTestId('btn-submit'));
+    expect(await within(h).findByText(/Change at least one detail/)).toBeInTheDocument();
+    await user.selectOptions(within(h).getByTestId('field-blood_group'), 'O+');
+    await user.selectOptions(within(h).getByTestId('field-genotype'), 'AA');
+    await user.click(within(h).getByTestId('btn-submit'));
+    await screen.findByText('Health information saved');
+
+    await user.click(within(panel).getByTestId('btn-edit-kin'));
+    const k = await screen.findByTestId('dialog-next-of-kin');
+    await user.type(within(k).getByTestId('field-next_of_kin_name'), 'Bola Adewale');
+    await user.click(within(k).getByTestId('btn-submit'));
+    await screen.findByText('Next of kin added');
+
+    expect(within(panel).queryByTestId('row-dependant')).toBeNull();
+    await user.click(within(panel).getByTestId('btn-add-dependant'));
+    const d = await screen.findByTestId('dialog-dependant');
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('error-full_name')).toHaveTextContent('Name is required');
+    await user.type(within(d).getByTestId('field-full_name'), 'Zainab Adewale');
+    await user.click(within(d).getByTestId('btn-submit'));
+    await screen.findByText('Dependant added');
+    expect(await within(panel).findByTestId('row-dependant')).toHaveTextContent('Zainab Adewale');
+    await user.click(within(panel).getByTestId('btn-remove-dependant'));
+    await screen.findByText('Dependant removed');
+    await waitFor(() => expect(within(panel).queryByTestId('row-dependant')).toBeNull());
+  });
+
   it('hides every edit button without people:write and says why', async () => {
     const user = userEvent.setup();
     const panel = await openTab(user, 'overview', 'p-1', ['people:read']);

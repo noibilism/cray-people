@@ -5,13 +5,14 @@ import { useToast } from '@/components/ui';
 import { PayLinesEditor } from '@/components/admin/payroll/PayLinesEditor';
 import { putEmployeePay, useComponents, useResolvedPay } from '@/features/admin-payroll/hooks';
 import { bodyFromPayLines, defaultDrafts, draftsFromLines, linesFromDrafts, sameLines, type Draft } from '@/features/admin-payroll/lines';
-import { useCreatePerson, useSuggestWorkEmail } from '@/features/people/hooks';
+import { saveProfileNow, useCreatePerson, useSuggestWorkEmail } from '@/features/people/hooks';
 import { newPersonNoEmailSchema, newPersonSchema } from '@/features/people/schemas';
 import { useSession } from '@/lib/auth/context';
 import { isApiError, errorMessage } from '@/lib/errors';
-import { FormDialog, PickField, TextField } from './form';
+import { FormDialog, PickField, SelectField, TextField } from './form';
+import { BLOOD_GROUPS, GENDERS, GENOTYPES, MARITAL } from './bioOptions';
 
-const empty = { first_name: '', last_name: '', email: '', entity: '', country: '', pay_currency: '', job_title: '', department: '', grade: '', start_date: '' };
+const empty = { first_name: '', last_name: '', email: '', entity: '', country: '', pay_currency: '', job_title: '', department: '', grade: '', start_date: '', gender: '', marital_status: '', date_of_birth: '', blood_group: '', genotype: '' };
 
 export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
@@ -103,6 +104,17 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
             await putEmployeePay(id, { lines: typed });
           } catch (e) {
             toast.error('Employee added, pay not saved', `${errorMessage(e)} Set it from the Pay tab.`);
+            onClose();
+            return;
+          }
+        }
+        const bio: Record<string, unknown> = {};
+        for (const k of ['gender', 'marital_status', 'date_of_birth', 'blood_group', 'genotype'] as const) if (v[k]) bio[k] = v[k];
+        if (id && Object.keys(bio).length > 0) {
+          try {
+            await saveProfileNow(id, bio);
+          } catch (e) {
+            toast.error('Employee added, personal details not saved', `${errorMessage(e)} Add them from the person's Overview tab.`);
             onClose();
             return;
           }
@@ -248,6 +260,18 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
       </div>
       <PickField kind="grade" name="grade" label="Level" value={v.grade} onChange={set('grade')} error={errors.grade ?? errors.grade_id} placeholder="Select a level" />
       <TextField name="start_date" label="Start date" type="date" value={v.start_date} onChange={set('start_date')} error={errors.start_date} />
+      <div className="flex flex-col gap-3" data-testid="onboarding-bio">
+        <p className="text-[13px] font-bold">Personal details <span className="font-medium text-muted">(optional, can be added later)</span></p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <SelectField name="gender" label="Gender" value={v.gender} onChange={set('gender')} options={GENDERS} placeholder="Not set" />
+          <SelectField name="marital_status" label="Marital status" value={v.marital_status} onChange={set('marital_status')} options={MARITAL} placeholder="Not set" />
+        </div>
+        <TextField name="date_of_birth" label="Date of birth" type="date" value={v.date_of_birth} onChange={set('date_of_birth')} error={errors.date_of_birth} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <SelectField name="blood_group" label="Blood group" value={v.blood_group} onChange={set('blood_group')} options={BLOOD_GROUPS} placeholder="Not set" />
+          <SelectField name="genotype" label="Genotype" value={v.genotype} onChange={set('genotype')} options={GENOTYPES} placeholder="Not set" />
+        </div>
+      </div>
       {canSetPay && comps.length > 0 ? (
         <div className="flex flex-col gap-2" data-testid="onboarding-pay">
           <p className="text-[13px] font-bold">Pay</p>

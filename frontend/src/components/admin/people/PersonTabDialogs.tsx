@@ -49,6 +49,9 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
+export { BLOOD_GROUPS, GENDERS, GENOTYPES, MARITAL } from './bioOptions';
+import { GENDERS, MARITAL } from './bioOptions';
+
 const trim = (s: string) => s.trim();
 export const ACCOUNT_NAME_MISMATCH = "Account name must match the employee's name";
 
@@ -114,7 +117,7 @@ export function useDialogForm<T extends Record<string, string>>(o: {
 }
 
 /** Only the keys whose value changed; '' becomes null so the API clears the field. */
-function diff<T extends Record<string, string>>(now: T, was: T, keys: (keyof T)[] = Object.keys(now) as (keyof T)[]) {
+export function diff<T extends Record<string, string>>(now: T, was: T, keys: (keyof T)[] = Object.keys(now) as (keyof T)[]) {
   const out: Record<string, unknown> = {};
   for (const k of keys) {
     const a = String(now[k] ?? '').trim();
@@ -177,7 +180,7 @@ function SearchPick({
   );
 }
 
-interface DialogProps {
+export interface DialogProps {
   person: PersonDetail;
   open: boolean;
   onClose: () => void;
@@ -196,6 +199,11 @@ export function EditPersonalDialog({ person, open, onClose }: DialogProps) {
     legal_name: o.legal_name ?? '',
     date_of_birth: '',
     national_id: '',
+    gender: o.gender ?? '',
+    marital_status: o.marital_status ?? '',
+    nationality: o.nationality ?? '',
+    state_of_origin: o.state_of_origin ?? '',
+    lga: o.lga ?? '',
   };
   const f = useDialogForm({
     open,
@@ -214,7 +222,7 @@ export function EditPersonalDialog({ person, open, onClose }: DialogProps) {
     },
     run: async (v) => {
       const nameBody = diff(v, initial, ['first_name', 'last_name', 'preferred_name']);
-      const profBody = diff(v, initial, ['legal_name']);
+      const profBody = diff(v, initial, ['legal_name', 'gender', 'marital_status', 'nationality', 'state_of_origin', 'lga']);
       if (trim(v.date_of_birth)) profBody.date_of_birth = trim(v.date_of_birth);
       if (trim(v.national_id)) profBody.national_id = trim(v.national_id);
       if (Object.keys(nameBody).length === 0 && Object.keys(profBody).length === 0) throw new Error('Change at least one detail before saving.');
@@ -231,6 +239,15 @@ export function EditPersonalDialog({ person, open, onClose }: DialogProps) {
         <TextField name="last_name" label="Last name" required value={f.v.last_name} onChange={f.set('last_name')} error={f.errors.last_name} autoComplete="off" />
       </div>
       <TextField name="preferred_name" label="Preferred name" value={f.v.preferred_name} onChange={f.set('preferred_name')} error={f.errors.preferred_name} autoComplete="off" />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <SelectField name="gender" label="Gender" value={f.v.gender} onChange={f.set('gender')} error={f.errors.gender} options={GENDERS} placeholder="Not set" />
+        <SelectField name="marital_status" label="Marital status" value={f.v.marital_status} onChange={f.set('marital_status')} error={f.errors.marital_status} options={MARITAL} placeholder="Not set" />
+      </div>
+      <PickField kind="country" name="nationality" label="Nationality" value={f.v.nationality} onChange={f.set('nationality')} error={f.errors.nationality} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextField name="state_of_origin" label="State of origin" value={f.v.state_of_origin} onChange={f.set('state_of_origin')} error={f.errors.state_of_origin} autoComplete="off" />
+        <TextField name="lga" label="Local government area" value={f.v.lga} onChange={f.set('lga')} error={f.errors.lga} autoComplete="off" />
+      </div>
       <TextField name="legal_name" label="Legal name" value={f.v.legal_name} onChange={f.set('legal_name')} error={f.errors.legal_name} hint="As on their government ID." autoComplete="off" />
       <TextField
         name="date_of_birth"
@@ -257,20 +274,24 @@ export function EditPersonalDialog({ person, open, onClose }: DialogProps) {
 export function EditContactDialog({ person, open, onClose }: DialogProps) {
   const o = person.overview ?? {};
   const update = useUpdatePerson(person.id);
-  const initial = { phone: o.phone ?? '', personal_email: o.personal_email ?? '' };
+  const initial = { phone: o.phone ?? '', personal_email: o.personal_email ?? '', alternate_phone: o.alternate_phone ?? '' };
+  const save = useSaveProfile(person.id);
   const f = useDialogForm({
     open,
     initial,
     validate: (v) => {
       const e: Errors = {};
       if (trim(v.phone) && !PHONE.test(trim(v.phone))) e.phone = 'Enter a valid phone number, for example +234 801 234 5678';
+      if (trim(v.alternate_phone) && !PHONE.test(trim(v.alternate_phone))) e.alternate_phone = 'Enter a valid phone number';
       if (trim(v.personal_email) && !EMAIL.test(trim(v.personal_email))) e.personal_email = 'Enter a valid email address';
       return e;
     },
     run: async (v) => {
-      const body = diff(v, initial);
-      if (Object.keys(body).length === 0) throw new Error('Change at least one detail before saving.');
-      await update.mutateAsync(body);
+      const body = diff(v, initial, ['phone', 'personal_email']);
+      const prof = diff(v, initial, ['alternate_phone']);
+      if (Object.keys(body).length === 0 && Object.keys(prof).length === 0) throw new Error('Change at least one detail before saving.');
+      if (Object.keys(body).length) await update.mutateAsync(body);
+      if (Object.keys(prof).length) await save.mutateAsync(prof);
     },
     success: 'Contact details saved',
     onDone: onClose,
@@ -278,6 +299,7 @@ export function EditContactDialog({ person, open, onClose }: DialogProps) {
   return (
     <FormDialog name="contact" open={open} onClose={onClose} title="Edit contact details" description={`Work email (${o.work_email ?? person.email ?? 'not set'}) is changed by IT.`} loading={f.pending} formError={f.formError} onSubmit={f.submit}>
       <TextField name="phone" label="Phone" type="tel" value={f.v.phone} onChange={f.set('phone')} error={f.errors.phone} autoComplete="off" placeholder="+234 801 234 5678" />
+      <TextField name="alternate_phone" label="Alternate phone" type="tel" value={f.v.alternate_phone} onChange={f.set('alternate_phone')} error={f.errors.alternate_phone} autoComplete="off" />
       <TextField name="personal_email" label="Personal email" type="email" value={f.v.personal_email} onChange={f.set('personal_email')} error={f.errors.personal_email} autoComplete="off" />
     </FormDialog>
   );
@@ -285,7 +307,12 @@ export function EditContactDialog({ person, open, onClose }: DialogProps) {
 
 export function EditAddressDialog({ person, open, onClose }: DialogProps) {
   const save = useSaveProfile(person.id);
-  const initial = { address: person.overview?.home_address ?? '' };
+  const initial = {
+    address: person.overview?.home_address ?? '',
+    city: person.overview?.city ?? '',
+    state: person.overview?.state ?? '',
+    country_of_residence: person.overview?.country_of_residence ?? '',
+  };
   const had = Boolean(initial.address);
   const f = useDialogForm({
     open,
@@ -296,13 +323,18 @@ export function EditAddressDialog({ person, open, onClose }: DialogProps) {
       else if (trim(v.address).length > 300) e.address = 'Use 300 characters or fewer';
       return e;
     },
-    run: (v) => save.mutateAsync({ address: trim(v.address) }),
+    run: (v) => save.mutateAsync({ address: trim(v.address), ...diff(v, initial, ['city', 'state', 'country_of_residence']) }),
     success: had ? 'Address saved' : 'Address added',
     onDone: onClose,
   });
   return (
     <FormDialog name="address" open={open} onClose={onClose} title={had ? 'Edit home address' : 'Add home address'} loading={f.pending} formError={f.formError} onSubmit={f.submit}>
       <TextAreaField name="address" label="Home address" required value={f.v.address} onChange={f.set('address')} error={f.errors.address} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextField name="city" label="City" value={f.v.city} onChange={f.set('city')} error={f.errors.city} autoComplete="off" />
+        <TextField name="state" label="State" value={f.v.state} onChange={f.set('state')} error={f.errors.state} autoComplete="off" />
+      </div>
+      <PickField kind="country" name="country_of_residence" label="Country of residence" value={f.v.country_of_residence} onChange={f.set('country_of_residence')} error={f.errors.country_of_residence} />
     </FormDialog>
   );
 }

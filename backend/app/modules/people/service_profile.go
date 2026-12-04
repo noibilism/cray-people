@@ -31,7 +31,23 @@ type profileRec struct {
 	PensionPINEnc, PensionPINL4 string
 	Address                     string
 	ECName, ECPhone, ECRelation string
+	Bio                         map[string]string // gender, marital_status, nationality, ... (see bioFields)
 }
+
+// bioFields are the plain text bio data columns of the profile, in the order the API lists them.
+var bioFields = []string{"gender", "marital_status", "nationality", "state_of_origin", "lga", "blood_group", "genotype", "alternate_phone", "city", "state",
+	"country_of_residence", "next_of_kin_name", "next_of_kin_relationship", "next_of_kin_phone", "next_of_kin_address"}
+
+// bioEnums are the fields that only accept a fixed set of values.
+var bioEnums = map[string][]string{
+	"gender":         {"male", "female", "other", "prefer_not_to_say"},
+	"marital_status": {"single", "married", "divorced", "widowed", "separated", "other"},
+	"blood_group":    {"A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"},
+	"genotype":       {"AA", "AS", "SS", "AC", "SC", "CC"},
+}
+
+// bioHealth are the health fields: audited as sensitive.
+var bioHealth = map[string]bool{"blood_group": true, "genotype": true}
 
 func loadProfile(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID) (*profileRec, error) {
 	var r profileRec
@@ -41,9 +57,12 @@ func loadProfile(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID) (*pro
 		FROM employee_profiles WHERE tenant_id = $1 AND employee_id = $2`, tenant, emp).
 		Scan(&r.LegalName, &r.DOBEnc, &r.NationalIDEnc, &r.NationalIDL4, &r.TaxIDEnc, &r.TaxIDL4, &r.PensionPINEnc, &r.PensionPINL4, &r.Address, &r.ECName, &r.ECPhone, &r.ECRelation)
 	if isNoRows(err) {
-		return &profileRec{}, nil
+		return &profileRec{Bio: map[string]string{}}, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	if r.Bio, err = loadBio(ctx, db, tenant, emp); err != nil {
 		return nil, err
 	}
 	r.Exists = true
@@ -54,6 +73,10 @@ func loadProfile(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID) (*pro
 var profileColumns = map[string]string{
 	"legal_name": "legal_name", "address": "address", "emergency_contact_name": "emergency_contact_name",
 	"emergency_contact_phone": "emergency_contact_phone", "emergency_contact_relationship": "emergency_contact_relationship",
+	"gender": "gender", "marital_status": "marital_status", "nationality": "nationality", "state_of_origin": "state_of_origin", "lga": "lga",
+	"blood_group": "blood_group", "genotype": "genotype", "alternate_phone": "alternate_phone", "city": "city", "state": "state",
+	"country_of_residence": "country_of_residence", "next_of_kin_name": "next_of_kin_name", "next_of_kin_relationship": "next_of_kin_relationship",
+	"next_of_kin_phone": "next_of_kin_phone", "next_of_kin_address": "next_of_kin_address",
 }
 
 func setProfileText(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID, field, value string) error {
@@ -270,4 +293,24 @@ func bankHistory(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID) ([]ba
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// loadBio reads the bio data columns as strings ("" when not on record).
+func loadBio(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID) (map[string]string, error) {
+	cols := make([]string, len(bioFields))
+	vals := make([]sql.NullString, len(bioFields))
+	ptrs := make([]any, len(bioFields))
+	for i, f := range bioFields {
+		cols[i] = f + "::text"
+		ptrs[i] = &vals[i]
+	}
+	err := db.QueryRowContext(ctx, `SELECT `+strings.Join(cols, ", ")+` FROM employee_profiles WHERE tenant_id = $1 AND employee_id = $2`, tenant, emp).Scan(ptrs...)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(bioFields))
+	for i, f := range bioFields {
+		out[f] = strings.TrimSpace(vals[i].String)
+	}
+	return out, nil
 }

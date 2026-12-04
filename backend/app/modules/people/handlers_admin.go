@@ -276,6 +276,22 @@ type adminProfileReq struct {
 	NationalID                   opt `json:"national_id"`
 	TaxID                        opt `json:"tax_id"`
 	PensionPIN                   opt `json:"pension_pin"`
+	// bio data
+	Gender                opt `json:"gender"`
+	MaritalStatus         opt `json:"marital_status"`
+	Nationality           opt `json:"nationality"`
+	StateOfOrigin         opt `json:"state_of_origin"`
+	LGA                   opt `json:"lga"`
+	BloodGroup            opt `json:"blood_group"`
+	Genotype              opt `json:"genotype"`
+	AlternatePhone        opt `json:"alternate_phone"`
+	City                  opt `json:"city"`
+	State                 opt `json:"state"`
+	CountryOfResidence    opt `json:"country_of_residence"`
+	NextOfKinName         opt `json:"next_of_kin_name"`
+	NextOfKinRelationship opt `json:"next_of_kin_relationship"`
+	NextOfKinPhone        opt `json:"next_of_kin_phone"`
+	NextOfKinAddress      opt `json:"next_of_kin_address"`
 }
 
 // AdminPatchProfile handles PATCH /admin/people/{id}/profile: HR maintains the extended record. Identity numbers and
@@ -312,6 +328,39 @@ func AdminPatchProfile(ctx contractshttp.Context) contractshttp.Response {
 		}
 		changed = append(changed, t.field)
 	}
+	sensitiveBio := false
+	for _, t := range []struct {
+		field string
+		o     opt
+		max   int
+	}{{"gender", req.Gender, 20}, {"marital_status", req.MaritalStatus, 20}, {"nationality", req.Nationality, 12}, {"state_of_origin", req.StateOfOrigin, 80},
+		{"lga", req.LGA, 80}, {"blood_group", req.BloodGroup, 12}, {"genotype", req.Genotype, 12}, {"alternate_phone", req.AlternatePhone, 32},
+		{"city", req.City, 80}, {"state", req.State, 80}, {"country_of_residence", req.CountryOfResidence, 12}, {"next_of_kin_name", req.NextOfKinName, 120},
+		{"next_of_kin_relationship", req.NextOfKinRelationship, 60}, {"next_of_kin_phone", req.NextOfKinPhone, 32}, {"next_of_kin_address", req.NextOfKinAddress, 300}} {
+		if !t.o.Set {
+			continue
+		}
+		v := cleanText(t.o.str(), t.max)
+		if allowed, ok := bioEnums[t.field]; ok && v != "" && !containsStr(allowed, v) {
+			return core.Fail(ctx, core.ErrValidation(map[string]string{t.field: "is not one of: " + strings.Join(allowed, ", ")}))
+		}
+		if t.field == "nationality" || t.field == "country_of_residence" {
+			v = strings.ToUpper(v)
+			if v != "" && (len(v) != 2 || v[0] < 'A' || v[0] > 'Z' || v[1] < 'A' || v[1] > 'Z') {
+				return core.Fail(ctx, core.ErrValidation(map[string]string{t.field: "must be a two letter country code"}))
+			}
+		}
+		if (t.field == "alternate_phone" || t.field == "next_of_kin_phone") && v != "" && !validPhone(v) {
+			return core.Fail(ctx, core.ErrValidation(map[string]string{t.field: "must be a valid phone number"}))
+		}
+		if err := setProfileText(ctx, db, p.TenantID, id, t.field, v); err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+		changed = append(changed, t.field)
+		if bioHealth[t.field] {
+			sensitiveBio = true
+		}
+	}
 	if req.EmergencyContactPhone.Set {
 		v := cleanText(req.EmergencyContactPhone.str(), 32)
 		if v != "" && !validPhone(v) {
@@ -322,7 +371,7 @@ func AdminPatchProfile(ctx contractshttp.Context) contractshttp.Response {
 		}
 		changed = append(changed, "emergency_contact_phone")
 	}
-	sensitive := false
+	sensitive := sensitiveBio
 	for _, t := range []struct {
 		field string
 		o     opt
@@ -921,4 +970,13 @@ func AdminInvite(ctx contractshttp.Context) contractshttp.Response {
 		return core.Fail(ctx, err)
 	}
 	return core.OK(ctx, link).Header("Cache-Control", "no-store")
+}
+
+func containsStr(list []string, v string) bool {
+	for _, s := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
 }

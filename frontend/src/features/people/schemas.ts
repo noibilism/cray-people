@@ -111,6 +111,21 @@ export const personDetailSchema = personSchema
         emergency_contact_relationship: str,
         national_id_masked: str,
         tax_id_masked: str,
+        gender: str,
+        marital_status: str,
+        nationality: str,
+        state_of_origin: str,
+        lga: str,
+        blood_group: str,
+        genotype: str,
+        alternate_phone: str,
+        city: str,
+        state: str,
+        country_of_residence: str,
+        next_of_kin_name: str,
+        next_of_kin_relationship: str,
+        next_of_kin_phone: str,
+        next_of_kin_address: str,
       })
       .passthrough()
       .nullish(),
@@ -162,6 +177,9 @@ export const personDetailSchema = personSchema
       .passthrough()
       .nullish(),
     documents: z.array(doc).default([]),
+    dependants: z
+      .array(z.object({ id: z.string(), full_name: z.string(), relationship: z.string(), date_of_birth: str, gender: str }))
+      .default([]),
     time_off: z
       .object({
         balances: z

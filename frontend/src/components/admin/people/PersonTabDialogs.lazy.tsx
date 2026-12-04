@@ -59,3 +59,12 @@ export const LoginRolesDialog = lazyDialog<DialogProps & { userId: string; curre
   () => load().then((m) => ({ default: m.LoginRolesDialog })),
   byOpen,
 );
+
+const loadBio = () => import('./BioDialogs');
+type BioMod = Awaited<ReturnType<typeof loadBio>>;
+const bioDialog = (pick: (m: BioMod) => ComponentType<DialogProps>) =>
+  lazyDialog<DialogProps>(() => loadBio().then((m) => ({ default: pick(m) })), byOpen);
+
+export const HealthDialog = bioDialog((m) => m.HealthDialog);
+export const NextOfKinDialog = bioDialog((m) => m.NextOfKinDialog);
+export const DependantDialog = bioDialog((m) => m.DependantDialog);

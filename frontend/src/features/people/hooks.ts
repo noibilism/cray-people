@@ -93,6 +93,27 @@ export function useUpdatePerson(id: string) {
   });
 }
 
+/** PATCH /admin/people/{id}/profile without a hook, for forms that save it right after creating the person. */
+export function saveProfileNow(id: string, body: Record<string, unknown>) {
+  return api.patch(`/admin/people/${pid(id)}/profile`, body, { idempotencyKey: idem() });
+}
+
+export function useAddDependant(id: string) {
+  const refresh = useRefreshPerson(id);
+  return useMutation({
+    mutationFn: (body: Record<string, unknown>) => api.post(`/admin/people/${pid(id)}/dependants`, body, { idempotencyKey: idem() }),
+    onSuccess: refresh,
+  });
+}
+
+export function useRemoveDependant(id: string) {
+  const refresh = useRefreshPerson(id);
+  return useMutation({
+    mutationFn: (depId: string) => api.delete(`/admin/people/${pid(id)}/dependants/${encodeURIComponent(depId)}`),
+    onSuccess: refresh,
+  });
+}
+
 /** Creates the login if missing and rotates the single-use invite link (valid 7 days). */
 export function useInvitePerson(id: string) {
   const qc = useQueryClient();
