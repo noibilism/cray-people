@@ -106,7 +106,7 @@ test.describe('employee record: enter data on every tab', () => {
     const p = await hire(api);
     await page.goto(`/admin/people/${p.id}`);
     const panel = await tab(page, 'pay', 'pay');
-    await expect(panel.getByTestId('link-payroll')).toHaveAttribute('href', new RegExp(`/admin/payroll\\?employee=${p.id}`));
+    await expect(panel.getByTestId('btn-set-pay')).toBeVisible();
     await expect(panel.getByTestId('btn-reveal-salary')).toHaveCount(0);
 
     await panel.getByTestId('btn-add-bank').first().click();

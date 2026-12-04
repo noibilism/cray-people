@@ -17,7 +17,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push }), usePathname: ()
 
 const server = setupMockApi();
 const actor = { id: 'u-amina' };
-const use = (userId = 'u-amina') => {
+const mockApi = (userId = 'u-amina') => {
   actor.id = userId;
   server.use(...createPayrollHandlers(actor), ...workflowSupportHandlers);
 };
@@ -55,9 +55,58 @@ describe('payroll helpers', () => {
   });
 });
 
+describe('Pay structures', () => {
+  const openTab = async () => {
+    mockApi();
+    renderWithApp(<PayrollView />, adminSession({ permissions: ['payroll:read', 'payroll:run'] }));
+    await userEvent.click(await screen.findByTestId('tab-pay-structures'));
+    return screen.findAllByTestId('row-pay-structure');
+  };
+
+  it('lists what each level earns, in all departments or one department', async () => {
+    const rows = await openTab();
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]!).getByText('All departments')).toBeInTheDocument();
+    expect(within(rows[0]!).getByTestId('pay-structure-amount')).toHaveTextContent('520,000');
+    expect(within(rows[1]!).getByText('Finance')).toBeInTheDocument();
+  });
+
+  it('validates, refuses a duplicate, edits an amount and removes one', async () => {
+    await openTab();
+    await userEvent.click(screen.getByTestId('btn-add-pay-structure'));
+    const d = await screen.findByTestId('dialog-pay-structure');
+    await userEvent.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('error-grade')).toBeInTheDocument();
+    expect(within(d).getByTestId('error-gross_minor')).toBeInTheDocument();
+    await userEvent.click(within(d).getByTestId('btn-cancel'));
+
+    await userEvent.click(screen.getAllByTestId('btn-edit-pay-structure')[0]!);
+    const e = await screen.findByTestId('dialog-pay-structure-edit');
+    await userEvent.clear(within(e).getByTestId('field-gross_minor'));
+    await userEvent.type(within(e).getByTestId('field-gross_minor'), '560000');
+    await userEvent.click(within(e).getByTestId('btn-submit'));
+    await screen.findByText('Pay structure updated');
+    await waitFor(() => expect(screen.getAllByTestId('pay-structure-amount')[0]).toHaveTextContent('560,000'));
+
+    await userEvent.click(screen.getAllByTestId('btn-remove-pay-structure')[1]!);
+    const r = await screen.findByTestId('dialog-pay-structure-remove');
+    await userEvent.click(within(r).getByTestId('btn-submit'));
+    await waitFor(() => expect(screen.getAllByTestId('row-pay-structure')).toHaveLength(1));
+  });
+
+  it('is read only without payroll:run', async () => {
+    mockApi();
+    renderWithApp(<PayrollView />, adminSession({ permissions: ['payroll:read'] }));
+    await userEvent.click(await screen.findByTestId('tab-pay-structures'));
+    await screen.findAllByTestId('row-pay-structure');
+    expect(screen.queryByTestId('btn-add-pay-structure')).toBeNull();
+    expect(screen.queryByTestId('btn-edit-pay-structure')).toBeNull();
+  });
+});
+
 describe('PayrollView', () => {
   it('lists runs, filters by year and opens the new-run dialog with validation', async () => {
-    use();
+    mockApi();
     renderWithApp(<PayrollView />);
     expect(screen.getByTestId('mock-banner')).toHaveTextContent(/mock/i);
     const rows = await screen.findAllByTestId('row-payroll-runs');
@@ -87,7 +136,7 @@ describe('PayrollView', () => {
   });
 
   it('shows server conflicts inside the dialog', async () => {
-    use();
+    mockApi();
     renderWithApp(<PayrollView />);
     await userEvent.click(await screen.findByTestId('btn-new-run'));
     const dialog = await screen.findByTestId('dialog-payroll-run');
@@ -105,7 +154,7 @@ describe('PayrollView', () => {
   });
 
   it('shows statutory config and creates a bonus from the config tab', async () => {
-    use();
+    mockApi();
     renderWithApp(<PayrollView />);
     await userEvent.click(screen.getByTestId('tab-statutory'));
     expect(await screen.findByTestId('statutory-table')).toHaveTextContent(/PAYE/);
@@ -125,7 +174,7 @@ describe('PayrollView', () => {
 
   it('shows an error state with retry when runs fail to load', async () => {
     const { http, HttpResponse } = await import('msw');
-    use();
+    mockApi();
     server.use(
       http.get('*/api/v1/admin/payroll/runs', () =>
         HttpResponse.json(
@@ -141,7 +190,7 @@ describe('PayrollView', () => {
 
 describe('RunView lifecycle', () => {
   it('prepares, calculates, submits; the creator is blocked from approving', async () => {
-    use('u-amina');
+    mockApi('u-amina');
     const { api } = await import('@/lib/api');
     const created = (
       await api.post<{ data: { id: string } }>('/admin/payroll/runs', {
@@ -167,7 +216,7 @@ describe('RunView lifecycle', () => {
   });
 
   it('lets a different approver approve, then pay and reverse', async () => {
-    use('u-ife');
+    mockApi('u-ife');
     const { api } = await import('@/lib/api');
     const run = (
       await api.post<{ data: { id: string } }>('/admin/payroll/runs', {
@@ -209,7 +258,7 @@ describe('RunView lifecycle', () => {
   });
 
   it('hides approve for users without payroll:approve and shows 404 state', async () => {
-    use('u-ife');
+    mockApi('u-ife');
     renderWithApp(<RunView id="run-1" />, adminSession({ permissions: ['payroll:read'] }));
     expect(await screen.findByTestId('status-run')).toHaveTextContent(/paid/i);
     expect(screen.queryByTestId('btn-reverse')).toBeNull();
@@ -218,7 +267,7 @@ describe('RunView lifecycle', () => {
   });
 
   it('adds a one-off input and searches lines', async () => {
-    use('u-amina');
+    mockApi('u-amina');
     const { api } = await import('@/lib/api');
     const run = (
       await api.post<{ data: { id: string } }>('/admin/payroll/runs', {

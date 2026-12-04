@@ -2,12 +2,16 @@
 
 import { useEffect, useState } from 'react';
 import { useToast } from '@/components/ui';
+import { putEmployeePay, useResolvedPay } from '@/features/admin-payroll/hooks';
 import { useCreatePerson } from '@/features/people/hooks';
 import { newPersonSchema } from '@/features/people/schemas';
+import { fromMinor, toMinor } from '@/features/workflow/util';
+import { useSession } from '@/lib/auth/context';
+import { formatMoney } from '@/lib/format';
 import { isApiError, errorMessage } from '@/lib/errors';
 import { FormDialog, PickField, TextField } from './form';
 
-const empty = { first_name: '', last_name: '', email: '', entity: '', country: '', pay_currency: '', job_title: '', department: '', start_date: '' };
+const empty = { first_name: '', last_name: '', email: '', entity: '', country: '', pay_currency: '', job_title: '', department: '', grade: '', start_date: '' };
 
 export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
@@ -15,12 +19,25 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const create = useCreatePerson();
+  const { can } = useSession();
+  const canSetPay = can('payroll:run');
+  // pay for the chosen level and department; the admin can accept it or type another amount
+  const resolved = useResolvedPay({ entity_id: v.entity, grade_id: v.grade, department_id: v.department }, canSetPay);
+  const suggested = resolved.data?.found ? (resolved.data.gross_minor ?? null) : null;
+  const payCurrency = resolved.data?.currency?.trim() || v.pay_currency || '';
+  const [pay, setPay] = useState('');
+  const [payTouched, setPayTouched] = useState(false);
+  useEffect(() => {
+    if (!payTouched) setPay(suggested !== null ? fromMinor(suggested, payCurrency) : '');
+  }, [suggested, payCurrency, payTouched]);
 
   useEffect(() => {
     if (open) {
       setV(empty);
       setErrors({});
       setFormError(null);
+      setPay('');
+      setPayTouched(false);
     }
   }, [open]);
   const set = (k: keyof typeof empty) => (val: string) => setV((s) => ({ ...s, [k]: val }));
@@ -44,10 +61,31 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
     if (v.pay_currency) body.pay_currency = v.pay_currency;
     if (v.job_title.trim()) body.job_title = v.job_title.trim();
     if (v.department) body.department_id = v.department;
+    if (v.grade) body.grade_id = v.grade;
     if (v.start_date) body.start_date = v.start_date;
+    // pay typed by hand that differs from the pay structure; the structure amount itself is filled in on hire
+    let typed: number | null = null;
+    if (canSetPay && pay.trim()) {
+      typed = toMinor(pay, payCurrency || 'USD');
+      if (typed === null || typed <= 0) {
+        setErrors({ pay: 'Enter the gross pay for one month' });
+        return;
+      }
+    }
     create.mutate(body, {
-      onSuccess: () => {
-        toast.success('Employee added', `${parsed.data.first_name} ${parsed.data.last_name} was created.`);
+      onSuccess: async (created) => {
+        const name = `${parsed.data.first_name} ${parsed.data.last_name}`;
+        const id = (created as { id?: string } | undefined)?.id;
+        if (typed !== null && typed !== suggested && id) {
+          try {
+            await putEmployeePay(id, { gross_minor: typed });
+          } catch (e) {
+            toast.error('Employee added, pay not saved', `${errorMessage(e)} Set it from the Pay tab.`);
+            onClose();
+            return;
+          }
+        }
+        toast.success('Employee added', `${name} was created.`);
         onClose();
       },
       onError: (e) => {
@@ -92,7 +130,29 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
         <TextField name="job_title" label="Job title" value={v.job_title} onChange={set('job_title')} error={errors.job_title} />
         <PickField kind="department" name="department" label="Department" value={v.department} onChange={set('department')} error={errors.department ?? errors.department_id} placeholder="Select a department" />
       </div>
+      <PickField kind="grade" name="grade" label="Level" value={v.grade} onChange={set('grade')} error={errors.grade ?? errors.grade_id} placeholder="Select a level" />
       <TextField name="start_date" label="Start date" type="date" value={v.start_date} onChange={set('start_date')} error={errors.start_date} />
+      {canSetPay ? (
+        <TextField
+          name="pay"
+          label={`Gross pay per month${payCurrency ? ` (${payCurrency})` : ''}`}
+          value={pay}
+          onChange={(x) => {
+            setPay(x);
+            setPayTouched(true);
+          }}
+          error={errors.pay}
+          inputMode="decimal"
+          autoComplete="off"
+          hint={
+            suggested !== null
+              ? `From the pay structure for this level and department: ${formatMoney(suggested, payCurrency || 'USD')}. Change it to override.`
+              : v.entity && v.grade
+                ? 'No pay structure matches this level and department. Type the pay, or leave it empty and set it later.'
+                : 'Choose the entity, level and department to fill this from the pay structure, or type it.'
+          }
+        />
+      ) : null}
     </FormDialog>
   );
 }

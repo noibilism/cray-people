@@ -72,6 +72,8 @@ type profileOut struct {
 	StructureName  *string    `json:"structure_name"`
 	Currency       string     `json:"currency"`
 	GrossMinor     int64      `json:"gross_minor"`
+	PaySource      string     `json:"pay_source"` // scale or manual
+	ScaleID        *uuid.UUID `json:"scale_id"`
 	BankCode       string     `json:"bank_code"`
 	BankName       string     `json:"bank_name"`
 	AccountName    string     `json:"account_name"`
@@ -94,7 +96,7 @@ type profileOut struct {
 
 const profileSelect = `SELECT p.id, p.employee_id, e.first_name || ' ' || e.last_name, e.employee_number, e.entity_id, en.name,
 	p.pay_group_id, g.name, p.structure_id, s.name, p.currency, p.pay_enc,
-	p.status, p.effective_from, p.updated_at
+	p.status, p.effective_from, p.updated_at, p.pay_source, p.scale_id
 	FROM payroll_pay_profiles p
 	JOIN employees e ON e.tenant_id=p.tenant_id AND e.id=p.employee_id
 	JOIN entities en ON en.tenant_id=e.tenant_id AND en.id=e.entity_id
@@ -106,7 +108,7 @@ func scanProfile(tenant uuid.UUID, r interface{ Scan(...any) error }) (profileOu
 	var enc string
 	var eff time.Time
 	if err := r.Scan(&o.ID, &o.EmployeeID, &o.EmployeeName, &o.EmployeeNumber, &o.EntityID, &o.EntityName, &o.PayGroupID, &o.PayGroupName,
-		&o.StructureID, &o.StructureName, &o.Currency, &enc, &o.Status, &eff, &o.UpdatedAt); err != nil {
+		&o.StructureID, &o.StructureName, &o.Currency, &enc, &o.Status, &eff, &o.UpdatedAt, &o.PaySource, &o.ScaleID); err != nil {
 		return o, err
 	}
 	o.EffectiveFrom = eff.Format("2006-01-02")
@@ -293,16 +295,17 @@ func putBank(ctx context.Context, db core.DBTX, tenant, empID uuid.UUID, cur str
 }
 
 type profileReq struct {
-	PayGroup        string   `json:"pay_group" validate:"required,max=40"`
+	PayGroup        string   `json:"pay_group" validate:"omitempty,max=40"` // optional: derived from the employee's entity
 	Structure       *string  `json:"structure" validate:"omitempty,max=40"`
-	GrossMinor      int64    `json:"gross_minor" validate:"required,min=1"`
+	GrossMinor      int64    `json:"gross_minor" validate:"omitempty,min=1"`
+	ApplyScale      bool     `json:"apply_scale"` // fill pay from the pay structure for the employee's level and department
 	Currency        string   `json:"currency" validate:"omitempty,len=3"`
 	Bank            *bankReq `json:"bank"`
 	TaxID           *string  `json:"tax_id" validate:"omitempty,max=40"`
 	PensionID       *string  `json:"pension_id" validate:"omitempty,max=40"`
 	PFA             *string  `json:"pfa" validate:"omitempty,max=80"`
 	NHFNumber       *string  `json:"nhf_number" validate:"omitempty,max=40"`
-	RentAnnualMinor *int64   `json:"rent_annual_minor" validate:"omitempty,min=0"`
+	RentAnnualMinor *int64   `json:"rent_annual_minor" validate:"omitempty,min=0,max=4503599627370496"`
 	Status          string   `json:"status" validate:"omitempty,oneof=active suspended"`
 	EffectiveFrom   string   `json:"effective_from" validate:"omitempty,max=10"`
 }
@@ -320,9 +323,14 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 	if req.GrossMinor > maxGrossMinor {
 		return core.Fail(ctx, validation("gross_minor", "is too large"))
 	}
-	groupID, err := uuid.Parse(req.PayGroup)
-	if err != nil {
-		return core.Fail(ctx, validation("pay_group", "must be a pay group id"))
+	var groupID uuid.UUID
+	if req.PayGroup != "" {
+		if groupID, err = uuid.Parse(req.PayGroup); err != nil {
+			return core.Fail(ctx, validation("pay_group", "must be a pay group id"))
+		}
+	}
+	if !req.ApplyScale && req.GrossMinor == 0 {
+		return core.Fail(ctx, validation("gross_minor", "is required"))
 	}
 	var structureID *uuid.UUID
 	if req.Structure != nil && *req.Structure != "" {
@@ -351,6 +359,15 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 	if !scopeAllowsEntity(ctx, "payroll:run", entityID) {
 		return core.Fail(ctx, notFound("Employee"))
 	}
+	if groupID == uuid.Nil {
+		var entCur string
+		if err := db.QueryRowContext(ctx, `SELECT currency FROM entities WHERE tenant_id=$1 AND id=$2`, tenant, entityID).Scan(&entCur); err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+		if groupID, err = ensurePayGroup(ctx, db, tenant, entityID, strings.TrimSpace(entCur)); err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+	}
 	var gEntity uuid.UUID
 	var gCur, gStatus string
 	if err := db.QueryRowContext(ctx, `SELECT entity_id, currency, status FROM payroll_pay_groups WHERE tenant_id=$1 AND id=$2`, tenant, groupID).Scan(&gEntity, &gCur, &gStatus); err != nil {
@@ -371,6 +388,28 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 	}
 	if cur != gCur {
 		return core.Fail(ctx, validation("currency", "must equal the pay group currency "+gCur))
+	}
+	paySource := "manual"
+	var scaleID *uuid.UUID
+	if req.ApplyScale {
+		ref, err := loadEmployeeRef(ctx, db, tenant, empID)
+		if err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+		if ref.GradeID == nil {
+			return core.Fail(ctx, validation("apply_scale", "the employee has no level; set a level on the job tab first"))
+		}
+		sc, err := resolveScale(ctx, db, tenant, *ref.GradeID, ref.Department, cur)
+		if err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+		if sc == nil {
+			return core.Fail(ctx, validation("apply_scale", "no pay structure matches this level and department in "+cur+"; add one under Pay structures or enter the pay by hand"))
+		}
+		req.GrossMinor, paySource, scaleID = sc.GrossMinor, "scale", &sc.ID
+		if sc.StructureID != nil {
+			structureID = sc.StructureID
+		}
 	}
 	if structureID != nil {
 		var n int
@@ -437,19 +476,19 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 	var id uuid.UUID
 	if existingID != nil {
 		id = *existingID
-		_, err = db.ExecContext(ctx, `UPDATE payroll_pay_profiles SET pay_group_id=$3, structure_id=$4, currency=$5, pay_enc=$6, status=$7, effective_from=$8, updated_by=$9, updated_at=now() WHERE tenant_id=$1 AND id=$2`,
-			tenant, id, groupID, structureID, cur, payEnc, status, eff, actorID)
+		_, err = db.ExecContext(ctx, `UPDATE payroll_pay_profiles SET pay_group_id=$3, structure_id=$4, currency=$5, pay_enc=$6, status=$7, effective_from=$8, updated_by=$9, pay_source=$10, scale_id=$11, updated_at=now() WHERE tenant_id=$1 AND id=$2`,
+			tenant, id, groupID, structureID, cur, payEnc, status, eff, actorID, paySource, scaleID)
 	} else {
-		err = db.QueryRowContext(ctx, `INSERT INTO payroll_pay_profiles (tenant_id, employee_id, pay_group_id, structure_id, currency, pay_enc, status, effective_from, updated_by)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-			tenant, empID, groupID, structureID, cur, payEnc, status, eff, actorID).Scan(&id)
+		err = db.QueryRowContext(ctx, `INSERT INTO payroll_pay_profiles (tenant_id, employee_id, pay_group_id, structure_id, currency, pay_enc, status, effective_from, updated_by, pay_source, scale_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+			tenant, empID, groupID, structureID, cur, payEnc, status, eff, actorID, paySource, scaleID).Scan(&id)
 	}
 	if err != nil {
 		return core.Fail(ctx, internal(err))
 	}
 	// the audit diff masks salary and account keys automatically
 	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.profile.upsert", ObjectType: "payroll_pay_profile", ObjectID: id.String(), EntityID: &entityID, Sensitive: true,
-		Before: map[string]any{"salary": existing.GrossMinor}, After: map[string]any{"salary": sec.GrossMinor, "pay_group": groupID.String(), "status": status}})
+		Before: map[string]any{"salary": existing.GrossMinor}, After: map[string]any{"salary": sec.GrossMinor, "pay_group": groupID.String(), "status": status, "source": paySource}})
 	o, err := loadProfile(ctx, empID)
 	if err != nil {
 		return core.Fail(ctx, err)

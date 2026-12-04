@@ -1,5 +1,6 @@
 import { http, HttpResponse, type HttpHandler } from 'msw';
 
+import { payScaleHandlers } from './pay-scales';
 import { ENTITIES, PEOPLE } from './workflow-support';
 
 const API = '*/api/v1';
@@ -251,6 +252,7 @@ export function createPayrollHandlers(
   const conflict = (m: string) => err(409, 'conflict', m);
 
   return [
+    ...payScaleHandlers,
     http.get(`${API}/admin/payroll/runs`, ({ request }) => {
       const u = new URL(request.url).searchParams;
       let data = runs.slice().sort((a, b) => b.period.localeCompare(a.period));

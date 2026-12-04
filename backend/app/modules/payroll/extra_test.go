@@ -117,7 +117,7 @@ func TestSeedRebuildsFromScratch(t *testing.T) {
 			for _, q := range []string{
 				`DELETE FROM payroll_run_journals WHERE tenant_id=$1`, `DELETE FROM payroll_runs WHERE tenant_id=$1`, `DELETE FROM ledger_outbox WHERE tenant_id=$1`,
 				`DELETE FROM payroll_loans WHERE tenant_id=$1`, `DELETE FROM payroll_recurring_items WHERE tenant_id=$1`, `DELETE FROM payroll_bonuses WHERE tenant_id=$1`,
-				`DELETE FROM payroll_deductions WHERE tenant_id=$1`, `DELETE FROM payroll_pay_profiles WHERE tenant_id=$1`, `DELETE FROM payroll_pay_groups WHERE tenant_id=$1`,
+				`DELETE FROM payroll_deductions WHERE tenant_id=$1`, `DELETE FROM payroll_pay_profiles WHERE tenant_id=$1`, `DELETE FROM payroll_pay_scales WHERE tenant_id=$1`, `DELETE FROM payroll_pay_groups WHERE tenant_id=$1`,
 				`DELETE FROM payroll_structures WHERE tenant_id=$1`, `DELETE FROM payroll_settings WHERE tenant_id=$1`,
 			} {
 				if _, err := db.ExecContext(c, q, tid); err != nil {

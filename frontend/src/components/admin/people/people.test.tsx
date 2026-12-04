@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderAdminA } from '@/features/people/testing';
+import { ADMIN_A_PERMS, renderAdminA } from '@/features/people/testing';
 import { adminCoreHandlers, resetAdminCoreMock } from '@/mocks/modules/admin-core';
 import { setupMockApi } from '@/test/msw';
 import { PeopleView } from './PeopleView';
@@ -111,6 +111,64 @@ describe('PeopleView', () => {
     await user.click(within(d).getByTestId('btn-submit'));
     await screen.findByText('Employee added');
     await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(4));
+  });
+
+  it('fills pay from the pay structure when entity and level are chosen, and leaves it to the hire', async () => {
+    const user = userEvent.setup();
+    const puts: unknown[] = [];
+    server.use(
+      http.put('*/api/v1/admin/payroll/profiles/:id', async ({ request }) => {
+        puts.push(await request.json());
+        return HttpResponse.json({ data: { id: 'x', employee_id: 'e', gross_minor: 70000000, pay_source: 'manual' } });
+      }),
+    );
+    renderAdminA(<PeopleView />, [...ADMIN_A_PERMS, 'payroll:run']);
+    await user.click(await screen.findByTestId('btn-add-person'));
+    const d = await screen.findByTestId('dialog-person');
+    expect(within(d).getByTestId('field-pay')).toHaveValue('');
+    await user.type(within(d).getByTestId('field-first_name'), 'Nia');
+    await user.type(within(d).getByTestId('field-last_name'), 'Okoro');
+    await user.type(within(d).getByTestId('field-email'), 'nia.okoro@cray.test');
+    await pickOption(user, within(d).getByTestId('field-entity'), 'e-bloc', { by: 'value' });
+    await pickOption(user, within(d).getByTestId('field-grade'), 'g1', { by: 'value' });
+    await waitFor(() => expect(within(d).getByTestId('field-pay')).toHaveValue('520000'));
+    await user.click(within(d).getByTestId('btn-submit'));
+    await screen.findByText('Employee added');
+    expect(puts).toHaveLength(0); // the structure amount is applied by the server when the employee joins
+  });
+
+  it('saves pay typed over the pay structure as a hand set amount', async () => {
+    const user = userEvent.setup();
+    const puts: unknown[] = [];
+    server.use(
+      http.put('*/api/v1/admin/payroll/profiles/:id', async ({ request }) => {
+        puts.push(await request.json());
+        return HttpResponse.json({ data: { id: 'x', employee_id: 'e', gross_minor: 70000000, pay_source: 'manual' } });
+      }),
+    );
+    renderAdminA(<PeopleView />, [...ADMIN_A_PERMS, 'payroll:run']);
+    await user.click(await screen.findByTestId('btn-add-person'));
+    const d = await screen.findByTestId('dialog-person');
+    await user.type(within(d).getByTestId('field-first_name'), 'Nia');
+    await user.type(within(d).getByTestId('field-last_name'), 'Okoro');
+    await user.type(within(d).getByTestId('field-email'), 'nia.okoro@cray.test');
+    await pickOption(user, within(d).getByTestId('field-entity'), 'e-bloc', { by: 'value' });
+    await pickOption(user, within(d).getByTestId('field-grade'), 'g1', { by: 'value' });
+    await waitFor(() => expect(within(d).getByTestId('field-pay')).toHaveValue('520000'));
+    await user.clear(within(d).getByTestId('field-pay'));
+    await user.type(within(d).getByTestId('field-pay'), '700000');
+    await user.click(within(d).getByTestId('btn-submit'));
+    await screen.findByText('Employee added');
+    await waitFor(() => expect(puts).toEqual([{ gross_minor: 70000000 }]));
+  });
+
+  it('does not show the pay field without payroll access', async () => {
+    const user = userEvent.setup();
+    renderAdminA(<PeopleView />);
+    await user.click(await screen.findByTestId('btn-add-person'));
+    const d = await screen.findByTestId('dialog-person');
+    expect(within(d).queryByTestId('field-pay')).toBeNull();
+    expect(within(d).getByTestId('field-grade')).toBeInTheDocument();
   });
 
   it('imports a CSV and shows the summary; rejects wrong file types', async () => {

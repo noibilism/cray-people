@@ -1,6 +1,7 @@
 'use client';
 
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isApiError } from '@/lib/errors';
 import { api } from '@/lib/api';
 import { newKey } from '@/features/workflow/util';
 import { useAction } from '@/features/workflow/hooks';
@@ -8,8 +9,12 @@ import {
   configList,
   entityList,
   lineList,
+  payScaleList,
+  payScaleResponse,
   peopleList,
   profileList,
+  profileResponse,
+  resolveResponse,
   runList,
   runResponse,
   statutoryResponse,
@@ -26,6 +31,9 @@ export const payrollKeys = {
   config: (kind: string) => ['payroll', 'config', kind] as const,
   statutory: ['payroll', 'statutory'] as const,
   profiles: (q: string) => ['payroll', 'profiles', q] as const,
+  profile: (employee: string) => ['payroll', 'profile', employee] as const,
+  scales: ['payroll', 'pay-scales'] as const,
+  resolve: (p: object) => ['payroll', 'resolve', p] as const,
 };
 
 export function useRuns(params: { year?: string; status?: string; entity?: string }) {
@@ -197,4 +205,91 @@ export function useSaveConfig(kind: string) {
 
 export async function fetchRunFile(id: string, kind: FileKind): Promise<Blob> {
   return api.get<Blob>(`/admin/payroll/runs/${id}/files/${kind}`, { responseType: 'blob' });
+}
+
+/** Pay structures: what each level earns, globally or per department. */
+export function usePayScales(enabled = true) {
+  return useQuery({
+    queryKey: payrollKeys.scales,
+    enabled,
+    queryFn: () => api.get('/admin/payroll/pay-scales', { schema: payScaleList }),
+  });
+}
+
+export function useCreatePayScale(onDone?: () => void) {
+  return useAction<
+    { grade: string; department: string; currency: string; gross_minor: number },
+    unknown
+  >({
+    mutationFn: (v) =>
+      api.post('/admin/payroll/pay-scales', v, { idempotencyKey: newKey(), schema: payScaleResponse }),
+    invalidate: [payrollKeys.scales],
+    success: 'Pay structure added',
+    errorTitle: 'Could not add the pay structure',
+    silentError: true,
+    ...(onDone ? { onDone } : {}),
+  });
+}
+
+export function usePatchPayScale(id: string, onDone?: () => void) {
+  return useAction<{ gross_minor?: number; status?: 'active' | 'archived' }, unknown>({
+    mutationFn: (v) => api.patch(`/admin/payroll/pay-scales/${id}`, v, { schema: payScaleResponse }),
+    invalidate: [payrollKeys.scales],
+    success: 'Pay structure updated',
+    errorTitle: 'Could not update the pay structure',
+    silentError: true,
+    ...(onDone ? { onDone } : {}),
+  });
+}
+
+/** The pay structure that matches an employee, or one for a level and department chosen on a form. */
+export function useResolvedPay(
+  p: { employee_id?: string; entity_id?: string; grade_id?: string; department_id?: string },
+  enabled = true,
+) {
+  const query = Object.fromEntries(Object.entries(p).filter(([, v]) => Boolean(v)));
+  const ready = Boolean(query.employee_id) || Boolean(query.entity_id);
+  return useQuery({
+    queryKey: payrollKeys.resolve(query),
+    enabled: enabled && ready,
+    queryFn: () => api.get('/admin/payroll/pay-scales/resolve', { query, schema: resolveResponse }),
+  });
+}
+
+/** An employee's own pay profile (salary included): only for people who hold payroll:read. */
+export function useEmployeePay(employeeId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: payrollKeys.profile(employeeId),
+    enabled,
+    retry: false,
+    queryFn: async () => {
+      try {
+        return await api.get(`/admin/payroll/profiles/${employeeId}`, { schema: profileResponse });
+      } catch (e) {
+        if (isApiError(e) && e.status === 404) return null;
+        throw e;
+      }
+    },
+  });
+}
+
+export function useSetEmployeePay(employeeId: string, onDone?: () => void) {
+  const qc = useQueryClient();
+  return useAction<{ gross_minor?: number; apply_scale?: boolean }, unknown>({
+    mutationFn: (v) =>
+      api.put(`/admin/payroll/profiles/${employeeId}`, v, { idempotencyKey: newKey(), schema: profileResponse }),
+    invalidate: [payrollKeys.profile(employeeId), ['people']],
+    success: 'Pay saved',
+    errorTitle: 'Could not save pay',
+    silentError: true,
+    onDone: () => {
+      void qc.invalidateQueries({ queryKey: payrollKeys.all });
+      onDone?.();
+    },
+  });
+}
+
+/** Used right after an employee is created, when the id is not known to a hook yet. */
+export function putEmployeePay(employeeId: string, body: { gross_minor?: number; apply_scale?: boolean }) {
+  return api.put(`/admin/payroll/profiles/${employeeId}`, body, { idempotencyKey: newKey(), schema: profileResponse });
 }

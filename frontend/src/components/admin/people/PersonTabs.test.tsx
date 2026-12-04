@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderAdminA } from '@/features/people/testing';
+import { ADMIN_A_PERMS, renderAdminA } from '@/features/people/testing';
 import { adminCoreHandlers, resetAdminCoreMock } from '@/mocks/modules/admin-core';
 import { API } from '@/mocks/modules/ops-util';
 import { pickOption } from '@/test/combobox';
@@ -186,7 +186,6 @@ describe('Pay tab', () => {
     const user = userEvent.setup();
     const panel = await openTab(user, 'pay');
     expect(within(panel).queryByTestId('btn-reveal-salary')).toBeNull();
-    expect(within(panel).getByTestId('link-payroll')).toHaveAttribute('href', '/admin/payroll?employee=p-1');
     await user.click(within(panel).getByTestId('btn-edit-tax'));
     const d = await screen.findByTestId('dialog-tax-pension');
     await user.click(within(d).getByTestId('btn-submit'));
@@ -195,6 +194,48 @@ describe('Pay tab', () => {
     await user.click(within(d).getByTestId('btn-submit'));
     await screen.findByText('Tax and pension details saved');
     await waitFor(() => expect(within(panel).getByTestId('sensitive-pension_pin')).toHaveTextContent('****4567'));
+  });
+  it('sets pay from the pay structure for the level and department', async () => {
+    const user = userEvent.setup();
+    const panel = await openTab(user, 'pay', 'p-1', [...ADMIN_A_PERMS, 'payroll:run']);
+    expect(await within(panel).findByTestId('pay-none')).toBeInTheDocument();
+    await user.click(within(panel).getByTestId('btn-set-pay'));
+    const d = await screen.findByTestId('dialog-set-pay');
+    expect(await within(d).findByTestId('pay-suggestion')).toHaveTextContent('520,000');
+    await user.click(within(d).getByTestId('btn-use-structure'));
+    expect(within(d).getByTestId('field-gross_minor')).toHaveValue('520000');
+    await user.click(within(d).getByTestId('btn-submit'));
+    await screen.findByText('Pay saved');
+    expect(await within(panel).findByTestId('pay-gross')).toHaveTextContent('520,000');
+    expect(within(panel).getByTestId('pay-source')).toHaveTextContent('From pay structure');
+    expect(within(panel).queryByTestId('btn-apply-structure')).toBeNull();
+  });
+
+  it('keeps a typed amount as a hand set override and offers to apply the pay structure again', async () => {
+    const user = userEvent.setup();
+    const panel = await openTab(user, 'pay', 'p-2', [...ADMIN_A_PERMS, 'payroll:run']);
+    expect(await within(panel).findByTestId('pay-gross')).toHaveTextContent('610,000');
+    expect(within(panel).getByTestId('pay-source')).toHaveTextContent('Set by hand');
+    expect(within(panel).getByTestId('pay-differs')).toHaveTextContent('520,000');
+    await user.click(within(panel).getByTestId('btn-set-pay'));
+    const d = await screen.findByTestId('dialog-set-pay');
+    await user.clear(within(d).getByTestId('field-gross_minor'));
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('error-gross_minor')).toHaveTextContent(/gross pay for one month/);
+    await user.type(within(d).getByTestId('field-gross_minor'), '640,000');
+    await user.click(within(d).getByTestId('btn-submit'));
+    await screen.findByText('Pay saved');
+    expect(await within(panel).findByTestId('pay-gross')).toHaveTextContent('640,000');
+    expect(within(panel).getByTestId('pay-source')).toHaveTextContent('Set by hand');
+    await user.click(within(panel).getByTestId('btn-apply-structure'));
+    await waitFor(() => expect(within(panel).getByTestId('pay-gross')).toHaveTextContent('520,000'));
+    expect(within(panel).getByTestId('pay-source')).toHaveTextContent('From pay structure');
+  });
+
+  it('has no Pay tab for someone without payroll access', async () => {
+    renderAdminA(<PersonDetailView id="p-1" />, ['people:read', 'people:write']);
+    await screen.findByTestId('tab-overview');
+    expect(screen.queryByTestId('tab-pay')).toBeNull();
   });
 });
 
@@ -379,4 +420,5 @@ describe('empty states carry the add button', () => {
     await user.click(screen.getByTestId('tab-learning'));
     expect(await screen.findByTestId('btn-assign-course-empty')).toBeInTheDocument();
   });
+
 });

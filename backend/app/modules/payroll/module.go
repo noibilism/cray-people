@@ -19,7 +19,10 @@ var migrationsFS embed.FS
 type Module struct{}
 
 // New returns the module.
-func New() *Module { return &Module{} }
+func New() *Module {
+	subscribePayOnHire()
+	return &Module{}
+}
 
 // Name is the module key (selects the migration number range).
 func (*Module) Name() string { return "payroll" }
@@ -59,6 +62,8 @@ func (*Module) Register(r route.Router) {
 	rd.Get("/payroll/files/{file_id}/download", DownloadFile)
 	rd.Get("/payroll/pay-groups", ListPayGroups)
 	rd.Get("/payroll/structures", ListStructures)
+	rd.Get("/payroll/pay-scales", ListPayScales)
+	rd.Get("/payroll/pay-scales/resolve", ResolvePayScale)
 	rd.Get("/payroll/bonuses", ListBonuses)
 	rd.Get("/payroll/deductions", ListDeductions)
 	rd.Get("/payroll/loans", ListLoans)
@@ -80,6 +85,8 @@ func (*Module) Register(r route.Router) {
 	run.Delete("/payroll/runs/{id}/inputs/{input_id}", RemoveRunInput)
 	run.Post("/payroll/pay-groups", CreatePayGroup)
 	run.Patch("/payroll/pay-groups/{id}", PatchPayGroup)
+	run.Post("/payroll/pay-scales", CreatePayScale)
+	run.Patch("/payroll/pay-scales/{id}", PatchPayScale)
 	run.Post("/payroll/structures", CreateStructure)
 	run.Patch("/payroll/structures/{id}", PatchStructure)
 	run.Post("/payroll/bonuses", CreateBonus)

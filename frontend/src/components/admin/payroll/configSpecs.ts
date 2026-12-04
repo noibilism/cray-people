@@ -47,10 +47,10 @@ export const CONFIG_SPECS: ConfigSpec[] = [
   {
     tab: 'pay-groups',
     kind: 'pay-groups',
-    title: 'Pay groups',
-    description: 'Who is paid together, how often and on which day.',
-    noun: 'pay group',
-    addLabel: 'Add pay group',
+    title: 'Pay schedules',
+    description: 'How often and on which day each entity pays. One is created for every entity, so most companies never change it.',
+    noun: 'pay schedule',
+    addLabel: 'Add pay schedule',
     fields: [
       { name: 'name', label: 'Name', type: 'text', required: true },
       {
@@ -77,10 +77,10 @@ export const CONFIG_SPECS: ConfigSpec[] = [
   {
     tab: 'structures',
     kind: 'structures',
-    title: 'Salary structures',
-    description: 'How a gross salary splits into basic pay and allowances.',
-    noun: 'structure',
-    addLabel: 'Add structure',
+    title: 'Pay splits',
+    description: 'How gross pay divides into basic pay and allowances. A pay structure can use one.',
+    noun: 'pay split',
+    addLabel: 'Add pay split',
     fields: [
       { name: 'name', label: 'Name', type: 'text', required: true },
       { name: 'description', label: 'Description', type: 'text' },

@@ -27,11 +27,13 @@ import {
   useRemoveEmergencyContact,
   useSetLoginStatus,
 } from '@/features/people/hooks';
+import { useEmployeePay, useResolvedPay, useSetEmployeePay } from '@/features/admin-payroll/hooks';
 import type { PersonDetail } from '@/features/people/schemas';
 import { Can, useSession } from '@/lib/auth/context';
 import { errorMessage, isApiError } from '@/lib/errors';
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 import { ConfirmDialog } from './form';
+import { SetPayDialog } from './PayDialogs';
 import {
   AdjustLeaveDialog,
   AssignCourseDialog,
@@ -349,6 +351,92 @@ export function JobTab({ p, onPromote, onTransfer }: { p: PersonDetail; onPromot
   );
 }
 
+/**
+ * Pay of one employee: the gross amount, where it came from (a pay structure or typed in), and the buttons to set
+ * it or fill it from the pay structure for their level and department. Needs payroll access.
+ */
+function PayPanel({ p, currency }: { p: PersonDetail; currency: string }) {
+  const { can, canAny } = useSession();
+  const canRead = canAny(['payroll:run', 'payroll:read']);
+  const canSet = can('payroll:run');
+  const [open, setOpen] = useState(false);
+  const profile = useEmployeePay(p.id, canRead);
+  const resolved = useResolvedPay({ employee_id: p.id }, canRead);
+  const apply = useSetEmployeePay(p.id);
+  const pf = profile.data ?? null;
+  const cur = pf?.currency || currency;
+  const suggested = resolved.data?.found ? (resolved.data.gross_minor ?? null) : null;
+  const differs = pf !== null && suggested !== null && pf.gross_minor !== suggested;
+  const fromStructure = pf?.pay_source === 'scale';
+  return (
+    <Panel
+      title="Pay"
+      description="Gross pay per month. Visible to people with payroll access; every change is logged."
+      actions={
+        canSet ? (
+          <div className="flex flex-wrap gap-2">
+            {suggested !== null && (pf === null || differs) ? (
+              <Act icon="check" variant="outline" testId="btn-apply-structure" onClick={() => apply.mutate({ apply_scale: true })}>
+                {pf === null ? 'Use pay structure' : 'Apply pay structure'}
+              </Act>
+            ) : null}
+            <Act icon={pf === null ? 'plus' : 'edit'} variant={pf === null ? 'primary' : 'outline'} testId="btn-set-pay" onClick={() => setOpen(true)}>
+              {pf === null ? 'Set pay' : 'Edit pay'}
+            </Act>
+          </div>
+        ) : null
+      }
+    >
+      {!canRead ? (
+        <p className="text-sm text-muted">Pay needs payroll access.</p>
+      ) : profile.isLoading ? (
+        <p className="text-sm text-muted">Loading pay...</p>
+      ) : (
+        <>
+          <Dl
+            rows={[
+              [
+                'Gross pay per month',
+                pf ? (
+                  <span key="g" data-testid="pay-gross" className="font-mono font-bold">
+                    {formatMoney(pf.gross_minor ?? 0, cur)}
+                  </span>
+                ) : (
+                  <span key="g" data-testid="pay-none">Not set yet</span>
+                ),
+              ],
+              [
+                'Source',
+                pf ? (
+                  <Chip key="s" kind={fromStructure ? 'good' : 'neutral'} data-testid="pay-source">
+                    {fromStructure ? 'From pay structure' : 'Set by hand'}
+                  </Chip>
+                ) : (
+                  '-'
+                ),
+              ],
+              ['Pay schedule', [p.pay?.pay_group, p.pay?.pay_frequency].filter(Boolean).join(', ') || 'Set up automatically'],
+            ]}
+          />
+          {differs ? (
+            <p className="mt-3 text-[13px] text-muted" data-testid="pay-differs">
+              The pay structure for this level and department is {formatMoney(suggested ?? 0, cur)}.
+            </p>
+          ) : null}
+          {pf === null && suggested === null ? (
+            <p className="mt-3 text-[13px] text-muted" data-testid="pay-hint">
+              {resolved.data?.reason === 'no_level'
+                ? 'Set a level on the Job tab to fill pay from a pay structure, or enter it by hand.'
+                : 'No pay structure matches this level and department. Enter the pay by hand or add a pay structure under Payroll.'}
+            </p>
+          ) : null}
+        </>
+      )}
+      <SetPayDialog employeeId={p.id} currency={cur} profile={pf} suggestion={resolved.data} open={open} onClose={() => setOpen(false)} />
+    </Panel>
+  );
+}
+
 export function PayTab({
   p,
   revealed,
@@ -359,12 +447,9 @@ export function PayTab({
   onReveal: (f: string, label: string) => void;
 }) {
   const canWrite = usePerm('people:write');
-  const { canAny } = useSession();
   const [dlg, setDlg] = useState<'bank' | 'tax' | null>(null);
   const pay = p.pay;
   const cur = pay?.currency ?? 'NGN';
-  const payrollHref = pay?.payroll_link ?? `/admin/payroll?employee=${p.id}`;
-  const canPayroll = canAny(['payroll:run', 'payroll:read']);
   const hasBank = Boolean(pay?.bank_name);
   const hold = pay?.bank_on_hold === true;
   if (!pay)
@@ -372,8 +457,7 @@ export function PayTab({
       <EmptyState
         icon="lock"
         title="No pay record"
-        description="Pay details appear once a salary is set up in Payroll."
-        action={canPayroll ? <ButtonLink href={payrollHref} icon="external" data-testid="link-payroll">Set up in Payroll</ButtonLink> : undefined}
+        description="Pay and bank details need payroll access."
       />
     );
   return (
@@ -461,35 +545,7 @@ export function PayTab({
         />
       </Panel>
 
-      <Panel
-        title="Salary and pay group"
-        description="Salary is held in Payroll and is never shown on this page."
-        actions={
-          canPayroll ? (
-            <ButtonLink href={payrollHref} variant="outline" icon="external" className="min-h-11" data-testid="link-payroll">
-              Set up in Payroll
-            </ButtonLink>
-          ) : null
-        }
-      >
-        <Dl
-          rows={[
-            [
-              'Base salary',
-              revealed.salary ? (
-                <span data-testid="sensitive-salary" key="s">{revealed.salary}</span>
-              ) : pay.base_salary != null ? (
-                <span data-testid="sensitive-salary" key="s">{formatMoney(pay.base_salary, cur)}</span>
-              ) : (
-                <span key="s" data-testid="salary-in-payroll">Held in Payroll</span>
-              ),
-            ],
-            ['Pay group', pay.pay_group ?? 'Set in Payroll'],
-            ['Frequency', pay.pay_frequency],
-          ]}
-        />
-        {canPayroll ? null : <p className="mt-3 text-xs text-muted">Setting up salary needs payroll access.</p>}
-      </Panel>
+      <PayPanel p={p} currency={cur} />
 
       <Panel title="Bank history" description="Earlier accounts are kept. Numbers are always masked.">
         {pay.bank_history.length === 0 ? (

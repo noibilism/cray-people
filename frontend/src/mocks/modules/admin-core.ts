@@ -1,3 +1,4 @@
+import { payScaleHandlers, resetPayScaleMock } from './pay-scales';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { departmentHandlers, mockDepartmentLabel, mockDepartmentSubtree, resetDepartmentsMock } from './departments';
 import { API, mockErr, mockId, mockPage } from './ops-util';
@@ -53,6 +54,7 @@ let tenant: Record<string, unknown> = {};
 
 export function resetAdminCoreMock() {
   resetDepartmentsMock();
+  resetPayScaleMock();
   const mk = (i: number, f: string, l: string, e: (typeof ENTITIES)[number], status = 'active'): P => ({
     id: `p-${i}`,
     employee_no: `CRY-${String(100 + i).padStart(4, '0')}`,
@@ -208,6 +210,7 @@ const body = async (req: Request) => (await req.json().catch(() => ({}))) as Rec
 
 export const adminCoreHandlers: HttpHandler[] = [
   ...departmentHandlers,
+  ...payScaleHandlers,
   http.get(`${API}/admin/dashboard`, ({ request }) => HttpResponse.json({ data: dashboard(new URL(request.url).searchParams.get('entity'), Number(new URL(request.url).searchParams.get('dept_level') ?? 1)) })),
   http.get(`${API}/admin/entities`, () => mockPage(refs.entities ?? [])),
   http.post(`${API}/admin/entities`, async ({ request }) => {

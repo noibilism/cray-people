@@ -333,6 +333,43 @@ export const profileSchema = z.object({
   bank_effective_from: s,
   pending_bank: exAccountSchema.nullish(),
   status: s,
+  gross_minor: n,
+  pay_source: s,
+  scale_id: s,
 });
 export type PayProfile = z.infer<typeof profileSchema>;
+export const profileResponse = oneOf(profileSchema);
+
+/** What a level earns: everywhere (department null) or in one department and the ones below it. */
+export const payScaleSchema = z.object({
+  id: z.string(),
+  grade_id: z.string(),
+  grade_code: s,
+  grade_name: s,
+  grade_level: n,
+  department_id: s,
+  department_name: s,
+  scope: s,
+  currency: z.string(),
+  gross_minor: z.number(),
+  structure: s,
+  structure_name: s,
+  status: s,
+});
+export type PayScale = z.infer<typeof payScaleSchema>;
+export const payScaleResponse = oneOf(payScaleSchema);
+export const payScaleList = z.union([
+  z.object({ data: z.array(payScaleSchema) }).transform((x) => x.data),
+  z.array(payScaleSchema),
+]);
+
+export const resolveSchema = z.object({
+  found: z.boolean(),
+  reason: s,
+  currency: s,
+  gross_minor: n,
+  scale: payScaleSchema.nullish(),
+});
+export type ResolvedPay = z.infer<typeof resolveSchema>;
+export const resolveResponse = oneOf(resolveSchema);
 export const profileList = listOf(profileSchema);

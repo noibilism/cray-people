@@ -195,6 +195,9 @@ func seedPayroll(ctx context.Context, tx core.DBTX, sc core.SeedCtx) error {
 	if err := seedProfiles(ctx, tx, tenant, byCode, structs, emps); err != nil {
 		return err
 	}
+	if err := seedPayScales(ctx, tx, tenant, ents, structs); err != nil {
+		return err
+	}
 	if err := seedCatalogue(ctx, tx, tenant, byCode, emps, maker); err != nil {
 		return err
 	}
@@ -502,4 +505,60 @@ func orderOffsets(n int) []int64 {
 		o[i] = int64(i)
 	}
 	return o
+}
+
+// seedPayScales adds a global pay structure for every level and entity currency (the middle of the demo range), and a
+// department specific one for the Finance department so the department override can be seen.
+func seedPayScales(ctx context.Context, tx core.DBTX, tenant uuid.UUID, ents []*seedEntity, structs map[string]uuid.UUID) error {
+	var finance *uuid.UUID
+	{
+		var id uuid.UUID
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM departments WHERE tenant_id=$1 AND active AND (code ILIKE 'FIN%' OR name ILIKE 'Finance%') ORDER BY parent_id NULLS FIRST, code LIMIT 1`, tenant).Scan(&id); err == nil {
+			finance = &id
+		}
+	}
+	grows, err := tx.QueryContext(ctx, `SELECT id, code FROM grades WHERE tenant_id=$1 AND active ORDER BY level, code`, tenant)
+	if err != nil {
+		return err
+	}
+	type g struct {
+		id   uuid.UUID
+		code string
+	}
+	var grades []g
+	for grows.Next() {
+		var x g
+		if err := grows.Scan(&x.id, &x.code); err != nil {
+			grows.Close()
+			return err
+		}
+		grades = append(grades, x)
+	}
+	grows.Close()
+	seen := map[string]bool{}
+	for _, en := range ents {
+		if seen[en.currency] {
+			continue
+		}
+		seen[en.currency] = true
+		for _, gr := range grades {
+			lo, hi, step := grossRange(en.currency, gr.code)
+			mid := (lo + hi) / 2 / step * step
+			sname := "Standard"
+			if gr.code == "G6" || gr.code == "G7" || gr.code == "G8" {
+				sname = "Executive"
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_pay_scales (tenant_id, grade_id, department_id, currency, gross_minor, structure_id) VALUES ($1,$2,NULL,$3,$4,$5)
+				ON CONFLICT DO NOTHING`, tenant, gr.id, en.currency, mid*100, structs[sname]); err != nil {
+				return err
+			}
+			if finance != nil && (gr.code == "G3" || gr.code == "G4" || gr.code == "G5") {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_pay_scales (tenant_id, grade_id, department_id, currency, gross_minor, structure_id) VALUES ($1,$2,$3,$4,$5,$6)
+					ON CONFLICT DO NOTHING`, tenant, gr.id, finance, en.currency, (mid+mid/10)/step*step*100, structs[sname]); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
