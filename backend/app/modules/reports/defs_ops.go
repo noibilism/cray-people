@@ -47,7 +47,7 @@ func init() {
 	register(&Report{
 		Key: "leave-balances", Title: "Leave balances", Category: "Time off", Module: "timeoff", Perm: "timeoff:manage",
 		Description: "Each person's entitlement, days taken and remaining balance per leave type. The annual leave liability needs payroll access.",
-		Params: []Param{{Key: "year", Label: "Year", Type: pYear, Default: "this_year"}, parEntity, parDepartment,
+		Params: []Param{{Key: "year", Label: "Year", Type: pYear, Default: "this_year"}, parEntity, parDepartment, parInclDesc,
 			{Key: "type", Label: "Leave type code", Type: pString}},
 		Cols: []Column{
 			{Key: "employee_number", Label: "Employee no.", Type: tText}, {Key: "employee", Label: "Employee", Type: tText}, {Key: "entity", Label: "Entity", Type: tText},
@@ -66,23 +66,23 @@ func init() {
 				typ = ` AND lower(lt.code) = lower(` + q.arg(q.str("type")) + `)`
 			}
 			return `WITH ` + strings.ReplaceAll(leaveBalanceCTE, "%YEAR%", y) + `, ` + rateCTE(q) + `
-			SELECT e.employee_number, ` + empName + ` AS employee, en.name AS entity, coalesce(d.name, 'No department') AS department, lt.name AS leave_type,
+			SELECT e.employee_number, ` + empName + ` AS employee, en.name AS entity, coalesce(dp.path, 'No department') AS department, lt.name AS leave_type,
 				` + y + ` AS year, b.accrued, b.carried_over, b.adjustments, b.taken, b.lapsed, b.balance, e.pay_currency::text AS currency,
 				CASE WHEN lt.code = 'annual' AND r.currency = e.pay_currency THEN round(greatest(b.balance, 0) * r.basic_minor / ` + workingDaysPerMonth + `)::bigint END AS liability
 			FROM bal b
 			JOIN employees e ON e.tenant_id = $1 AND e.id = b.employee_id
 			JOIN leave_types lt ON lt.tenant_id = $1 AND lt.id = b.leave_type_id
 			JOIN entities en ON en.tenant_id = e.tenant_id AND en.id = e.entity_id
-			LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
+			LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
 			LEFT JOIN rate r ON r.employee_id = e.id
-			WHERE ` + liveEmp + ` AND ` + q.entityScope("e.entity_id") + q.eq("e.entity_id", "entity") + q.eq("e.department_id", "department") + typ
+			WHERE ` + liveEmp + ` AND ` + q.entityScope("e.entity_id") + q.eq("e.entity_id", "entity") + q.dept("e.department_id") + typ
 		},
 	})
 
 	register(&Report{
 		Key: "leave-liability", Title: "Annual leave liability", Category: "Time off", Module: "timeoff", Perm: "timeoff:manage",
 		Description: "Unused annual leave days by department or entity. The money value (days x daily basic pay) is shown only with payroll access.",
-		Params: []Param{{Key: "year", Label: "Year", Type: pYear, Default: "this_year"}, parEntity,
+		Params: []Param{{Key: "year", Label: "Year", Type: pYear, Default: "this_year"}, parEntity, parDepartment, parInclDesc, parDeptLevel,
 			{Key: "by", Label: "Group by", Type: pEnum, Enum: []string{"department", "entity"}, Default: "department"}},
 		Cols: []Column{
 			{Key: "group_label", Label: "Group", Type: tText}, {Key: "currency", Label: "Pay currency", Type: tText},
@@ -92,7 +92,7 @@ func init() {
 		Sort: "-days", Tie: []string{"group_label", "currency"},
 		Build: func(q *qb) string {
 			y := yearArg(q)
-			label := `coalesce(d.name, 'No department')`
+			label := q.deptLabel("dp")
 			if q.str("by") == "entity" {
 				label = `en.name`
 			}
@@ -104,9 +104,9 @@ func init() {
 			JOIN employees e ON e.tenant_id = $1 AND e.id = b.employee_id
 			JOIN leave_types lt ON lt.tenant_id = $1 AND lt.id = b.leave_type_id AND lt.code = 'annual'
 			JOIN entities en ON en.tenant_id = e.tenant_id AND en.id = e.entity_id
-			LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
+			LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
 			LEFT JOIN rate r ON r.employee_id = e.id
-			WHERE ` + liveEmp + ` AND ` + q.entityScope("e.entity_id") + q.eq("e.entity_id", "entity") + `
+			WHERE ` + liveEmp + ` AND ` + q.entityScope("e.entity_id") + q.eq("e.entity_id", "entity") + q.dept("e.department_id") + `
 			GROUP BY 1, 2`
 		},
 	})
@@ -114,7 +114,7 @@ func init() {
 	register(&Report{
 		Key: "absence-by-department", Title: "Absence by department", Category: "Time off", Module: "timeoff", Perm: "timeoff:manage",
 		Description: "Approved leave taken in the period by department and leave type, with days per head.",
-		Params:      []Param{parFrom("-90d"), parTo("today"), parEntity, parDepartment, {Key: "type", Label: "Leave type code", Type: pString}},
+		Params:      []Param{parFrom("-90d"), parTo("today"), parEntity, parDepartment, parInclDesc, parDeptLevel, {Key: "type", Label: "Leave type code", Type: pString}},
 		Cols: []Column{
 			{Key: "entity", Label: "Entity", Type: tText}, {Key: "department", Label: "Department", Type: tText}, {Key: "leave_type", Label: "Leave type", Type: tText},
 			{Key: "requests", Label: "Requests", Type: tInt, Sum: true}, {Key: "people", Label: "People", Type: tInt}, {Key: "days_taken", Label: "Days taken", Type: tNumber},
@@ -127,10 +127,13 @@ func init() {
 			if q.has("type") {
 				typ = ` AND lower(lt.code) = lower(` + q.arg(q.str("type")) + `)`
 			}
+			lbl := q.deptLabel("dp")
 			return `WITH hc AS (
-				SELECT e.entity_id, e.department_id, count(*)::int AS n FROM employees e WHERE e.tenant_id = $1 AND ` + liveEmp + ` GROUP BY 1, 2
+				SELECT e.entity_id, ` + lbl + ` AS dlabel, count(*)::int AS n FROM employees e
+				LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
+				WHERE e.tenant_id = $1 AND ` + liveEmp + ` GROUP BY 1, 2
 			)
-			SELECT en.name AS entity, coalesce(d.name, 'No department') AS department, lt.name AS leave_type, count(*)::int AS requests,
+			SELECT en.name AS entity, ` + lbl + ` AS department, lt.name AS leave_type, count(*)::int AS requests,
 				count(DISTINCT r.employee_id)::int AS people, round(sum(r.days)::numeric, 1) AS days_taken, round(avg(r.days)::numeric, 1) AS avg_days,
 				coalesce(max(hc.n), 0)::int AS headcount,
 				CASE WHEN max(hc.n) > 0 THEN round((sum(r.days) / max(hc.n))::numeric, 2) END AS days_per_head
@@ -138,11 +141,11 @@ func init() {
 			JOIN employees e ON e.tenant_id = r.tenant_id AND e.id = r.employee_id
 			JOIN leave_types lt ON lt.tenant_id = r.tenant_id AND lt.id = r.leave_type_id
 			JOIN entities en ON en.tenant_id = r.tenant_id AND en.id = r.entity_id
-			LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
-			LEFT JOIN hc ON hc.entity_id = e.entity_id AND hc.department_id IS NOT DISTINCT FROM e.department_id
+			LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
+			LEFT JOIN hc ON hc.entity_id = e.entity_id AND hc.dlabel = ` + lbl + `
 			WHERE r.tenant_id = $1 AND r.status = 'approved' AND ` + q.entityScope("r.entity_id") + q.dateRange("r.start_date", "from", "to") +
-				q.eq("r.entity_id", "entity") + q.eq("e.department_id", "department") + typ + `
-			GROUP BY en.name, d.name, lt.name`
+				q.eq("r.entity_id", "entity") + q.dept("e.department_id") + typ + `
+			GROUP BY en.name, ` + lbl + `, lt.name`
 		},
 	})
 
@@ -186,7 +189,7 @@ func init() {
 	register(&Report{
 		Key: "recruitment-funnel", Title: "Recruitment funnel", Category: "Recruitment", Module: "recruitment", Perm: "recruit:read",
 		Description: "How many applications reached each stage (cumulative), by vacancy, department or month of application.",
-		Params: []Param{parFrom("-12m"), parTo("today"), parEntity,
+		Params: []Param{parFrom("-12m"), parTo("today"), parEntity, parDepartment, parInclDesc, parDeptLevel,
 			{Key: "by", Label: "Group by", Type: pEnum, Enum: []string{"vacancy", "department", "month"}, Default: "vacancy"},
 			{Key: "status", Label: "Vacancy status", Type: pEnum, Enum: []string{"draft", "open", "closed", "filled"}}},
 		Cols: []Column{
@@ -196,7 +199,7 @@ func init() {
 		},
 		Sort: "-applied", Tie: []string{"group_label"},
 		Build: func(q *qb) string {
-			label := map[string]string{"vacancy": `v.title`, "department": `coalesce(nullif(v.department, ''), 'No department')`, "month": `to_char(a.applied_at, 'YYYY-MM')`}[q.str("by")]
+			label := map[string]string{"vacancy": `v.title`, "department": q.vacancyDeptLabel(), "month": `to_char(a.applied_at, 'YYYY-MM')`}[q.str("by")]
 			return `WITH reach AS (
 				SELECT h.application_id, max(st.position) AS maxpos FROM application_stage_history h
 				JOIN recruitment_stages st ON st.tenant_id = h.tenant_id AND st.key = h.to_stage AND st.kind <> 'rejected'
@@ -213,8 +216,9 @@ func init() {
 				round(count(*) FILTER (WHERE a.stage_key = 'hired' OR a.hired_at IS NOT NULL) * 100.0 / count(*), 1) AS conversion_pct
 			FROM applications a
 			JOIN vacancies v ON v.tenant_id = a.tenant_id AND v.id = a.vacancy_id
+			LEFT JOIN department_paths vdp ON vdp.tenant_id = v.tenant_id AND vdp.id = v.department_id
 			LEFT JOIN reach r ON r.application_id = a.id
-			WHERE a.tenant_id = $1 AND ` + q.entityScope("v.entity_id") + q.dateRange("a.applied_at", "from", "to") + q.eq("v.entity_id", "entity") + q.eq("v.status", "status") + `
+			WHERE a.tenant_id = $1 AND ` + q.entityScope("v.entity_id") + q.dateRange("a.applied_at", "from", "to") + q.eq("v.entity_id", "entity") + q.dept("v.department_id") + q.eq("v.status", "status") + `
 			GROUP BY 1`
 		},
 	})
@@ -222,7 +226,7 @@ func init() {
 	register(&Report{
 		Key: "time-to-hire", Title: "Time to hire", Category: "Recruitment", Module: "recruitment", Perm: "recruit:read",
 		Description: "Days from application to hire, for each hire or averaged by month or department.",
-		Params: []Param{parFrom("-12m"), parTo("today"), parEntity,
+		Params: []Param{parFrom("-12m"), parTo("today"), parEntity, parDepartment, parInclDesc, parDeptLevel,
 			{Key: "by", Label: "Group by", Type: pEnum, Enum: []string{"hire", "month", "department"}, Default: "month"}},
 		Cols: []Column{
 			{Key: "group_label", Label: "Group", Type: tText}, {Key: "hires", Label: "Hires", Type: tInt, Sum: true}, {Key: "avg_days", Label: "Average days", Type: tNumber},
@@ -230,7 +234,7 @@ func init() {
 		},
 		Sort: "group_label", Tie: []string{"group_label"},
 		Build: func(q *qb) string {
-			label := map[string]string{"month": `to_char(a.hired_at, 'YYYY-MM')`, "department": `coalesce(nullif(v.department, ''), 'No department')`,
+			label := map[string]string{"month": `to_char(a.hired_at, 'YYYY-MM')`, "department": q.vacancyDeptLabel(),
 				"hire": `c.first_name || ' ' || c.last_name || ' (' || v.title || ')'`}[q.str("by")]
 			return `SELECT ` + label + ` AS group_label, count(*)::int AS hires,
 				round(avg(extract(epoch FROM a.hired_at - a.applied_at) / 86400)::numeric, 1) AS avg_days,
@@ -239,8 +243,9 @@ func init() {
 				round(max(extract(epoch FROM a.hired_at - a.applied_at) / 86400)::numeric, 1) AS slowest_days
 			FROM applications a
 			JOIN vacancies v ON v.tenant_id = a.tenant_id AND v.id = a.vacancy_id
+			LEFT JOIN department_paths vdp ON vdp.tenant_id = v.tenant_id AND vdp.id = v.department_id
 			JOIN candidates c ON c.tenant_id = a.tenant_id AND c.id = a.candidate_id
-			WHERE a.tenant_id = $1 AND a.hired_at IS NOT NULL AND ` + q.entityScope("v.entity_id") + q.dateRange("a.hired_at", "from", "to") + q.eq("v.entity_id", "entity") + `
+			WHERE a.tenant_id = $1 AND a.hired_at IS NOT NULL AND ` + q.entityScope("v.entity_id") + q.dateRange("a.hired_at", "from", "to") + q.eq("v.entity_id", "entity") + q.dept("v.department_id") + `
 			GROUP BY 1`
 		},
 	})
@@ -249,7 +254,7 @@ func init() {
 	register(&Report{
 		Key: "training-compliance", Title: "Mandatory training compliance", Category: "Learning", Module: "learning", Perm: "learning:manage",
 		Description: "Assigned, compliant and overdue mandatory training by department and course. Compliant means completed and not expired.",
-		Params:      []Param{parEntity, parDepartment, {Key: "course", Label: "Course", Type: pUUID, Ref: "course"}},
+		Params:      []Param{parEntity, parDepartment, parInclDesc, parDeptLevel, {Key: "course", Label: "Course", Type: pUUID, Ref: "course"}},
 		Cols: []Column{
 			{Key: "department", Label: "Department", Type: tText}, {Key: "course", Label: "Course", Type: tText}, {Key: "assigned", Label: "Assigned", Type: tInt, Sum: true},
 			{Key: "compliant", Label: "Compliant", Type: tInt, Sum: true}, {Key: "overdue", Label: "Overdue", Type: tInt, Sum: true},
@@ -257,7 +262,7 @@ func init() {
 		},
 		Sort: "compliance_pct", Tie: []string{"department", "course"},
 		Build: func(q *qb) string {
-			return `SELECT coalesce(d.name, 'No department') AS department, c.title AS course, count(*)::int AS assigned,
+			return `SELECT ` + q.deptLabel("dp") + ` AS department, c.title AS course, count(*)::int AS assigned,
 				count(*) FILTER (WHERE ` + validCompletion + `)::int AS compliant,
 				count(*) FILTER (WHERE NOT ` + validCompletion + ` AND x.due_date < ` + q.arg(q.today) + `::date)::int AS overdue,
 				count(*) FILTER (WHERE x.status = 'completed' AND x.expires_at > now() AND x.expires_at < now() + interval '30 days')::int AS expiring_30d,
@@ -265,9 +270,9 @@ func init() {
 			FROM learn_enrolments x
 			JOIN learn_courses c ON c.tenant_id = x.tenant_id AND c.id = x.course_id
 			JOIN employees e ON e.tenant_id = x.tenant_id AND e.id = x.employee_id
-			LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
+			LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
 			WHERE x.tenant_id = $1 AND x.mandatory AND c.status = 'published' AND e.status IN ('active', 'on_leave', 'notice') AND ` + q.entityScope("e.entity_id") +
-				q.eq("e.entity_id", "entity") + q.eq("e.department_id", "department") + q.eq("x.course_id", "course") + `
+				q.eq("e.entity_id", "entity") + q.dept("e.department_id") + q.eq("x.course_id", "course") + `
 			GROUP BY 1, 2`
 		},
 	})
@@ -276,7 +281,7 @@ func init() {
 	register(&Report{
 		Key: "performance-completion", Title: "Performance cycle completion", Category: "Performance", Module: "performance", Perm: "performance:manage",
 		Description: "How far each department is through a review cycle: self reviews, manager reviews, calibration and final ratings.",
-		Params:      []Param{{Key: "cycle", Label: "Cycle", Type: pUUID, Ref: "cycle"}, parEntity, parDepartment},
+		Params:      []Param{{Key: "cycle", Label: "Cycle", Type: pUUID, Ref: "cycle"}, parEntity, parDepartment, parInclDesc, parDeptLevel},
 		Cols: []Column{
 			{Key: "cycle", Label: "Cycle", Type: tText}, {Key: "department", Label: "Department", Type: tText}, {Key: "participants", Label: "Participants", Type: tInt, Sum: true},
 			{Key: "self_done", Label: "Self review done", Type: tInt, Sum: true}, {Key: "manager_done", Label: "Manager review done", Type: tInt, Sum: true},
@@ -291,7 +296,8 @@ func init() {
 			} else {
 				cyc = ` AND rv.cycle_id = (SELECT id FROM perf_cycles WHERE tenant_id = $1 ORDER BY start_date DESC LIMIT 1)`
 			}
-			return `SELECT pc.name AS cycle, coalesce(d.name, 'No department') AS department, count(*)::int AS participants,
+			lbl := q.deptLabel("dp")
+			return `SELECT pc.name AS cycle, ` + lbl + ` AS department, count(*)::int AS participants,
 				count(*) FILTER (WHERE rv.self_submitted_at IS NOT NULL)::int AS self_done,
 				count(*) FILTER (WHERE rv.mgr_submitted_at IS NOT NULL)::int AS manager_done,
 				count(*) FILTER (WHERE rv.calibrated_at IS NOT NULL OR rv.status IN ('calibrated', 'completed'))::int AS calibrated,
@@ -300,9 +306,9 @@ func init() {
 				round(avg(rv.final_rating)::numeric, 2) AS avg_rating
 			FROM perf_reviews rv
 			JOIN perf_cycles pc ON pc.tenant_id = rv.tenant_id AND pc.id = rv.cycle_id
-			LEFT JOIN departments d ON d.tenant_id = rv.tenant_id AND d.id = rv.department_id
-			WHERE rv.tenant_id = $1 AND ` + q.entityScope("rv.entity_id") + cyc + q.eq("rv.entity_id", "entity") + q.eq("rv.department_id", "department") + `
-			GROUP BY pc.id, pc.name, d.name`
+			LEFT JOIN department_paths dp ON dp.tenant_id = rv.tenant_id AND dp.id = rv.department_id
+			WHERE rv.tenant_id = $1 AND ` + q.entityScope("rv.entity_id") + cyc + q.eq("rv.entity_id", "entity") + q.dept("rv.department_id") + `
+			GROUP BY pc.id, pc.name, ` + lbl
 		},
 	})
 
@@ -377,12 +383,12 @@ func init() {
 		Sort: "-days_overdue", Tie: []string{"employee_number", "asset_tag"},
 		Build: func(q *qb) string {
 			today := q.arg(q.today) + "::date"
-			return `SELECT e.employee_number, ` + empName + ` AS employee, en.name AS entity, coalesce(d.name, 'No department') AS department, e.end_date AS left_on,
+			return `SELECT e.employee_number, ` + empName + ` AS employee, en.name AS entity, coalesce(dp.path, 'No department') AS department, e.end_date AS left_on,
 				greatest(` + today + ` - e.end_date, 0) AS days_overdue, a.asset_tag, a.type, a.model, rc.status AS recovery_case
 			FROM assets a
 			JOIN employees e ON e.tenant_id = a.tenant_id AND e.id = a.assigned_employee_id
 			JOIN entities en ON en.tenant_id = e.tenant_id AND en.id = e.entity_id
-			LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
+			LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
 			LEFT JOIN asset_recovery_cases rc ON rc.tenant_id = e.tenant_id AND rc.employee_id = e.id AND rc.status = 'open'
 			WHERE a.tenant_id = $1 AND a.status = 'assigned' AND e.end_date IS NOT NULL AND e.end_date <= ` + today + ` AND e.status IN ('terminated', 'notice') AND ` +
 				q.entityScope("a.entity_id") + q.eq("a.entity_id", "entity")
@@ -436,7 +442,7 @@ func init() {
 				WHERE p.tenant_id = $1 AND p.status = 'published' AND p.requires_acknowledgement AND ` + q.entityScope("e.entity_id") + q.eq("e.entity_id", "entity") + `
 					AND (NOT EXISTS (SELECT 1 FROM policy_audience a WHERE a.tenant_id = p.tenant_id AND a.policy_id = p.id)
 						OR EXISTS (SELECT 1 FROM policy_audience a WHERE a.tenant_id = p.tenant_id AND a.policy_id = p.id
-							AND (a.entity_id IS NULL OR a.entity_id = e.entity_id) AND (a.department_id IS NULL OR a.department_id = e.department_id)))
+							AND (a.entity_id IS NULL OR a.entity_id = e.entity_id) AND (a.department_id IS NULL OR a.department_id IN (SELECT department_ancestors(e.department_id)))))
 			)
 			SELECT p.title AS policy, p.category, p.owner, p.current_version AS version, p.published_at::date AS published_at,
 				(p.published_at::date + p.ack_due_days) AS due_date, count(aud.employee_id)::int AS audience,

@@ -138,6 +138,11 @@ function applyOverrides(routes: RouteDef[]): RouteDef[] {
       out.push({ ...r, guard: { kind: 'anyadmin' } });
       continue;
     }
+    // Department hierarchy reads (tree, one department) are readable by every admin like the list; writes need `settings`.
+    if (r.method === 'GET' && /^\/admin\/departments\/(tree|\{id\})$/.test(r.path)) {
+      out.push({ ...r, guard: { kind: 'anyadmin' } });
+      continue;
+    }
     // Creating or changing payroll configuration needs payroll:run (finance approves and pays, it does not prepare): rbac.go, payroll/module.go.
     if (/^(POST|PATCH)$/.test(r.method) && /^\/admin\/payroll\/(structures|pay-groups|bonuses|loans|deductions)(\/\{id\})?$/.test(r.path)) {
       out.push({ ...r, guard: { kind: 'admin', perm: 'payroll:run' } });

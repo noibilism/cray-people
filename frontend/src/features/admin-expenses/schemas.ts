@@ -10,6 +10,7 @@ export const expenseSchema = z.object({
   id: z.string(),
   employee_name: z.string(),
   department: s,
+  department_path: s,
   entity_name: s,
   category: s,
   category_name: s,

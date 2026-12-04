@@ -8,6 +8,15 @@ import { errorMessage } from '@/lib/errors';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
+/** A department name shared by two departments is refused per row; say how to fix the file. */
+export function importErrorText(e: { row?: number | null | undefined; field?: string | null | undefined; message: string }): string {
+  const where = e.row ? `Row ${e.row}: ` : '';
+  if (e.field === 'department' && /more than one department/i.test(e.message)) {
+    return `${where}the department name matches more than one department. Use its code or its full path, for example "Finance / Settlements".`;
+  }
+  return `${where}${e.field && e.field !== 'department' ? `${e.field} ` : ''}${e.message}`;
+}
+
 export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const input = useRef<HTMLInputElement>(null);
@@ -31,14 +40,15 @@ export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => 
     imp.mutate(file, {
       onSuccess: (s) => {
         setSummary(s);
-        toast.success('Import finished', `${s.created} created`);
+        if (s.committed === false) toast.error('Nothing was imported', 'Fix the rows listed and upload the file again.');
+        else toast.success('Import finished', `${s.created} created`);
       },
       onError: (e) => setError(errorMessage(e)),
     });
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Import people from CSV" description="Columns: first_name, last_name, email, plus optional entity, job_title, department, start_date.">
+    <Modal open={open} onClose={onClose} title="Import people from CSV" description="Columns: first_name, last_name, email, plus optional entity, job_title, department, start_date. A department can be its code, its full path (Finance / Settlements) or its name.">
       <form
         data-testid="dialog-import"
         className="flex flex-col gap-4"
@@ -59,18 +69,21 @@ export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => 
           </p>
         ) : null}
         {summary ? (
-          <div data-testid="import-summary" role="status" className="rounded-ctl bg-good-bg px-3 py-2 text-[13px] text-good">
+          <div
+            data-testid="import-summary"
+            role="status"
+            className={`rounded-ctl px-3 py-2 text-[13px] ${summary.committed === false ? 'bg-bad-bg text-bad' : 'bg-good-bg text-good'}`}
+          >
             <p className="font-extrabold">
-              {summary.created} created
-              {summary.updated ? `, ${summary.updated} updated` : ''}
-              {summary.skipped ? `, ${summary.skipped} skipped` : ''}
+              {summary.committed === false
+                ? `Nothing was imported: ${summary.failed ?? summary.errors.length} row${(summary.failed ?? summary.errors.length) === 1 ? '' : 's'} need fixing`
+                : `${summary.created} created${summary.updated ? `, ${summary.updated} updated` : ''}${summary.skipped ? `, ${summary.skipped} skipped` : ''}${summary.failed ? `, ${summary.failed} failed` : ''}`}
             </p>
             {summary.errors.length > 0 ? (
               <ul className="mt-1 list-disc pl-5 font-medium text-bad">
                 {summary.errors.slice(0, 10).map((e, i) => (
                   <li key={i}>
-                    {e.row != null ? `Row ${e.row}: ` : ''}
-                    {e.message}
+                    {importErrorText(e)}
                   </li>
                 ))}
               </ul>

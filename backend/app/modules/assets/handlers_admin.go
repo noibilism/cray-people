@@ -103,6 +103,17 @@ func AdminList(ctx contractshttp.Context) contractshttp.Response {
 		}
 		lp.EmployeeID = &id
 	}
+	if v := req.Query("department"); v != "" {
+		id, e := uuid.Parse(v)
+		if e != nil {
+			return core.Fail(ctx, core.ErrValidation(map[string]string{"department": "must be a department id"}))
+		}
+		incl, e := core.IncludeDescendants(ctx)
+		if e != nil {
+			return core.Fail(ctx, e)
+		}
+		lp.Department, lp.ExactDept = &id, !incl
+	}
 	db := core.DBFor(ctx)
 	out, info, err := ListAssets(ctx, db, p.TenantID, sc, lp, pq)
 	if err != nil {

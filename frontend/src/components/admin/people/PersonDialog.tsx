@@ -2,21 +2,18 @@
 
 import { useEffect, useState } from 'react';
 import { useToast } from '@/components/ui';
-import { useEntities } from '@/features/dashboard/hooks';
-import { useCreatePerson, useRefData } from '@/features/people/hooks';
+import { useCreatePerson } from '@/features/people/hooks';
 import { newPersonSchema } from '@/features/people/schemas';
 import { isApiError, errorMessage } from '@/lib/errors';
-import { FormDialog, FormField, SelectField, TextField } from './form';
+import { FormDialog, PickField, TextField } from './form';
 
-const empty = { first_name: '', last_name: '', email: '', entity: '', job_title: '', department: '', start_date: '' };
+const empty = { first_name: '', last_name: '', email: '', entity: '', country: '', pay_currency: '', job_title: '', department: '', start_date: '' };
 
 export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const [v, setV] = useState(empty);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
-  const entities = useEntities();
-  const departments = useRefData('departments');
   const create = useCreatePerson();
 
   useEffect(() => {
@@ -43,8 +40,10 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
     setErrors({});
     const body: Record<string, unknown> = { first_name: parsed.data.first_name, last_name: parsed.data.last_name, email: parsed.data.email };
     if (v.entity) body.entity_id = v.entity;
+    if (v.country) body.country = v.country;
+    if (v.pay_currency) body.pay_currency = v.pay_currency;
     if (v.job_title.trim()) body.job_title = v.job_title.trim();
-    if (v.department.trim()) body.department = v.department.trim();
+    if (v.department) body.department_id = v.department;
     if (v.start_date) body.start_date = v.start_date;
     create.mutate(body, {
       onSuccess: () => {
@@ -55,7 +54,7 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
         if (isApiError(e) && e.isValidation) {
           const fe = e.fieldErrors;
           const mapped: Record<string, string> = {};
-          for (const [k, msg] of Object.entries(fe)) mapped[k === 'entity_id' ? 'entity' : k] = msg;
+          for (const [k, msg] of Object.entries(fe)) mapped[k === 'entity_id' ? 'entity' : k === 'department_id' ? 'department' : k] = msg;
           setErrors(mapped);
           if (Object.keys(mapped).length === 0) setFormError(e.display);
         } else if (isApiError(e) && e.code === 'conflict') {
@@ -84,29 +83,14 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
         <TextField name="last_name" label="Last name" required value={v.last_name} onChange={set('last_name')} error={errors.last_name} autoComplete="off" />
       </div>
       <TextField name="email" label="Work email" type="email" required value={v.email} onChange={set('email')} error={errors.email} autoComplete="off" />
-      <SelectField
-        name="entity"
-        label="Entity"
-        value={v.entity}
-        onChange={set('entity')}
-        error={errors.entity}
-        placeholder="Select an entity"
-        options={(entities.data ?? []).map((e) => ({ value: e.id, label: e.name }))}
-      />
+      <PickField kind="entity" name="entity" label="Entity" value={v.entity} onChange={set('entity')} error={errors.entity} placeholder="Select an entity" />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <PickField kind="country" name="country" label="Work country" value={v.country} onChange={set('country')} error={errors.country} hint="Leave empty to use the entity's country." />
+        <PickField kind="currency" name="pay_currency" label="Pay currency" value={v.pay_currency} onChange={set('pay_currency')} error={errors.pay_currency} hint="Leave empty to use the entity's currency." />
+      </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField name="job_title" label="Job title" value={v.job_title} onChange={set('job_title')} error={errors.job_title} />
-        <FormField name="department" label="Department" error={errors.department}>
-          {(p) => (
-            <>
-              <input {...p} list="dept-options" value={v.department} onChange={(e) => set('department')(e.target.value)} />
-              <datalist id="dept-options">
-                {(departments.data ?? []).map((d) => (
-                  <option key={d.id} value={d.name} />
-                ))}
-              </datalist>
-            </>
-          )}
-        </FormField>
+        <PickField kind="department" name="department" label="Department" value={v.department} onChange={set('department')} error={errors.department ?? errors.department_id} placeholder="Select a department" />
       </div>
       <TextField name="start_date" label="Start date" type="date" value={v.start_date} onChange={set('start_date')} error={errors.start_date} />
     </FormDialog>

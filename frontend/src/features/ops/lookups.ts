@@ -41,6 +41,7 @@ const personSchema = z.object({
   email: z.string().nullish(),
   department: z.string().nullish(),
   department_name: z.string().nullish(),
+  department_path: z.string().nullish(),
 });
 export interface PersonRef {
   id: string;
@@ -55,7 +56,7 @@ function normPerson(p: z.infer<typeof personSchema>): PersonRef {
     id: p.id,
     name,
     email: p.email ?? undefined,
-    department: p.department_name ?? p.department ?? undefined,
+    department: p.department_path ?? p.department_name ?? p.department ?? undefined,
   };
 }
 

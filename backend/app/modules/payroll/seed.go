@@ -204,7 +204,7 @@ func seedPayroll(ctx context.Context, tx core.DBTX, sc core.SeedCtx) error {
 func seedProfiles(ctx context.Context, tx core.DBTX, tenant uuid.UUID, ents map[string]*seedEntity, structs map[string]uuid.UUID, emps []seedEmp) error {
 	n := len(emps)
 	id, grp, st, cur := make([]string, 0, n), make([]string, 0, n), make([]string, 0, n), make([]string, 0, n)
-	pay, bcode, bname, aname, last4, bank := make([]string, 0, n), make([]string, 0, n), make([]string, 0, n), make([]string, 0, n), make([]string, 0, n), make([]string, 0, n)
+	pay := make([]string, 0, n)
 	for _, e := range emps {
 		en := ents[e.entityCode]
 		if en == nil {
@@ -219,23 +219,18 @@ func seedProfiles(ctx context.Context, tx core.DBTX, tenant uuid.UUID, ents map[
 		if err != nil {
 			return err
 		}
-		code, name, acct := bankFor(en.country, e.number)
-		benc, err := encryptBank(tenant, labelBank, acct)
-		if err != nil {
-			return err
-		}
 		sname := "Standard"
 		if e.grade == "G6" || e.grade == "G7" || e.grade == "G8" {
 			sname = "Executive"
 		}
 		id, grp, st, cur = append(id, e.id.String()), append(grp, en.groupID.String()), append(st, structs[sname].String()), append(cur, en.currency)
-		pay, bcode, bname, aname = append(pay, enc), append(bcode, code), append(bname, name), append(aname, "Employee "+e.number)
-		last4, bank = append(last4, acct[len(acct)-4:]), append(bank, benc)
+		pay = append(pay, enc)
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO payroll_pay_profiles (tenant_id, employee_id, pay_group_id, structure_id, currency, pay_enc, bank_code, bank_name, account_name, account_last4, bank_enc, effective_from)
-		SELECT $1, t.e::uuid, t.g::uuid, t.s::uuid, t.c, t.p, t.bc, t.bn, t.an, t.l4, t.b, date '2022-01-01'
-		FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[]) AS t(e,g,s,c,p,bc,bn,an,l4,b)
-		ON CONFLICT (tenant_id, employee_id) DO NOTHING`, tenant, id, grp, st, cur, pay, bcode, bname, aname, last4, bank)
+	// bank accounts are not seeded here: people owns them (employee_bank_accounts) and payroll reads them through bankacct
+	_, err := tx.ExecContext(ctx, `INSERT INTO payroll_pay_profiles (tenant_id, employee_id, pay_group_id, structure_id, currency, pay_enc, effective_from)
+		SELECT $1, t.e::uuid, t.g::uuid, t.s::uuid, t.c, t.p, date '2022-01-01'
+		FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[]) AS t(e,g,s,c,p)
+		ON CONFLICT (tenant_id, employee_id) DO NOTHING`, tenant, id, grp, st, cur, pay)
 	return err
 }
 

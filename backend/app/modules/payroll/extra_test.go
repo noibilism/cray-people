@@ -65,7 +65,8 @@ func TestCalculationIssuesBlockSubmission(t *testing.T) {
 func TestPayNeedsValidBankDetails(t *testing.T) {
 	a := who(t)
 	_, id := approvedRun(t, a, "UVA", "2031-03")
-	exec(t, `UPDATE payroll_lines SET bank_enc=NULL WHERE tenant_id=$1 AND id=(SELECT id FROM payroll_lines WHERE tenant_id=$1 AND run_id=$2 LIMIT 1)`, tenantID(t), id)
+	// a line whose stored bank details are unusable (no bank code) stops the payout and the file for the whole run
+	exec(t, `UPDATE payroll_lines SET slip=jsonb_set(slip, '{employee,bank,bank_code}', '""') WHERE tenant_id=$1 AND id=(SELECT id FROM payroll_lines WHERE tenant_id=$1 AND run_id=$2 AND net_minor>0 LIMIT 1)`, tenantID(t), id)
 	r := ok(t, post(t, runPath(id, "/pay"), a.fin.Access, nil), 422)
 	require.Contains(t, string(r.Body), "bank")
 	ok(t, get(t, runPath(id, "/files/bank"), a.fin.Access), 422)

@@ -130,7 +130,7 @@ export function CalibrationGrid({
                   data-testid="calibration-card"
                   draggable
                   tabIndex={0}
-                  aria-label={`${nameOf(i)}${i.department ? `, ${i.department}` : ''}. Press left or right arrow to change rating.`}
+                  aria-label={`${nameOf(i)}${i.department_path || i.department ? `, ${i.department_path || i.department}` : ''}. Press left or right arrow to change rating.`}
                   onDragStart={(e) => e.dataTransfer.setData('text/plain', i.id)}
                   onKeyDown={(e) => onKey(e, i)}
                   className="cursor-grab rounded-lg border border-line bg-white p-2.5 shadow-card"
@@ -139,7 +139,7 @@ export function CalibrationGrid({
                     <Avatar name={nameOf(i)} size={28} />
                     <div className="min-w-0">
                       <p className="truncate text-[13px] font-bold">{nameOf(i)}</p>
-                      {i.department ? <p className="truncate text-xs text-muted">{i.department}</p> : null}
+                      {i.department_path || i.department ? <p className="truncate text-xs text-muted" title={i.department_path ?? undefined}>{i.department_path || i.department}</p> : null}
                     </div>
                   </div>
                   <label className="mt-2 block text-xs font-semibold text-muted">

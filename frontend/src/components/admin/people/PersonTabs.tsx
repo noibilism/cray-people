@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Button,
+  ButtonLink,
   Chip,
   EmptyState,
   Panel,
@@ -15,13 +16,38 @@ import {
   Tr,
   useToast,
   type ChipKind,
+  type IconName,
 } from '@/components/ui';
-import { useInvitePerson, useRefData, useUpdatePerson } from '@/features/people/hooks';
+import {
+  useCancelScheduled,
+  useDocumentAction,
+  useDownloadPersonDocument,
+  useInvitePerson,
+  useLoginUser,
+  useRemoveEmergencyContact,
+  useSetLoginStatus,
+} from '@/features/people/hooks';
 import type { PersonDetail } from '@/features/people/schemas';
-import { Can } from '@/lib/auth/context';
+import { Can, useSession } from '@/lib/auth/context';
 import { errorMessage, isApiError } from '@/lib/errors';
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
-import { FormField, SelectField, TextField } from './form';
+import { ConfirmDialog } from './form';
+import {
+  AdjustLeaveDialog,
+  AssignCourseDialog,
+  AssignDeviceDialog,
+  BankDialog,
+  DocumentDialog,
+  EditAddressDialog,
+  EditContactDialog,
+  EditJobDialog,
+  EditPersonalDialog,
+  EmergencyContactDialog,
+  HistoryNoteDialog,
+  LoginRolesDialog,
+  RejectDocumentDialog,
+  TaxPensionDialog,
+} from './PersonTabDialogs.lazy';
 import { StatusChip } from './status';
 
 export function Dl({ rows }: { rows: [string, ReactNode][] }) {
@@ -39,6 +65,71 @@ export function Dl({ rows }: { rows: [string, ReactNode][] }) {
 
 const dateOrDash = (s: string | null | undefined) => (s ? formatDate(s) : '-');
 
+const LEFT = 'This person has left. Only name and contact details can still be corrected.';
+
+/** A tab-header action. Hidden without the permission is handled by the caller; `reason` disables it and says why. */
+function Act({
+  icon,
+  testId,
+  onClick,
+  reason,
+  variant = 'outline',
+  children,
+}: {
+  icon?: IconName;
+  testId: string;
+  onClick: () => void;
+  reason?: string | undefined;
+  variant?: 'primary' | 'outline' | 'danger';
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      variant={variant}
+      {...(icon ? { icon } : {})}
+      className="min-h-11"
+      data-testid={testId}
+      aria-disabled={reason ? true : undefined}
+      title={reason}
+      onClick={reason ? undefined : onClick}
+    >
+      {children}
+      {reason ? <span className="sr-only"> (unavailable: {reason})</span> : null}
+    </Button>
+  );
+}
+
+/** Row action inside a table: 44px high on small screens. */
+function RowAct({ testId, label, onClick, danger, disabled }: { testId: string; label: string; onClick: () => void; danger?: boolean; disabled?: boolean }) {
+  return (
+    <Button size="sm" variant={danger ? 'danger' : 'outline'} className="max-sm:min-h-11" data-testid={testId} aria-label={label} disabled={disabled} onClick={onClick}>
+      {label.split(' ')[0]}
+    </Button>
+  );
+}
+
+/** Shown to people who can read the tab but not change it. */
+function ReadOnlyNote({ need }: { need: string }) {
+  return (
+    <p data-testid="readonly-note" className="rounded-ctl bg-tint px-3 py-2 text-[13px] text-muted">
+      You can view this tab. Changing it needs the {need} permission.
+    </p>
+  );
+}
+
+function usePerm(perm: string) {
+  const { can } = useSession();
+  return can(perm);
+}
+
+function Reason({ children }: { children: ReactNode }) {
+  return (
+    <p data-testid="action-reason" className="mb-3 text-[13px] text-muted">
+      {children}
+    </p>
+  );
+}
+
 export function OverviewTab({
   p,
   onReveal,
@@ -49,17 +140,26 @@ export function OverviewTab({
   revealed: Record<string, string>;
 }) {
   const o = p.overview ?? {};
+  const canWrite = usePerm('people:write');
+  const toast = useToast();
+  const [dlg, setDlg] = useState<'personal' | 'contact' | 'address' | 'emergency' | 'remove' | null>(null);
+  const close = () => setDlg(null);
+  const removeEc = useRemoveEmergencyContact(p.id);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const hasEc = Boolean(o.emergency_contact_name || o.emergency_contact_phone);
+  const hasAddress = Boolean(o.home_address);
   return (
     <div className="flex flex-col gap-5">
-      <Panel title="Personal details">
+      {canWrite ? null : <ReadOnlyNote need="people:write" />}
+      <Panel
+        title="Personal details"
+        actions={canWrite ? <Act icon="edit" testId="btn-edit-personal" onClick={() => setDlg('personal')}>Edit personal details</Act> : null}
+      >
         <Dl
           rows={[
             ['Legal name', o.legal_name ?? `${p.first_name} ${p.last_name}`],
-            ['Date of birth', dateOrDash(o.date_of_birth)],
-            ['Work email', o.work_email ?? p.email],
-            ['Phone', o.phone],
-            ['Home address', o.home_address],
-            ['Emergency contact', o.emergency_contact],
+            ['Date of birth', o.date_of_birth ? dateOrDash(o.date_of_birth) : o.date_of_birth_masked ? 'On file (hidden)' : '-'],
             [
               'National ID',
               <SensitiveValue
@@ -86,6 +186,85 @@ export function OverviewTab({
         />
         <p className="mt-4 text-xs text-muted">National ID and tax ID are masked. Viewing them is logged.</p>
       </Panel>
+
+      <Panel
+        title="Contact"
+        actions={canWrite ? <Act icon="edit" testId="btn-edit-contact" onClick={() => setDlg('contact')}>Edit contact details</Act> : null}
+      >
+        <Dl rows={[['Work email', o.work_email ?? p.email], ['Personal email', o.personal_email], ['Phone', o.phone]]} />
+      </Panel>
+
+      <Panel
+        title="Home address"
+        actions={
+          canWrite && hasAddress ? (
+            <Act icon="edit" testId="btn-edit-address" onClick={() => setDlg('address')}>Edit address</Act>
+          ) : null
+        }
+      >
+        {hasAddress ? (
+          <p data-testid="value-address" className="whitespace-pre-line text-sm font-semibold">{o.home_address}</p>
+        ) : (
+          <EmptyState
+            icon="pin"
+            title="No home address"
+            description="Add where this person lives for contracts and statutory forms."
+            action={canWrite ? <Act variant="primary" icon="plus" testId="btn-add-address" onClick={() => setDlg('address')}>Add home address</Act> : undefined}
+          />
+        )}
+      </Panel>
+
+      <Panel
+        title="Emergency contact"
+        actions={
+          canWrite && hasEc ? (
+            <>
+              <Act icon="edit" testId="btn-edit-emergency" onClick={() => setDlg('emergency')}>Edit emergency contact</Act>
+              <Act variant="danger" icon="trash" testId="btn-remove-emergency" onClick={() => { setRemoveError(null); setDlg('remove'); }}>Remove</Act>
+            </>
+          ) : null
+        }
+      >
+        {hasEc ? (
+          <Dl rows={[['Name', o.emergency_contact_name], ['Relationship', o.emergency_contact_relationship], ['Phone', o.emergency_contact_phone]]} />
+        ) : (
+          <EmptyState
+            icon="phone"
+            title="No emergency contact"
+            description="Someone to call if something happens at work."
+            action={canWrite ? <Act variant="primary" icon="plus" testId="btn-add-emergency" onClick={() => setDlg('emergency')}>Add emergency contact</Act> : undefined}
+          />
+        )}
+      </Panel>
+
+      <EditPersonalDialog person={p} open={dlg === 'personal'} onClose={close} />
+      <EditContactDialog person={p} open={dlg === 'contact'} onClose={close} />
+      <EditAddressDialog person={p} open={dlg === 'address'} onClose={close} />
+      <EmergencyContactDialog person={p} open={dlg === 'emergency'} onClose={close} />
+      <ConfirmDialog
+        open={dlg === 'remove'}
+        onClose={close}
+        title="Remove emergency contact"
+        description={`Remove ${o.emergency_contact_name ?? 'the emergency contact'} from this record.`}
+        confirmLabel="Remove"
+        danger
+        loading={removing}
+        onConfirm={async () => {
+          setRemoving(true);
+          setRemoveError(null);
+          try {
+            await removeEc();
+            toast.success('Emergency contact removed');
+            close();
+          } catch (e) {
+            setRemoveError(errorMessage(e));
+          } finally {
+            setRemoving(false);
+          }
+        }}
+      >
+        {removeError ? <p role="alert" data-testid="form-error" className="rounded-ctl bg-bad-bg px-3 py-2 text-[13px] font-semibold text-bad">{removeError}</p> : null}
+      </ConfirmDialog>
     </div>
   );
 }
@@ -125,165 +304,48 @@ export function SensitiveValue({
   );
 }
 
-export function JobTab({ p }: { p: PersonDetail }) {
-  const toast = useToast();
+export function JobTab({ p, onPromote, onTransfer }: { p: PersonDetail; onPromote?: () => void; onTransfer?: () => void }) {
+  const canWrite = usePerm('people:write');
+  const [edit, setEdit] = useState(false);
   const j = p.job ?? {};
-  const base = {
-    job_title: j.job_title ?? p.job_title ?? '',
-    department: j.department ?? p.department ?? '',
-    location: j.location ?? p.location ?? '',
-    employment_type: j.employment_type ?? p.employment_type ?? '',
-    probation_end: (j.probation_end ?? p.probation_end ?? '').slice(0, 10),
-  };
-  const [editing, setEditing] = useState(false);
-  const [v, setV] = useState(base);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const departments = useRefData('departments');
-  const update = useUpdatePerson(p.id);
-  useEffect(() => {
-    if (!editing) setV(base);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p, editing]);
-  const set = (k: keyof typeof base) => (val: string) => setV((s) => ({ ...s, [k]: val }));
-
-  const save = () => {
-    if (!v.job_title.trim()) return setErrors({ job_title: 'Job title is required' });
-    const body: Record<string, unknown> = {};
-    for (const k of Object.keys(base) as (keyof typeof base)[]) {
-      if (v[k] !== base[k]) body[k] = v[k] === '' ? null : v[k];
-    }
-    if (Object.keys(body).length === 0) return setEditing(false);
-    update.mutate(body, {
-      onSuccess: () => {
-        toast.success('Job details saved');
-        setErrors({});
-        setEditing(false);
-      },
-      onError: (e) => {
-        if (isApiError(e) && e.isValidation && Object.keys(e.fieldErrors).length) setErrors(e.fieldErrors);
-        else toast.error('Could not save', errorMessage(e));
-      },
-    });
-  };
-
+  const left = /terminat/i.test(p.status ?? '');
+  const exiting = left || /leav|exit|offboard/i.test(p.status ?? '');
+  const jobReason = left ? LEFT : undefined;
+  const flowReason = exiting ? 'This person is leaving or has left.' : undefined;
   return (
-    <Panel
-      title="Job"
-      actions={
-        <Can permission="people:write">
-          {editing ? (
+    <>
+      <Panel
+        title="Job"
+        actions={
+          canWrite ? (
             <>
-              <Button
-                size="sm"
-                variant="outline"
-                data-testid="btn-cancel"
-                onClick={() => {
-                  setEditing(false);
-                  setErrors({});
-                }}
-              >
-                Cancel
-              </Button>
-              <Button size="sm" data-testid="btn-save" loading={update.isPending} onClick={save}>
-                Save
-              </Button>
+              <Act icon="edit" testId="btn-edit" reason={jobReason} onClick={() => setEdit(true)}>Edit job details</Act>
+              {onPromote ? <Act testId="btn-job-promote" reason={flowReason} onClick={onPromote}>Promote</Act> : null}
+              {onTransfer ? <Act testId="btn-job-transfer" reason={flowReason} onClick={onTransfer}>Transfer</Act> : null}
             </>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              icon="user"
-              data-testid="btn-edit"
-              onClick={() => setEditing(true)}
-            >
-              Edit record
-            </Button>
-          )}
-        </Can>
-      }
-    >
-      {editing ? (
-        <form
-          className="grid gap-4 sm:grid-cols-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            save();
-          }}
-          noValidate
-        >
-          <TextField
-            name="job_title"
-            label="Job title"
-            required
-            value={v.job_title}
-            onChange={set('job_title')}
-            error={errors.job_title}
-          />
-          <FormField name="department" label="Department" error={errors.department}>
-            {(pr) => (
-              <>
-                <input
-                  {...pr}
-                  list="job-dept-options"
-                  value={v.department}
-                  onChange={(e) => set('department')(e.target.value)}
-                />
-                <datalist id="job-dept-options">
-                  {(departments.data ?? []).map((d) => (
-                    <option key={d.id} value={d.name} />
-                  ))}
-                </datalist>
-              </>
-            )}
-          </FormField>
-          <TextField
-            name="location"
-            label="Location"
-            value={v.location}
-            onChange={set('location')}
-            error={errors.location}
-          />
-          <SelectField
-            name="employment_type"
-            label="Employment type"
-            value={v.employment_type}
-            onChange={set('employment_type')}
-            placeholder="Not set"
-            options={['full_time', 'part_time', 'contract', 'intern'].map((x) => ({
-              value: x,
-              label: x.replace('_', ' ').replace(/^./, (c) => c.toUpperCase()),
-            }))}
-            error={errors.employment_type}
-          />
-          <TextField
-            name="probation_end"
-            label="Probation ends"
-            type="date"
-            value={v.probation_end}
-            onChange={set('probation_end')}
-            error={errors.probation_end}
-          />
-          <button type="submit" className="sr-only">
-            Save
-          </button>
-        </form>
-      ) : (
+          ) : null
+        }
+      >
+        {canWrite ? null : <ReadOnlyNote need="people:write" />}
+        {jobReason && canWrite ? <Reason>{jobReason}</Reason> : null}
         <Dl
           rows={[
-            ['Job title', base.job_title],
-            ['Department', base.department],
+            ['Job title', j.job_title ?? p.job_title],
+            ['Department', (j as { department_path?: string }).department_path ?? j.department ?? p.department],
             ['Grade', j.grade ?? p.grade],
             ['Cost centre', j.cost_centre ?? p.cost_centre],
             ['Entity', p.entity_name],
-            ['Location', base.location],
+            ['Location', j.location ?? p.location],
             ['Reports to', j.manager_name ?? p.manager_name],
-            ['Employment type', base.employment_type ? base.employment_type.replace('_', ' ') : null],
+            ['Employment type', (j.employment_type ?? p.employment_type)?.replace('_', ' ')],
             ['Start date', dateOrDash(j.start_date ?? p.start_date)],
-            ['Probation ends', dateOrDash(base.probation_end)],
+            ['Probation ends', dateOrDash(j.probation_end ?? p.probation_end)],
+            ['End date', dateOrDash(p.last_day)],
           ]}
         />
-      )}
-    </Panel>
+      </Panel>
+      <EditJobDialog person={p} open={edit} onClose={() => setEdit(false)} />
+    </>
   );
 }
 
@@ -296,228 +358,433 @@ export function PayTab({
   revealed: Record<string, string>;
   onReveal: (f: string, label: string) => void;
 }) {
+  const canWrite = usePerm('people:write');
+  const { canAny } = useSession();
+  const [dlg, setDlg] = useState<'bank' | 'tax' | null>(null);
   const pay = p.pay;
+  const cur = pay?.currency ?? 'NGN';
+  const payrollHref = pay?.payroll_link ?? `/admin/payroll?employee=${p.id}`;
+  const canPayroll = canAny(['payroll:run', 'payroll:read']);
+  const hasBank = Boolean(pay?.bank_name);
+  const hold = pay?.bank_on_hold === true;
   if (!pay)
     return (
       <EmptyState
         icon="lock"
         title="No pay record"
-        description="Pay details appear once a salary is set up."
+        description="Pay details appear once a salary is set up in Payroll."
+        action={canPayroll ? <ButtonLink href={payrollHref} icon="external" data-testid="link-payroll">Set up in Payroll</ButtonLink> : undefined}
       />
     );
-  const cur = pay.currency ?? 'NGN';
   return (
-    <Panel title="Pay and bank details" description="Restricted. Every view is logged with your name.">
-      <Dl
-        rows={[
-          [
-            'Base salary',
-            revealed.salary ? (
-              <span data-testid="sensitive-salary" key="s">
-                {revealed.salary}
-              </span>
-            ) : pay.base_salary != null ? (
-              <span data-testid="sensitive-salary" key="s">
-                {formatMoney(pay.base_salary, cur)}
-              </span>
-            ) : (
-              <span key="s" data-testid="salary-in-payroll">
-                Held in Payroll
-              </span>
-            ),
-          ],
-          ['Currency', cur],
-          ['Pay group', pay.pay_group],
-          ['Frequency', pay.pay_frequency],
-          ['Bank', pay.bank_name],
-          [
-            'Account number',
-            <SensitiveValue
-              key="b"
-              masked={pay.bank_account_masked}
-              value={revealed.bank_account}
-              field="bank_account"
-              label="account number"
-              onReveal={onReveal}
-            />,
-          ],
-          [
-            'Tax ID',
-            <SensitiveValue
-              key="t"
-              masked={pay.tax_id_masked}
-              value={revealed.tax_id}
-              field="tax_id"
-              label="tax ID"
-              onReveal={onReveal}
-            />,
-          ],
-          [
-            'Pension PIN',
-            <SensitiveValue
-              key="pp"
-              masked={pay.pension_pin_masked}
-              value={revealed.pension_pin}
-              field="pension_pin"
-              label="pension PIN"
-              onReveal={onReveal}
-            />,
-          ],
-        ]}
-      />
-      <p className="mt-4 text-xs text-muted">
-        Bank changes wait 3 working days before they reach a pay run, and the account name is checked first.
-      </p>
-    </Panel>
+    <div className="flex flex-col gap-5">
+      {canWrite ? null : <ReadOnlyNote need="people:write" />}
+      <Panel
+        title="Bank account"
+        description="Restricted. Every view is logged with your name."
+        actions={
+          canWrite ? (
+            <Act icon={hasBank ? 'edit' : 'plus'} variant={hasBank ? 'outline' : 'primary'} testId="btn-edit-bank" onClick={() => setDlg('bank')}>
+              {hasBank ? 'Change bank details' : 'Add bank details'}
+            </Act>
+          ) : null
+        }
+      >
+        {hasBank ? (
+          <>
+            <Dl
+              rows={[
+                ['Bank', pay.bank_name],
+                ['Account name', pay.account_name],
+                [
+                  'Account number',
+                  <SensitiveValue
+                    key="b"
+                    masked={pay.bank_account_masked}
+                    value={revealed.bank_account}
+                    field="bank_account"
+                    label="account number"
+                    onReveal={onReveal}
+                  />,
+                ],
+                ['Currency', cur],
+              ]}
+            />
+            {hold ? (
+              <p data-testid="bank-hold" className="mt-4 rounded-ctl bg-warn-bg px-3 py-2 text-[13px] font-semibold text-warn">
+                Change pending until {dateOrDash(pay.bank_effective_from)}. Until then payroll pays the previous account, or nobody when there was none.
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <EmptyState
+            icon="card"
+            title="No bank account"
+            description="Add the account salary is paid into. It is held for 3 working days before a pay run can use it."
+            action={canWrite ? <Act variant="primary" icon="plus" testId="btn-add-bank" onClick={() => setDlg('bank')}>Add bank details</Act> : undefined}
+          />
+        )}
+        <p className="mt-4 text-xs text-muted">
+          Bank changes wait 3 working days before they reach a pay run, and the account name is checked against the employee first.
+        </p>
+      </Panel>
+
+      <Panel
+        title="Tax and pension"
+        actions={canWrite ? <Act icon="edit" testId="btn-edit-tax" onClick={() => setDlg('tax')}>{pay.tax_id_masked || pay.pension_pin_masked ? 'Edit tax ID and pension PIN' : 'Add tax ID and pension PIN'}</Act> : null}
+      >
+        <Dl
+          rows={[
+            [
+              'Tax ID',
+              <SensitiveValue
+                key="t"
+                masked={pay.tax_id_masked}
+                value={revealed.tax_id}
+                field="tax_id"
+                label="tax ID"
+                onReveal={onReveal}
+              />,
+            ],
+            [
+              'Pension PIN',
+              <SensitiveValue
+                key="pp"
+                masked={pay.pension_pin_masked}
+                value={revealed.pension_pin}
+                field="pension_pin"
+                label="pension PIN"
+                onReveal={onReveal}
+              />,
+            ],
+          ]}
+        />
+      </Panel>
+
+      <Panel
+        title="Salary and pay group"
+        description="Salary is held in Payroll and is never shown on this page."
+        actions={
+          canPayroll ? (
+            <ButtonLink href={payrollHref} variant="outline" icon="external" className="min-h-11" data-testid="link-payroll">
+              Set up in Payroll
+            </ButtonLink>
+          ) : null
+        }
+      >
+        <Dl
+          rows={[
+            [
+              'Base salary',
+              revealed.salary ? (
+                <span data-testid="sensitive-salary" key="s">{revealed.salary}</span>
+              ) : pay.base_salary != null ? (
+                <span data-testid="sensitive-salary" key="s">{formatMoney(pay.base_salary, cur)}</span>
+              ) : (
+                <span key="s" data-testid="salary-in-payroll">Held in Payroll</span>
+              ),
+            ],
+            ['Pay group', pay.pay_group ?? 'Set in Payroll'],
+            ['Frequency', pay.pay_frequency],
+          ]}
+        />
+        {canPayroll ? null : <p className="mt-3 text-xs text-muted">Setting up salary needs payroll access.</p>}
+      </Panel>
+
+      <Panel title="Bank history" description="Earlier accounts are kept. Numbers are always masked.">
+        {pay.bank_history.length === 0 ? (
+          <p className="text-sm text-muted" data-testid="bank-history-empty">No bank changes yet.</p>
+        ) : (
+          <Table caption="Bank history" minWidth={480}>
+            <THead>
+              <Tr>
+                <Th>Bank</Th>
+                <Th>Account</Th>
+                <Th>From</Th>
+                <Th>Status</Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {pay.bank_history.map((h, i) => (
+                <Tr key={i} data-testid="row-bank-history">
+                  <Td className="font-bold">{h.bank_name}</Td>
+                  <Td className="font-mono">{h.account_number_masked}</Td>
+                  <Td>{h.from ? formatDate(h.from) : '-'}</Td>
+                  <Td><Chip kind={h.status === 'active' ? 'good' : 'neutral'}>{h.status === 'active' ? 'Current' : 'Replaced'}</Chip></Td>
+                </Tr>
+              ))}
+            </TBody>
+          </Table>
+        )}
+      </Panel>
+      <BankDialog person={p} open={dlg === 'bank'} onClose={() => setDlg(null)} />
+      <TaxPensionDialog person={p} open={dlg === 'tax'} onClose={() => setDlg(null)} />
+    </div>
   );
 }
 
 const docKind = (s?: string | null): ChipKind =>
   /verif|signed|ok|valid/i.test(s ?? '')
     ? 'good'
-    : /expire|pending|missing/i.test(s ?? '')
-      ? 'warn'
-      : 'neutral';
+    : /reject|expire/i.test(s ?? '')
+      ? 'bad'
+      : /pending|missing/i.test(s ?? '')
+        ? 'warn'
+        : 'neutral';
 
 export function DocumentsTab({ p }: { p: PersonDetail }) {
-  if (p.documents.length === 0)
-    return (
-      <EmptyState
-        icon="doc"
-        title="No documents"
-        description="Contracts and IDs appear here once uploaded."
-      />
-    );
+  const canWrite = usePerm('people:write');
+  const toast = useToast();
+  const act = useDocumentAction(p.id);
+  const download = useDownloadPersonDocument(p.id);
+  const [add, setAdd] = useState(false);
+  const [reject, setReject] = useState<{ id: string; name: string } | null>(null);
+  const [del, setDel] = useState<{ id: string; name: string } | null>(null);
+  const [delError, setDelError] = useState<string | null>(null);
+  const run = (v: Parameters<typeof act.mutate>[0], ok: string) =>
+    act.mutate(v, { onSuccess: () => toast.success(ok), onError: (e) => toast.error('Could not update the document', errorMessage(e)) });
   return (
-    <Table caption="Documents" minWidth={520}>
-      <THead>
-        <Tr>
-          <Th>Document</Th>
-          <Th>Status</Th>
-          <Th>Expires</Th>
-        </Tr>
-      </THead>
-      <TBody>
-        {p.documents.map((d) => (
-          <Tr key={d.id} data-testid="row-document">
-            <Td className="font-bold">{d.name}</Td>
-            <Td>{d.status ? <Chip kind={docKind(d.status)}>{d.status}</Chip> : '-'}</Td>
-            <Td>{dateOrDash(d.expires_at)}</Td>
-          </Tr>
-        ))}
-      </TBody>
-    </Table>
+    <>
+      <Panel
+        title="Documents"
+        actions={canWrite ? <Act variant="primary" icon="upload" testId="btn-add-document" onClick={() => setAdd(true)}>Add document</Act> : null}
+      >
+        {canWrite ? null : <ReadOnlyNote need="people:write" />}
+        {p.documents.length === 0 ? (
+          <EmptyState
+            icon="doc"
+            title="No documents"
+            description="Contracts and IDs appear here once uploaded."
+            action={canWrite ? <Act variant="primary" icon="upload" testId="btn-add-document-empty" onClick={() => setAdd(true)}>Add document</Act> : undefined}
+          />
+        ) : (
+          <Table caption="Documents" minWidth={640}>
+            <THead>
+              <Tr>
+                <Th>Document</Th>
+                <Th>Type</Th>
+                <Th>Status</Th>
+                <Th>Expires</Th>
+                <Th>Actions</Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {p.documents.map((d) => (
+                <Tr key={d.id} data-testid="row-document">
+                  <Td className="font-bold">{d.name}</Td>
+                  <Td className="capitalize">{(d.type ?? '-').replace(/_/g, ' ')}</Td>
+                  <Td>
+                    {d.status ? <Chip kind={docKind(d.status)}>{d.status}</Chip> : '-'}
+                    {d.reason ? <span className="mt-1 block text-xs text-muted">{d.reason}</span> : null}
+                  </Td>
+                  <Td>{dateOrDash(d.expires_at)}</Td>
+                  <Td>
+                    <span className="flex flex-wrap gap-1.5">
+                      <RowAct testId="btn-download-document" label={`Download ${d.name}`} onClick={() => download.mutate({ docId: d.id, filename: d.name }, { onError: (e) => toast.error('Could not download', errorMessage(e)) })} />
+                      {canWrite && d.verification === 'pending' ? (
+                        <>
+                          <RowAct testId="btn-verify-document" label={`Verify ${d.name}`} disabled={act.isPending} onClick={() => run({ docId: d.id, action: 'verify' }, 'Document verified')} />
+                          <RowAct testId="btn-reject-document" label={`Reject ${d.name}`} onClick={() => setReject({ id: d.id, name: d.name })} />
+                        </>
+                      ) : null}
+                      {canWrite ? <RowAct danger testId="btn-delete-document" label={`Delete ${d.name}`} onClick={() => { setDelError(null); setDel({ id: d.id, name: d.name }); }} /> : null}
+                    </span>
+                  </Td>
+                </Tr>
+              ))}
+            </TBody>
+          </Table>
+        )}
+      </Panel>
+      <DocumentDialog person={p} open={add} onClose={() => setAdd(false)} />
+      <RejectDocumentDialog person={p} doc={reject} onClose={() => setReject(null)} />
+      <ConfirmDialog
+        open={del !== null}
+        onClose={() => setDel(null)}
+        title="Delete document"
+        description={del ? `Delete ${del.name}? The employee loses access to it and it leaves this list. The deletion is audited.` : undefined}
+        confirmLabel="Delete"
+        danger
+        loading={act.isPending}
+        onConfirm={() => {
+          if (!del) return;
+          act.mutate(
+            { docId: del.id, action: 'delete' },
+            {
+              onSuccess: () => {
+                toast.success('Document deleted');
+                setDel(null);
+              },
+              onError: (e) => setDelError(errorMessage(e)),
+            },
+          );
+        }}
+      >
+        {delError ? <p role="alert" data-testid="form-error" className="rounded-ctl bg-bad-bg px-3 py-2 text-[13px] font-semibold text-bad">{delError}</p> : null}
+      </ConfirmDialog>
+    </>
   );
 }
 
 export function TimeOffTab({ p }: { p: PersonDetail }) {
+  const canAdjust = usePerm('timeoff:manage');
+  const [open, setOpen] = useState(false);
   const t = p.time_off;
-  if (!t || (t.balances.length === 0 && t.requests.length === 0))
-    return <EmptyState icon="cal" title="No leave activity" />;
+  const empty = !t || (t.balances.length === 0 && t.requests.length === 0);
+  const adjustBtn = (id: string) =>
+    canAdjust ? (
+      <Act variant={empty ? 'primary' : 'outline'} icon="plus" testId={id} onClick={() => setOpen(true)}>Adjust balance</Act>
+    ) : null;
   return (
     <div className="flex flex-col gap-5">
-      <Panel title="Balances">
-        <ul className="grid gap-3 sm:grid-cols-3">
-          {t.balances.map((b) => (
-            <li key={b.type} className="rounded-xl border border-line p-4">
-              <p className="text-xs font-bold text-muted">{b.type}</p>
-              <p className="text-2xl font-extrabold">
-                {b.balance} <span className="text-sm font-semibold text-muted">{b.unit ?? 'days'}</span>
-              </p>
-            </li>
-          ))}
-        </ul>
-      </Panel>
-      {t.requests.length ? (
-        <Panel title="Recent requests">
-          <ul className="divide-y divide-soft">
-            {t.requests.map((r) => (
-              <li key={r.id} className="flex items-center gap-3 py-2.5 text-sm">
-                <span className="flex-1 font-bold">{r.type}</span>
-                <span className="text-muted">
-                  {dateOrDash(r.from)} to {dateOrDash(r.to)}
-                </span>
-                <Chip kind="neutral">{r.status ?? 'pending'}</Chip>
-              </li>
-            ))}
-          </ul>
+      {canAdjust ? null : <ReadOnlyNote need="timeoff:manage" />}
+      {empty ? (
+        <Panel title="Time off" actions={adjustBtn('btn-adjust-leave')}>
+          <EmptyState icon="cal" title="No leave activity" description="Balances appear once a leave policy applies to this person, or add days by hand." action={adjustBtn('btn-adjust-leave-empty') ?? undefined} />
         </Panel>
-      ) : null}
+      ) : (
+        <>
+          <Panel title="Balances" actions={adjustBtn('btn-adjust-leave')}>
+            <ul className="grid gap-3 sm:grid-cols-3">
+              {t.balances.map((b) => (
+                <li key={b.type} className="rounded-xl border border-line p-4">
+                  <p className="text-xs font-bold text-muted">{b.type}</p>
+                  <p className="text-2xl font-extrabold">
+                    {b.balance} <span className="text-sm font-semibold text-muted">{b.unit ?? 'days'}</span>
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+          {t.requests.length ? (
+            <Panel title="Recent requests">
+              <ul className="divide-y divide-soft">
+                {t.requests.map((r) => (
+                  <li key={r.id} className="flex items-center gap-3 py-2.5 text-sm">
+                    <span className="flex-1 font-bold">{r.type}</span>
+                    <span className="text-muted">
+                      {dateOrDash(r.from)} to {dateOrDash(r.to)}
+                    </span>
+                    <Chip kind="neutral">{r.status ?? 'pending'}</Chip>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          ) : null}
+        </>
+      )}
+      <AdjustLeaveDialog person={p} open={open} onClose={() => setOpen(false)} />
     </div>
   );
 }
 
 export function DevicesTab({ p }: { p: PersonDetail }) {
-  if (p.devices.length === 0) return <EmptyState icon="laptop" title="No devices assigned" />;
+  const canAssign = usePerm('assets:manage');
+  const [open, setOpen] = useState(false);
+  const btn = (id: string) =>
+    canAssign ? <Act variant={p.devices.length ? 'outline' : 'primary'} icon="plus" testId={id} onClick={() => setOpen(true)}>Assign device</Act> : null;
   return (
-    <ul className="divide-y divide-soft rounded-xl border border-line bg-white">
-      {p.devices.map((d) => (
-        <li key={d.id} className="flex items-center gap-3 px-4 py-3 text-sm">
-          <div className="flex-1">
-            <p className="font-bold">{d.name}</p>
-            <p className="text-xs text-muted">
-              {d.tag ? `${d.tag} · ` : ''}Issued {dateOrDash(d.issued_at)}
-            </p>
-          </div>
-          {d.status ? (
-            <Chip kind={/ack/i.test(d.status) && !/pending/i.test(d.status) ? 'good' : 'warn'}>
-              {d.status}
-            </Chip>
-          ) : null}
-        </li>
-      ))}
-    </ul>
+    <div className="flex flex-col gap-5">
+      {canAssign ? null : <ReadOnlyNote need="assets:manage" />}
+      <Panel title="Devices" actions={btn('btn-assign-device')}>
+        {p.devices.length === 0 ? (
+          <EmptyState icon="laptop" title="No devices assigned" description="Hand over a laptop or phone from stock." action={btn('btn-assign-device-empty') ?? undefined} />
+        ) : (
+          <ul className="divide-y divide-soft">
+            {p.devices.map((d) => (
+              <li key={d.id} className="flex items-center gap-3 py-3 text-sm">
+                <div className="flex-1">
+                  <p className="font-bold">{d.name}</p>
+                  <p className="text-xs text-muted">
+                    {d.tag ? `${d.tag} · ` : ''}Issued {dateOrDash(d.issued_at)}
+                  </p>
+                </div>
+                {d.status ? (
+                  <Chip kind={/ack/i.test(d.status) && !/pending/i.test(d.status) ? 'good' : 'warn'}>{d.status}</Chip>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+      <AssignDeviceDialog person={p} open={open} onClose={() => setOpen(false)} />
+    </div>
   );
 }
 
 export function LearningTab({ p }: { p: PersonDetail }) {
+  const canAssign = usePerm('learning:manage');
+  const [open, setOpen] = useState(false);
   const l = p.learning;
-  if (!l || (l.total === 0 && l.items.length === 0))
-    return <EmptyState icon="book" title="No courses assigned" />;
+  const empty = !l || (l.total === 0 && l.items.length === 0);
+  const btn = (id: string) =>
+    canAssign ? <Act variant={empty ? 'primary' : 'outline'} icon="plus" testId={id} onClick={() => setOpen(true)}>Assign course</Act> : null;
   return (
-    <Panel
-      title="Mandatory courses"
-      description={`${l.done} of ${l.total} done${l.next_due ? ` · Next due ${l.next_due}` : ''}`}
-    >
-      <Progress value={l.done} max={l.total || 1} label="Mandatory courses completed" />
-      <ul className="mt-4 divide-y divide-soft">
-        {l.items.map((i) => (
-          <li key={i.title} className="flex items-center gap-3 py-2.5 text-sm">
-            <span className="flex-1 font-bold">{i.title}</span>
-            {i.due ? <span className="text-muted">Due {dateOrDash(i.due)}</span> : null}
-            <Chip kind={/done|complete/i.test(i.status ?? '') ? 'good' : 'warn'}>
-              {i.status ?? 'Assigned'}
-            </Chip>
-          </li>
-        ))}
-      </ul>
-    </Panel>
+    <div className="flex flex-col gap-5">
+      {canAssign ? null : <ReadOnlyNote need="learning:manage" />}
+      {empty ? (
+        <Panel title="Learning" actions={btn('btn-assign-course')}>
+          <EmptyState icon="book" title="No courses assigned" description="Assign a course and it appears in their learning list." action={btn('btn-assign-course-empty') ?? undefined} />
+        </Panel>
+      ) : (
+        <Panel title="Mandatory courses" description={`${l.done} of ${l.total} done${l.next_due ? ` · Next due ${l.next_due}` : ''}`} actions={btn('btn-assign-course')}>
+          <Progress value={l.done} max={l.total || 1} label="Mandatory courses completed" />
+          <ul className="mt-4 divide-y divide-soft">
+            {l.items.map((i) => (
+              <li key={i.title} className="flex items-center gap-3 py-2.5 text-sm">
+                <span className="flex-1 font-bold">{i.title}</span>
+                {i.due ? <span className="text-muted">Due {dateOrDash(i.due)}</span> : null}
+                <Chip kind={/done|complete/i.test(i.status ?? '') ? 'good' : 'warn'}>{i.status ?? 'Assigned'}</Chip>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+      <AssignCourseDialog person={p} open={open} onClose={() => setOpen(false)} />
+    </div>
   );
 }
 
 export function PerformanceTab({ p }: { p: PersonDetail }) {
   const f = p.performance;
-  if (!f) return <EmptyState icon="star" title="No performance data yet" />;
+  const link = (
+    <Can permission="performance:manage">
+      <ButtonLink href="/admin/performance" variant="outline" icon="external" className="min-h-11" data-testid="link-performance">
+        Open performance cycles
+      </ButtonLink>
+    </Can>
+  );
   return (
-    <Panel title="Performance" description={f.cycle ?? undefined}>
-      <Dl
-        rows={[
-          ['Latest rating', f.rating],
-          ['Goals progress', f.goals_progress != null ? `${f.goals_progress}%` : null],
-        ]}
-      />
-      {f.reviews.length ? (
-        <ul className="mt-4 divide-y divide-soft">
-          {f.reviews.map((r, i) => (
-            <li key={i} className="flex items-center gap-3 py-2.5 text-sm">
-              <span className="flex-1 font-bold">{r.cycle}</span>
-              <span className="text-muted">{r.rating ?? '-'}</span>
-              <Chip kind="neutral">{r.status ?? '-'}</Chip>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </Panel>
+    <div className="flex flex-col gap-5">
+      <p data-testid="readonly-reason" className="rounded-ctl bg-tint px-3 py-2 text-[13px] text-muted">
+        Ratings and goals are entered during a review cycle in the Performance module, so they cannot be edited here.
+      </p>
+      {!f ? (
+        <Panel title="Performance" actions={link}>
+          <EmptyState icon="star" title="No performance data yet" description="Reviews appear here after a cycle includes this person." />
+        </Panel>
+      ) : (
+        <Panel title="Performance" description={f.cycle ?? undefined} actions={link}>
+          <Dl
+            rows={[
+              ['Latest rating', f.rating],
+              ['Goals progress', f.goals_progress != null ? `${f.goals_progress}%` : null],
+            ]}
+          />
+          {f.reviews.length ? (
+            <ul className="mt-4 divide-y divide-soft">
+              {f.reviews.map((r, i) => (
+                <li key={i} className="flex items-center gap-3 py-2.5 text-sm">
+                  <span className="flex-1 font-bold">{r.cycle}</span>
+                  <span className="text-muted">{r.rating ?? '-'}</span>
+                  <Chip kind="neutral">{r.status ?? '-'}</Chip>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </Panel>
+      )}
+    </div>
   );
 }
 
@@ -530,20 +797,25 @@ const LOGIN: Record<string, { kind: ChipKind; label: string }> = {
 
 function SignInPanel({ p }: { p: PersonDetail }) {
   const toast = useToast();
+  const canWrite = usePerm('people:write');
+  const canSettings = usePerm('settings');
   const invite = useInvitePerson(p.id);
+  const setStatus = useSetLoginStatus(p.id);
   const [link, setLink] = useState<string | null>(null);
+  const [roles, setRoles] = useState(false);
+  const [confirm, setConfirm] = useState<'revoke' | 'restore' | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const login = p.login ?? { status: 'none' as const };
+  const user = useLoginUser(login.user_id, login.email, canSettings && login.status !== 'none');
   const chip = LOGIN[login.status] ?? LOGIN.none!;
-  const canInvite = (login.status === 'none' || login.status === 'invited') && p.status !== 'terminated';
+  const left = p.status === 'terminated';
+  const canInvite = login.status === 'none' || login.status === 'invited';
   const generate = async () => {
     try {
       const r = await invite.mutateAsync();
       setLink(r.invite_link ?? null);
       if (r.invite_link) {
-        toast.success(
-          'Invite link ready',
-          'Copy it and send it to the person. Any earlier link no longer works.',
-        );
+        toast.success('Invite link ready', 'Copy it and send it to the person. Any earlier link no longer works.');
       } else {
         toast.success('Invitation emailed', `Sent to ${r.sent_to ?? 'the person'}. Any earlier link no longer works.`);
       }
@@ -560,9 +832,42 @@ function SignInPanel({ p }: { p: PersonDetail }) {
       toast.error('Copy failed', 'Select the link and copy it by hand.');
     }
   };
+  const status = confirm === 'revoke' ? 'disabled' : 'active';
   return (
     <div data-testid="panel-signin">
-      <Panel title="Sign-in">
+      <Panel
+        title="Sign-in"
+        actions={
+          canWrite ? (
+            <>
+              {canInvite ? (
+                <Act
+                  variant={login.status === 'none' ? 'primary' : 'outline'}
+                  icon="mail"
+                  testId="btn-generate-invite"
+                  reason={left ? 'This person has left, so they cannot be invited.' : undefined}
+                  onClick={generate}
+                >
+                  {login.status === 'none' ? 'Create login and invite link' : 'Resend invite'}
+                </Act>
+              ) : null}
+              {canSettings && (login.status === 'active' || login.status === 'invited') && login.user_id ? (
+                <Act variant="danger" icon="lock" testId="btn-revoke-login" onClick={() => { setStatusError(null); setConfirm('revoke'); }}>Revoke login</Act>
+              ) : null}
+              {canSettings && login.status === 'disabled' && login.user_id && !left ? (
+                <Act icon="refresh" testId="btn-restore-login" onClick={() => { setStatusError(null); setConfirm('restore'); }}>Restore login</Act>
+              ) : null}
+              {canSettings && login.user_id && login.status !== 'none' ? (
+                <Act icon="shield" testId="btn-edit-roles" onClick={() => setRoles(true)}>Edit roles</Act>
+              ) : null}
+            </>
+          ) : null
+        }
+      >
+        {canWrite ? null : <ReadOnlyNote need="people:write" />}
+        {canWrite && !canSettings && login.status !== 'none' ? (
+          <Reason>Revoking a login and changing roles needs the settings permission.</Reason>
+        ) : null}
         <div className="flex flex-wrap items-center gap-3">
           <StatusChip thing="login" kind={chip.kind} label={chip.label} />
           {login.status === 'invited' && login.invite_expires_at ? (
@@ -578,30 +883,17 @@ function SignInPanel({ p }: { p: PersonDetail }) {
             <span className="text-xs text-muted">Last sign-in {formatDateTime(login.last_login_at)}</span>
           ) : null}
           {login.status === 'disabled' ? (
-            <span className="text-xs text-muted">
-              Access was revoked. Re-enable the user in Settings to restore it.
-            </span>
+            <span className="text-xs text-muted">Access was revoked. {canSettings ? 'Restore it here when the person returns.' : 'Ask an administrator with the settings permission to restore it.'}</span>
           ) : null}
-          <Can permission="people:write">
-            {canInvite ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="ml-auto"
-                loading={invite.isPending}
-                onClick={generate}
-                data-testid="btn-generate-invite"
-              >
-                {login.status === 'none' ? 'Create login and invite link' : 'Generate new invite link'}
-              </Button>
-            ) : null}
-          </Can>
         </div>
+        {user.data ? (
+          <p className="mt-4 flex flex-wrap items-center gap-2 text-sm" data-testid="login-roles">
+            <span className="text-xs font-bold text-muted">Roles</span>
+            {user.data.roles.length ? user.data.roles.map((r) => <Chip key={r} kind="neutral">{r.replace(/_/g, ' ')}</Chip>) : <span className="text-muted">None</span>}
+          </p>
+        ) : null}
         {link ? (
-          <div
-            className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center"
-            data-testid="invite-link-block"
-          >
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center" data-testid="invite-link-block">
             <input
               readOnly
               value={link}
@@ -610,12 +902,41 @@ function SignInPanel({ p }: { p: PersonDetail }) {
               className="min-w-0 flex-1 rounded-ctl border border-line bg-white px-3 py-2 font-mono text-xs"
               onFocus={(e) => e.currentTarget.select()}
             />
-            <Button size="sm" onClick={copy} data-testid="btn-copy-invite">
+            <Button size="md" className="min-h-11" onClick={copy} data-testid="btn-copy-invite">
               Copy link
             </Button>
           </div>
         ) : null}
       </Panel>
+      <ConfirmDialog
+        open={confirm !== null}
+        onClose={() => setConfirm(null)}
+        title={confirm === 'revoke' ? 'Revoke login' : 'Restore login'}
+        description={
+          confirm === 'revoke'
+            ? 'They are signed out everywhere and cannot sign in until the login is restored. Their employee record is not changed.'
+            : 'They can sign in again with their existing password, or with a new invite link.'
+        }
+        confirmLabel={confirm === 'revoke' ? 'Revoke login' : 'Restore login'}
+        danger={confirm === 'revoke'}
+        loading={setStatus.isPending}
+        onConfirm={() => {
+          if (!login.user_id) return;
+          setStatus.mutate(
+            { userId: login.user_id, status },
+            {
+              onSuccess: () => {
+                toast.success(confirm === 'revoke' ? 'Login revoked' : 'Login restored');
+                setConfirm(null);
+              },
+              onError: (e) => setStatusError(errorMessage(e)),
+            },
+          );
+        }}
+      >
+        {statusError ? <p role="alert" data-testid="form-error" className="rounded-ctl bg-bad-bg px-3 py-2 text-[13px] font-semibold text-bad">{statusError}</p> : null}
+      </ConfirmDialog>
+      {login.user_id ? <LoginRolesDialog person={p} userId={login.user_id} current={user.data?.roles ?? []} open={roles} onClose={() => setRoles(false)} /> : null}
     </div>
   );
 }
@@ -624,61 +945,125 @@ export function AccessTab({ p }: { p: PersonDetail }) {
   return (
     <div className="flex flex-col gap-5">
       <SignInPanel p={p} />
-      {p.access.length === 0 ? (
-        <EmptyState
-          icon="link"
-          title="No app accounts"
-          description="Accounts are created by the joiner automation."
-        />
-      ) : (
-        <ul className="divide-y divide-soft rounded-xl border border-line bg-white">
-          {p.access.map((a) => (
-            <li key={a.provider} className="flex items-center gap-3 px-4 py-3 text-sm">
-              <div className="flex-1">
-                <p className="font-bold">{a.name ?? a.provider}</p>
-                {a.detail ? <p className="text-xs text-muted">{a.detail}</p> : null}
-              </div>
-              <StatusChip
-                thing="app"
-                kind={
-                  /active|created|success/i.test(a.status ?? '')
-                    ? 'good'
-                    : /fail/i.test(a.status ?? '')
-                      ? 'bad'
-                      : 'warn'
-                }
-                label={a.status ?? 'Unknown'}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
+      <Panel
+        title="App accounts"
+        description="Accounts are created by the joiner automation when the person is hired."
+        actions={
+          <Can permission="integrations:manage">
+            <ButtonLink href="/admin/integrations" variant="outline" icon="external" className="min-h-11" data-testid="link-integrations">
+              Manage in Integrations
+            </ButtonLink>
+          </Can>
+        }
+      >
+        {p.access.length === 0 ? (
+          <EmptyState icon="link" title="No app accounts" description="Nothing has been provisioned for this person yet." />
+        ) : (
+          <ul className="divide-y divide-soft">
+            {p.access.map((a) => (
+              <li key={a.provider} className="flex items-center gap-3 py-3 text-sm">
+                <div className="flex-1">
+                  <p className="font-bold">{a.name ?? a.provider}</p>
+                  {a.detail ? <p className="text-xs text-muted">{a.detail}</p> : null}
+                </div>
+                <StatusChip
+                  thing="app"
+                  kind={/active|created|success/i.test(a.status ?? '') ? 'good' : /fail/i.test(a.status ?? '') ? 'bad' : 'warn'}
+                  label={a.status ?? 'Pending'}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
     </div>
   );
 }
 
+const KIND: Record<string, string> = {
+  hired: 'Hired',
+  job_change: 'Job change',
+  promotion: 'Promotion',
+  transfer: 'Transfer',
+  manager_change: 'Manager change',
+  status_change: 'Status',
+  termination: 'Exit',
+  profile: 'Profile',
+  note: 'Note',
+};
+
 export function HistoryTab({ p }: { p: PersonDetail }) {
-  if (p.history.length === 0) return <EmptyState icon="clock" title="No history yet" />;
+  const canWrite = usePerm('people:write');
+  const toast = useToast();
+  const cancel = useCancelScheduled(p.id);
+  const [add, setAdd] = useState(false);
+  const [cancelId, setCancelId] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const btn = (id: string) =>
+    canWrite ? (
+      <Act variant={p.history.length ? 'outline' : 'primary'} icon="plus" testId={id} onClick={() => setAdd(true)}>Add note</Act>
+    ) : null;
   return (
-    <Table caption="Employment history" minWidth={560}>
-      <THead>
-        <Tr>
-          <Th>Effective</Th>
-          <Th>Change</Th>
-          <Th>By</Th>
-        </Tr>
-      </THead>
-      <TBody>
-        {p.history.map((h, i) => (
-          <Tr key={h.id ?? i} data-testid="row-history">
-            <Td className="whitespace-nowrap">
-              {h.effective_at ? formatDate(h.effective_at) : h.at ? formatDateTime(h.at) : '-'}
-            </Td>
-            <Td className="font-semibold">{h.change ?? h.description ?? h.action ?? h.field ?? '-'}</Td>
-            <Td>{h.by ?? h.actor ?? h.approved_by ?? 'System'}</Td>
-          </Tr>
-        ))}
-      </TBody>
-    </Table>
+    <>
+      <Panel title="Employment history" description="Job changes and notes, newest first. Entries from promotions, transfers and edits are written automatically." actions={btn('btn-add-note')}>
+        {canWrite ? null : <ReadOnlyNote need="people:write" />}
+        {p.history.length === 0 ? (
+          <EmptyState icon="clock" title="No history yet" description="Add a note to start the record." action={btn('btn-add-note-empty') ?? undefined} />
+        ) : (
+          <Table caption="Employment history" minWidth={560}>
+            <THead>
+              <Tr>
+                <Th>Effective</Th>
+                <Th>Type</Th>
+                <Th>Change</Th>
+                <Th>By</Th>
+                {canWrite ? <Th>Actions</Th> : null}
+              </Tr>
+            </THead>
+            <TBody>
+              {p.history.map((h, i) => (
+                <Tr key={h.id ?? i} data-testid="row-history">
+                  <Td className="whitespace-nowrap">
+                    {h.effective_at ? formatDate(h.effective_at) : h.at ? formatDateTime(h.at) : '-'}
+                  </Td>
+                  <Td>{h.kind ? <Chip kind={h.kind === 'note' ? 'info' : 'neutral'}>{KIND[h.kind] ?? h.kind}</Chip> : '-'}</Td>
+                  <Td className="font-semibold">{h.change ?? h.description ?? h.action ?? h.field ?? '-'}</Td>
+                  <Td>{h.by ?? h.actor ?? h.approved_by ?? 'System'}</Td>
+                  {canWrite ? (
+                    <Td>
+                      {h.state === 'scheduled' && h.id ? (
+                        <RowAct testId="btn-cancel-scheduled" label="Cancel scheduled change" onClick={() => { setCancelError(null); setCancelId(h.id ?? null); }} />
+                      ) : null}
+                    </Td>
+                  ) : null}
+                </Tr>
+              ))}
+            </TBody>
+          </Table>
+        )}
+      </Panel>
+      <HistoryNoteDialog person={p} open={add} onClose={() => setAdd(false)} />
+      <ConfirmDialog
+        open={cancelId !== null}
+        onClose={() => setCancelId(null)}
+        title="Cancel scheduled change"
+        description="The change will not be applied. This is audited."
+        confirmLabel="Cancel change"
+        danger
+        loading={cancel.isPending}
+        onConfirm={() => {
+          if (!cancelId) return;
+          cancel.mutate(cancelId, {
+            onSuccess: () => {
+              toast.success('Scheduled change cancelled');
+              setCancelId(null);
+            },
+            onError: (e) => setCancelError(errorMessage(e)),
+          });
+        }}
+      >
+        {cancelError ? <p role="alert" data-testid="form-error" className="rounded-ctl bg-bad-bg px-3 py-2 text-[13px] font-semibold text-bad">{cancelError}</p> : null}
+      </ConfirmDialog>
+    </>
   );
 }

@@ -122,7 +122,7 @@ func MeDashboard(ctx contractshttp.Context) contractshttp.Response {
 		WHERE po.tenant_id = $1 AND po.status = 'published' AND po.requires_acknowledgement
 			AND (NOT EXISTS (SELECT 1 FROM policy_audience a WHERE a.tenant_id = po.tenant_id AND a.policy_id = po.id)
 				OR EXISTS (SELECT 1 FROM policy_audience a WHERE a.tenant_id = po.tenant_id AND a.policy_id = po.id
-					AND (a.entity_id IS NULL OR a.entity_id = e.entity_id) AND (a.department_id IS NULL OR a.department_id = e.department_id)))
+					AND (a.entity_id IS NULL OR a.entity_id = e.entity_id) AND (a.department_id IS NULL OR a.department_id IN (SELECT department_ancestors(e.department_id)))))
 			AND NOT EXISTS (SELECT 1 FROM policy_acknowledgements pa WHERE pa.tenant_id = po.tenant_id AND pa.policy_id = po.id AND pa.version = po.current_version AND pa.employee_id = e.id)
 		ORDER BY 3 NULLS LAST, po.title, po.id LIMIT 5`, p.TenantID, eid)
 	if err != nil {

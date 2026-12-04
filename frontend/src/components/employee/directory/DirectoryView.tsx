@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { Card, PageHeader, Panel } from '@/components/ui/Card';
 import { EmptyState, ErrorState } from '@/components/ui/EmptyState';
 import { FilterBar, useDebounced } from '@/components/ui/FilterBar';
-import { Select } from '@/components/ui/Form';
+import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import { Icon } from '@/components/ui/Icon';
 import { LoadMore } from '@/components/ui/Pagination';
 import { SkeletonRows } from '@/components/ui/Skeleton';
@@ -47,7 +47,7 @@ function PersonRow({ p, onOpen }: { p: DirectoryPerson; onOpen: (id: string) => 
           </button>
         </div>
       </Td>
-      <Td>{p.department ?? ''}</Td>
+      <Td>{p.department_path ?? p.department ?? ''}</Td>
       <Td>{p.location ?? ''}</Td>
       <Td>{p.entity ?? ''}</Td>
     </Tr>
@@ -81,7 +81,7 @@ function PersonCard({
           </span>
           {!compact ? (
             <span className="block truncate text-xs text-muted">
-              {[p.department, p.entity].filter(Boolean).join(' · ')}
+              {[p.department_path ?? p.department, p.entity].filter(Boolean).join(' · ')}
             </span>
           ) : null}
         </span>
@@ -98,17 +98,19 @@ export function DirectoryView() {
   const [q, setQ] = useState(params.get('q') ?? '');
   const [entity, setEntity] = useState('');
   const [dept, setDept] = useState('');
+  const [includeSub, setIncludeSub] = useState(true);
   const [location, setLocation] = useState('');
   const [mode, setMode] = useState<Mode>('people');
   const [layout, setLayout] = useState<Layout | null>(null);
   const [selected, setSelected] = useState<string | null>(params.get('person'));
   const dq = useDebounced(q, 300);
 
-  const query = useDirectory({ q: dq, entity, dept, location });
+  const query = useDirectory({ q: dq, entity, dept, location, includeDescendants: includeSub });
   const loaded = useMemo(() => query.data?.pages.flatMap((p) => p.data) ?? [], [query.data]);
   const total = query.data?.pages[0]?.page.total ?? null;
 
-  // The server filters; matching again here keeps the list right if a filter is unsupported.
+  // The server filters (the department filter is done only there: it rolls up to sub departments); matching entity and
+  // location again here keeps the list right if a filter is unsupported.
   const rows = useMemo(
     () =>
       loaded.filter(
@@ -118,14 +120,9 @@ export function DirectoryView() {
             query.data?.pages[0]?.facets?.entities?.some(
               (f) => f.value === entity && f.label === p.entity,
             )) &&
-          (!dept ||
-            p.department === dept ||
-            query.data?.pages[0]?.facets?.departments?.some(
-              (f) => f.value === dept && f.label === p.department,
-            )) &&
           (!location || p.location === location),
       ),
-    [loaded, entity, dept, location, query.data],
+    [loaded, entity, location, query.data],
   );
 
   const facets = query.data?.pages[0]?.facets;
@@ -211,22 +208,29 @@ export function DirectoryView() {
                 ['location', 'Location', location, setLocation, locations],
               ] as const
             ).map(([key, label, value, set, opts]) => (
-              <Select
+              <SearchableSelect
                 key={key}
                 data-testid={`filter-${key}`}
                 aria-label={label}
                 value={value}
-                onChange={(e) => set(e.target.value)}
-                className="w-full sm:w-44"
-              >
-                <option value="">{label}: all</option>
-                {opts.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
+                onChange={set}
+                emptyLabel={`${label}: all`}
+                noResultsLabel={`No matching ${label.toLowerCase()}`}
+                options={opts}
+                className="w-full sm:w-52"
+              />
             ))}
+            {dept ? (
+              <label className="flex h-10 items-center gap-2 text-[13px] font-semibold">
+                <input
+                  type="checkbox"
+                  data-testid="toggle-include-sub"
+                  checked={includeSub}
+                  onChange={(e) => setIncludeSub(e.target.checked)}
+                />
+                Include sub departments
+              </label>
+            ) : null}
           </FilterBar>
 
           {query.isLoading ? (

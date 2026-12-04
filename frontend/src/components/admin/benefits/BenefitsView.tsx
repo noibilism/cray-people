@@ -71,7 +71,7 @@ export function BenefitsView() {
       ['Employee', 'Department', 'Plan', 'Provider', 'Dependants', 'Status', 'Effective'],
       ...enrolRows.map((r) => [
         r.employee_name,
-        r.department,
+        r.department_path ?? r.department,
         r.plan_name,
         r.provider_name,
         r.dependants_count,
@@ -375,7 +375,7 @@ export function BenefitsView() {
                       <Tr key={r.id} data-testid="row-enrolments">
                         <Td>
                           <p className="font-bold">{r.employee_name}</p>
-                          {r.department ? <p className="text-xs text-muted">{r.department}</p> : null}
+                          {r.department_path || r.department ? <p className="text-xs text-muted">{r.department_path || r.department}</p> : null}
                         </Td>
                         <Td>{r.plan_name ?? '-'}</Td>
                         <Td>{r.provider_name ?? '-'}</Td>

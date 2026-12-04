@@ -28,6 +28,15 @@ interface MockRun {
   reject_reason: string | null;
   approved_by_name: string | null;
   inputs: Record<string, unknown>[];
+  payout_status?: string;
+  events?: { id: string; action: string; actor_name: string | null; note: string; created_at: string }[];
+  acknowledged?: boolean;
+}
+
+/** Switches for the bank hold scenario. `released` = the held account has become effective; `nothingPayable` = every line is held. */
+export interface BankHoldState {
+  released: boolean;
+  nothingPayable: boolean;
 }
 
 const GROUPS = [
@@ -111,7 +120,78 @@ function lineFor(i: number) {
 }
 
 /** Stateful in-memory payroll API. `createPayrollHandlers()` gives a fresh store (tests); the default export is shared. */
-export function createPayrollHandlers(actor: { id: string } = { id: 'u-amina' }): HttpHandler[] {
+export function createPayrollHandlers(
+  actor: { id: string } = { id: 'u-amina' },
+  opts: { bankHold?: boolean; state?: BankHoldState } = {},
+): HttpHandler[] {
+  const state: BankHoldState = opts.state ?? { released: false, nothingPayable: false };
+  const holding = (r: MockRun) => Boolean(opts.bankHold) && !state.released && r.status !== 'draft';
+  const event = (r: MockRun, action: string, note = '') => {
+    (r.events ??= []).push({
+      id: `ev-${r.events.length + 1}`,
+      action,
+      actor_name: 'Mock user',
+      note,
+      created_at: new Date().toISOString(),
+    });
+  };
+  const acct = (bank: string, masked: string, eff: string | null) => ({
+    bank_name: bank,
+    account_masked: masked,
+    effective_from: eff,
+  });
+  /** Run detail: the run plus events and the bank exceptions the API adds. */
+  const view = (r: MockRun) => {
+    const ex = holding(r)
+      ? [
+          {
+            employee_id: 'e5',
+            employee_name: 'Wanjiru Kamau',
+            employee_number: 'EMP-005',
+            code: 'bank_on_hold',
+            severity: 'blocks_payment',
+            message: 'New bank account is on hold and there is no earlier account. The line is not paid.',
+            excluded_from_payment: true,
+            net_minor: 38000000,
+            currency: r.currency,
+            paying_account: null,
+            pending_account: acct('Zenith Bank', '****5678', '2026-12-09'),
+            acknowledged: Boolean(r.acknowledged),
+            acknowledged_by: r.acknowledged ? 'Finance checker' : null,
+            acknowledged_at: r.acknowledged ? '2026-12-04T10:00:00Z' : null,
+          },
+          {
+            employee_id: 'e2',
+            employee_name: 'Tunde Bello',
+            employee_number: 'EMP-002',
+            code: 'bank_change_pending',
+            severity: 'warning',
+            message: 'Bank account changed. The previous account is paid until the new one is effective.',
+            excluded_from_payment: false,
+            net_minor: 48000000,
+            currency: r.currency,
+            paying_account: acct('Access Bank', '****1234', '2025-01-09'),
+            pending_account: acct('GTBank', '****9999', '2026-12-09'),
+            acknowledged: Boolean(r.acknowledged),
+            acknowledged_by: r.acknowledged ? 'Finance checker' : null,
+            acknowledged_at: r.acknowledged ? '2026-12-04T10:00:00Z' : null,
+          },
+        ]
+      : [];
+    const open = ex.filter((e) => !e.acknowledged).length;
+    return {
+      ...r,
+      payout_status: r.payout_status ?? 'pending',
+      ...(ex.length ? { exceptions: ex } : {}),
+      exception_summary: {
+        count: ex.length,
+        unacknowledged: open,
+        excluded_count: ex.filter((e) => e.excluded_from_payment).length,
+        excluded_net_minor: ex.filter((e) => e.excluded_from_payment).reduce((a, e) => a + e.net_minor, 0),
+        requires_acknowledgement: open > 0,
+      },
+    };
+  };
   /** Acting user: the mock session cookie when present (mock-api), else the test-controlled actor. */
   const who = (request: Request) => {
     const m = /cray_at=mock-([a-z]+)/.exec(request.headers.get('cookie') ?? '');
@@ -166,7 +246,7 @@ export function createPayrollHandlers(actor: { id: string } = { id: 'u-amina' })
   const step = (id: string, fn: (r: MockRun) => Response | void) => {
     const r = find(id);
     if (!r) return err(404, 'not_found', 'Run not found');
-    return fn(r) ?? HttpResponse.json({ data: r });
+    return fn(r) ?? HttpResponse.json({ data: view(r) });
   };
   const conflict = (m: string) => err(409, 'conflict', m);
 
@@ -214,14 +294,22 @@ export function createPayrollHandlers(actor: { id: string } = { id: 'u-amina' })
     }),
     http.get(`${API}/admin/payroll/runs/:id`, ({ params }) => {
       const r = find(String(params.id));
-      return r ? HttpResponse.json({ data: r }) : err(404, 'not_found', 'Run not found');
+      return r ? HttpResponse.json({ data: view(r) }) : err(404, 'not_found', 'Run not found');
     }),
     http.get(`${API}/admin/payroll/runs/:id/lines`, ({ params, request }) => {
       const r = find(String(params.id));
       if (!r) return err(404, 'not_found', 'Run not found');
       const q = (new URL(request.url).searchParams.get('q') ?? '').toLowerCase();
       if (r.status === 'draft') return HttpResponse.json({ data: [], page: { total: 0 } });
-      const data = PEOPLE.map((_, i) => lineFor(i)).filter((l) => l.employee_name.toLowerCase().includes(q));
+      const data = PEOPLE.map((_, i) => lineFor(i))
+        .map((l) =>
+          holding(r) && l.employee_id === 'e5'
+            ? { ...l, bank_status: 'on_hold', excluded_from_payment: true, bank_pending_from: '2026-12-09' }
+            : holding(r) && l.employee_id === 'e2'
+              ? { ...l, bank_status: 'prior_in_use', excluded_from_payment: false, bank_pending_from: '2026-12-09' }
+              : { ...l, bank_status: 'ok', excluded_from_payment: false, bank_pending_from: null },
+        )
+        .filter((l) => l.employee_name.toLowerCase().includes(q));
       return HttpResponse.json({ data, page: { total: data.length, next_cursor: null } });
     }),
     http.get(`${API}/admin/payroll/runs/:id/variance`, () =>
@@ -260,22 +348,37 @@ export function createPayrollHandlers(actor: { id: string } = { id: 'u-amina' })
           employer_cost_minor: t.cost,
           pay_date: `${r.period}-25`,
         });
+        r.acknowledged = false;
+        event(r, 'calculated');
       }),
     ),
     http.post(`${API}/admin/payroll/runs/:id/submit`, ({ params }) =>
       step(String(params.id), (r) => {
         if (r.status !== 'calculated') return conflict('Calculate first');
         r.status = 'pending_approval';
+        event(r, 'submitted');
       }),
     ),
-    http.post(`${API}/admin/payroll/runs/:id/approve`, ({ params, request }) =>
-      step(String(params.id), (r) => {
+    http.post(`${API}/admin/payroll/runs/:id/approve`, async ({ params, request }) => {
+      const b = (await request.json().catch(() => ({}))) as { acknowledge_exceptions?: boolean; note?: string };
+      return step(String(params.id), (r) => {
         if (r.status !== 'pending_approval') return conflict('Not pending approval');
         if (r.created_by === who(request))
           return err(403, 'forbidden', 'The preparer cannot approve their own run');
+        if (holding(r) && !r.acknowledged) {
+          if (b.acknowledge_exceptions !== true)
+            return err(409, 'conflict', '2 bank exceptions must be acknowledged before this run can be approved', {
+              code: 'exceptions_unacknowledged',
+              unacknowledged: 2,
+              excluded_count: 1,
+            });
+          r.acknowledged = true;
+          event(r, 'exceptions_acknowledged', '2 bank exceptions acknowledged');
+        }
         Object.assign(r, { status: 'approved', approved_by_name: 'Finance checker' });
-      }),
-    ),
+        event(r, 'approved', b.note ?? '');
+      });
+    }),
     http.post(`${API}/admin/payroll/runs/:id/reject`, async ({ params, request }) => {
       const b = (await request.json().catch(() => ({}))) as { reason?: string };
       if (!b.reason)
@@ -288,7 +391,18 @@ export function createPayrollHandlers(actor: { id: string } = { id: 'u-amina' })
     http.post(`${API}/admin/payroll/runs/:id/pay`, ({ params }) =>
       step(String(params.id), (r) => {
         if (r.status !== 'approved') return conflict('Only approved runs can be paid');
-        Object.assign(r, { status: 'paid', provider: 'mock' });
+        if (holding(r) && state.nothingPayable)
+          return err(409, 'conflict', 'nothing can be paid yet: 2 employees have a bank account on hold or missing', {
+            code: 'bank_on_hold',
+            held_count: 2,
+          });
+        if (holding(r)) {
+          Object.assign(r, { payout_status: 'partial', provider: 'mock' });
+          event(r, 'payment_held', '1 lines not paid: bank account on hold or missing');
+          return;
+        }
+        Object.assign(r, { status: 'paid', provider: 'mock', payout_status: 'completed' });
+        event(r, 'paid');
       }),
     ),
     http.post(`${API}/admin/payroll/runs/:id/reverse`, ({ params }) =>
@@ -312,6 +426,29 @@ export function createPayrollHandlers(actor: { id: string } = { id: 'u-amina' })
       ({ params }) =>
         new HttpResponse(`mock ${String(params.kind)} file\n`, { headers: { 'Content-Type': 'text/csv' } }),
     ),
+    http.get(`${API}/admin/payroll/profiles`, ({ request }) => {
+      const hold = Boolean(opts.bankHold) && !state.released;
+      const q = (new URL(request.url).searchParams.get('q') ?? '').toLowerCase();
+      const data = PEOPLE.filter((p) => p[1].toLowerCase().includes(q)).map((p, i) => ({
+        id: `pp-${p[0]}`,
+        employee_id: p[0],
+        employee_name: p[1],
+        employee_number: `EMP-00${i + 1}`,
+        entity_name: 'GPay Instant Solutions',
+        pay_group_name: 'Monthly staff',
+        currency: 'NGN',
+        bank_name: 'Access Bank',
+        bank_account: p[0] === 'e5' && hold ? '' : '****1234',
+        bank_on_hold: p[0] === 'e5' || p[0] === 'e2' ? hold : false,
+        bank_effective_from: hold && (p[0] === 'e5' || p[0] === 'e2') ? '2026-12-09' : null,
+        pending_bank:
+          hold && (p[0] === 'e5' || p[0] === 'e2')
+            ? { bank_name: 'Zenith Bank', account_masked: '****5678', effective_from: '2026-12-09' }
+            : null,
+        status: 'active',
+      }));
+      return HttpResponse.json({ data, page: { total: data.length } });
+    }),
     http.get(`${API}/admin/payroll/pay-groups`, () =>
       HttpResponse.json({ data: groups, page: { total: groups.length } }),
     ),

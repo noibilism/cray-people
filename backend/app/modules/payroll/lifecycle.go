@@ -2,6 +2,7 @@ package payroll
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	contractshttp "github.com/goravel/framework/contracts/http"
 
 	"crayhr/app/core"
+	"crayhr/app/lib/bankacct"
 	"crayhr/app/lib/payengine"
 )
 
@@ -237,6 +239,30 @@ func ApproveRun(ctx contractshttp.Context) contractshttp.Response {
 			Meta: map[string]any{"reason": "maker_checker"}})
 		return core.Fail(ctx, err)
 	}
+	var req approveReq
+	if err := optionalBody(ctx, &req); err != nil {
+		return core.Fail(ctx, err)
+	}
+	// bank exceptions (held or missing accounts, accounts changed in the hold window) need the checker's explicit acknowledgement
+	rd, err := runDetail(ctx, db, tenant, id, "payroll:approve")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	exceptions, err := runExceptions(ctx, db, tenant, &rd)
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	if sum := summarize(exceptions); sum.Unacknowledged > 0 {
+		if !req.AcknowledgeExceptions {
+			_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.run.approve", ObjectType: "payroll_run", ObjectID: id.String(), EntityID: &r.EntityID, Result: core.ResultDenied,
+				Meta: map[string]any{"reason": "bank_exceptions_unacknowledged", "count": sum.Unacknowledged}})
+			return core.Fail(ctx, core.ErrConflict(fmt.Sprintf("%d bank exceptions must be acknowledged before this run can be approved (send acknowledge_exceptions: true)", sum.Unacknowledged)).
+				WithDetail("code", "exceptions_unacknowledged").WithDetail("unacknowledged", sum.Unacknowledged).WithDetail("excluded_count", sum.ExcludedCount))
+		}
+		if err := acknowledgeExceptions(ctx, db, tenant, r, exceptions, p.UserID, req.Note); err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+	}
 	slips, err := loadSlipsForRun(ctx, db, tenant, id)
 	if err != nil {
 		return core.Fail(ctx, internal(err))
@@ -321,13 +347,14 @@ type slipRow struct {
 	Net        int64
 	PayStatus  string
 	BankEnc    *string
+	BankEff    *time.Time // effective date of the account the line pays (nil: no hold)
 	Slip       *payengine.Payslip
 }
 
 // loadSlipRows reads payslips of a run; with withBank the real account numbers are decrypted into the slips
 // (needed only for bank files and payouts; never log or return them).
 func loadSlipRows(ctx context.Context, db core.DBTX, tenant, runID uuid.UUID, notPaidOnly, withBank bool) ([]slipRow, error) {
-	q := `SELECT id, employee_id, net_minor, pay_status, bank_enc, slip FROM payroll_lines WHERE tenant_id=$1 AND run_id=$2`
+	q := `SELECT id, employee_id, net_minor, pay_status, bank_enc, bank_effective_from, slip FROM payroll_lines WHERE tenant_id=$1 AND run_id=$2`
 	if notPaidOnly {
 		q += ` AND pay_status <> 'success'`
 	}
@@ -340,8 +367,13 @@ func loadSlipRows(ctx context.Context, db core.DBTX, tenant, runID uuid.UUID, no
 	for rows.Next() {
 		var sr slipRow
 		var raw []byte
-		if err := rows.Scan(&sr.LineID, &sr.EmployeeID, &sr.Net, &sr.PayStatus, &sr.BankEnc, &raw); err != nil {
+		var eff sql.NullTime
+		if err := rows.Scan(&sr.LineID, &sr.EmployeeID, &sr.Net, &sr.PayStatus, &sr.BankEnc, &eff, &raw); err != nil {
 			return nil, err
+		}
+		if eff.Valid {
+			d := bankacct.Day(eff.Time)
+			sr.BankEff = &d
 		}
 		var s payengine.Payslip
 		if err := json.Unmarshal(raw, &s); err != nil {
@@ -353,6 +385,9 @@ func loadSlipRows(ctx context.Context, db core.DBTX, tenant, runID uuid.UUID, no
 				return nil, err
 			}
 			s.Employee.Bank.AccountNumber = acct
+			if sr.BankEff != nil {
+				s.Employee.Bank.EffectiveFrom = *sr.BankEff // checked again by bank files and every payout provider
+			}
 		}
 		sr.Slip = &s
 		out = append(out, sr)
@@ -386,15 +421,22 @@ func PayRun(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil {
 		return core.Fail(ctx, internal(err))
 	}
-	slips := make([]*payengine.Payslip, 0, len(rows))
+	// the bank hold is enforced here, at the moment money moves: only lines whose account is effective today are paid
+	payRows, held, switched, err := planRelease(ctx, db, tenant, r, rows, true)
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	slips := make([]*payengine.Payslip, 0, len(payRows))
 	byEmp := map[string]slipRow{}
-	for _, sr := range rows {
-		if sr.Net > 0 {
-			slips = append(slips, sr.Slip)
-			byEmp[sr.Slip.Employee.ID] = sr
-		}
+	for _, sr := range payRows {
+		slips = append(slips, sr.Slip)
+		byEmp[sr.Slip.Employee.ID] = sr
 	}
 	if len(slips) == 0 {
+		if len(held) > 0 {
+			return core.Fail(ctx, core.ErrConflict(fmt.Sprintf("nothing can be paid yet: %d employees have a bank account on hold or missing", len(held))).
+				WithDetail("code", "bank_on_hold").WithDetail("held_count", len(held)))
+		}
 		return core.Fail(ctx, core.ErrConflict("nothing left to pay"))
 	}
 	ref := "SAL-" + r.Period + "-" + r.EntityCode
@@ -476,15 +518,27 @@ func PayRun(ctx contractshttp.Context) contractshttp.Response {
 		}
 		_ = core.Notify(ctx, r.CreatedBy, "payroll.run.paid", "Payroll paid", fmt.Sprintf("%s payroll for %s was paid.", r.EntityName, r.Period), "/admin/payroll/runs/"+id.String())
 	} else {
-		if _, err := db.ExecContext(ctx, `UPDATE payroll_runs SET payout_status=$3, provider=$4, updated_at=now() WHERE tenant_id=$1 AND id=$2`, tenant, id, status, res.Provider); err != nil {
+		ps := status
+		if len(res.FailedRefs()) == 0 {
+			ps = "partial" // everything sent was paid; only lines held for their bank account remain
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE payroll_runs SET payout_status=$3, provider=$4, updated_at=now() WHERE tenant_id=$1 AND id=$2`, tenant, id, ps, res.Provider); err != nil {
 			return core.Fail(ctx, internal(err))
 		}
-		if err := recordEvent(ctx, db, tenant, id, "payment_failed", p.UserID, fmt.Sprintf("%d of %d payments failed", len(res.FailedRefs()), len(res.Items))); err != nil {
-			return core.Fail(ctx, internal(err))
+		if len(res.FailedRefs()) > 0 {
+			if err := recordEvent(ctx, db, tenant, id, "payment_failed", p.UserID, fmt.Sprintf("%d of %d payments failed", len(res.FailedRefs()), len(res.Items))); err != nil {
+				return core.Fail(ctx, internal(err))
+			}
+		}
+		if len(held) > 0 {
+			if err := recordEvent(ctx, db, tenant, id, "payment_held", p.UserID, fmt.Sprintf("%d lines not paid: bank account on hold or missing", len(held))); err != nil {
+				return core.Fail(ctx, internal(err))
+			}
 		}
 	}
 	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.run.pay", ObjectType: "payroll_run", ObjectID: id.String(), EntityID: &r.EntityID, Sensitive: true,
-		After: map[string]any{"period": r.Period, "provider": res.Provider, "batch_ref": res.BatchRef, "status": status, "succeeded": res.Succeeded.Minor, "failed": res.Failed.Minor, "attempt": attempt}})
+		After: map[string]any{"period": r.Period, "provider": res.Provider, "batch_ref": res.BatchRef, "status": status, "succeeded": res.Succeeded.Minor, "failed": res.Failed.Minor, "attempt": attempt,
+			"held_bank_lines": len(held), "released_on_effective_account": switched}})
 	return respondRun(ctx, id, "payroll:pay")
 }
 

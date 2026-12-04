@@ -9,6 +9,7 @@ import {
   entityList,
   lineList,
   peopleList,
+  profileList,
   runList,
   runResponse,
   statutoryResponse,
@@ -24,6 +25,7 @@ export const payrollKeys = {
   variance: (id: string) => ['payroll', 'variance', id] as const,
   config: (kind: string) => ['payroll', 'config', kind] as const,
   statutory: ['payroll', 'statutory'] as const,
+  profiles: (q: string) => ['payroll', 'profiles', q] as const,
 };
 
 export function useRuns(params: { year?: string; status?: string; entity?: string }) {
@@ -122,19 +124,48 @@ const FAIL: Record<Step, string> = {
   reverse: 'Could not reverse',
 };
 
+export interface StepBody {
+  reason?: string;
+  /** Approve only: the approver has reviewed the bank exceptions of the run. */
+  acknowledge_exceptions?: boolean;
+  note?: string;
+}
+
+/** Pay answers with the run; a partial payout means lines are held for a bank account that is not effective yet. */
+function paySuccess(r: unknown): string {
+  const run = (r && typeof r === 'object' && 'data' in r ? (r as { data: unknown }).data : r) as {
+    payout_status?: string;
+  } | null;
+  return run?.payout_status === 'partial' ? 'Payment sent, some lines held' : DONE.pay;
+}
+
 /** One mutation per lifecycle step. Each press mints its own idempotency key. */
 export function useRunStep(
   id: string,
   step: Step,
   opts: { silentError?: boolean; onDone?: () => void } = {},
 ) {
-  return useAction<{ reason?: string } | undefined>({
+  return useAction<StepBody | undefined>({
     mutationFn: (body) => api.post(`/admin/payroll/runs/${id}/${step}`, body, { idempotencyKey: newKey() }),
     invalidate: [payrollKeys.all],
-    success: DONE[step],
+    success: step === 'pay' ? paySuccess : DONE[step],
     errorTitle: FAIL[step],
     silentError: opts.silentError,
     onDone: opts.onDone,
+  });
+}
+
+export function useProfiles(q: string, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: payrollKeys.profiles(q),
+    enabled,
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
+      api.get('/admin/payroll/profiles', { query: { q, page: pageParam, limit: 50 }, schema: profileList }),
+    getNextPageParam: (last, all) => {
+      const loaded = all.reduce((n, p) => n + p.data.length, 0);
+      return last.data.length > 0 && loaded < (last.page.total ?? 0) ? all.length + 1 : undefined;
+    },
   });
 }
 

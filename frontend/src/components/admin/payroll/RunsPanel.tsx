@@ -1,5 +1,6 @@
 'use client';
 
+import { EntitySelect } from '@/components/selects';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
@@ -10,7 +11,7 @@ import { FilterBar } from '@/components/ui/FilterBar';
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table';
 import { formatDate, formatMoney } from '@/lib/format';
 import { useSession } from '@/lib/auth/context';
-import { useConfigList, useCreateRun, useEntities, useRuns } from '@/features/admin-payroll/hooks';
+import { useConfigList, useCreateRun, useRuns } from '@/features/admin-payroll/hooks';
 import { periodLabel, runStatus } from '@/features/admin-payroll/schemas';
 import { splitApiError } from '@/features/workflow/util';
 import { useDefaultCurrency } from '@/features/workflow/hooks';
@@ -39,7 +40,6 @@ export function RunsPanel() {
   const [entity, setEntity] = useState('');
   const [years, setYears] = useState<string[]>([]);
   const runs = useRuns({ year, status, entity });
-  const entities = useEntities();
   const rows = useMemo(() => runs.data?.data ?? [], [runs.data]);
   const cur = useDefaultCurrency(rows[0]?.currency);
 
@@ -134,19 +134,14 @@ export function RunsPanel() {
         </label>
         <label className="flex items-center gap-2 text-[13px] font-bold">
           Entity
-          <Select
+          <EntitySelect
+            aria-label="Entity"
             data-testid="filter-entity"
-            className="w-52"
+            className="w-full sm:w-52"
+            emptyLabel="All entities"
             value={entity}
-            onChange={(e) => setEntity(e.target.value)}
-          >
-            <option value="">All entities</option>
-            {(entities.data?.data ?? []).map((en) => (
-              <option key={en.id} value={en.id}>
-                {en.name}
-              </option>
-            ))}
-          </Select>
+            onChange={setEntity}
+          />
         </label>
       </FilterBar>
 
@@ -221,18 +216,13 @@ export function RunsPanel() {
         onSubmit={submit}
       >
         <FormField name="entity" label="Entity" required error={errors.entity}>
-          <Select
+          <EntitySelect
+            name="entity"
             data-testid="field-entity"
+            required
             value={f.entity}
-            onChange={(e) => setF((p) => ({ ...p, entity: e.target.value }))}
-          >
-            <option value="">Select an entity</option>
-            {(entities.data?.data ?? []).map((en) => (
-              <option key={en.id} value={en.id}>
-                {en.name}
-              </option>
-            ))}
-          </Select>
+            onChange={(entity) => setF((p) => ({ ...p, entity }))}
+          />
         </FormField>
         <FormField name="pay_group" label="Pay group" required error={errors.pay_group}>
           <Select

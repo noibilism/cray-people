@@ -1,8 +1,9 @@
+import { pickOption } from '@/test/combobox';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { renderWithApp } from '@/components/admin/workflow/test-utils';
-import { createRecruitmentHandlers } from '@/mocks/modules/admin-recruitment';
+import { createRecruitmentHandlers, lastVacancyBody } from '@/mocks/modules/admin-recruitment';
 import { workflowSupportHandlers } from '@/mocks/modules/workflow-support';
 import { setupMockApi } from '@/test/msw';
 import { stageLabel, vacancyStatus, candidateName } from '@/features/admin-recruitment/schemas';
@@ -32,10 +33,13 @@ describe('RecruitmentView', () => {
     await userEvent.click(within(d).getByTestId('btn-submit'));
     expect(await screen.findByTestId('error-title')).toBeInTheDocument();
     await userEvent.type(within(d).getByTestId('field-title'), 'QA Engineer');
-    await userEvent.type(within(d).getByTestId('field-department'), 'Engineering');
+    await pickOption(userEvent, within(d).getByTestId('field-department'), 'Engineering');
     await userEvent.type(within(d).getByTestId('field-location'), 'Lagos');
     await userEvent.type(within(d).getByTestId('field-description'), 'Test things');
     await userEvent.click(within(d).getByTestId('btn-submit'));
+    // The vacancy carries the department id, never the name.
+    await waitFor(() => expect(lastVacancyBody).toMatchObject({ title: 'QA Engineer', department_id: 'd1' }));
+    expect(lastVacancyBody).not.toHaveProperty('department');
     const row = await waitFor(() => {
       const r = screen.getAllByTestId('row-vacancies').find((x) => x.textContent?.includes('QA Engineer'));
       expect(r).toBeTruthy();
@@ -91,10 +95,7 @@ describe('RecruitmentView', () => {
     await userEvent.click(within(h).getByTestId('btn-submit'));
     expect(await screen.findByTestId('error-start_date')).toBeInTheDocument();
     await userEvent.type(within(h).getByTestId('field-start_date'), '2027-01-04');
-    await waitFor(() =>
-      expect((within(h).getByTestId('field-entity') as HTMLSelectElement).options.length).toBeGreaterThan(1),
-    );
-    await userEvent.selectOptions(within(h).getByTestId('field-entity'), 'ent-1');
+    await pickOption(userEvent, within(h).getByTestId('field-entity'), 'ent-1', { by: 'value' });
     await userEvent.click(within(h).getByTestId('btn-submit'));
     await waitFor(() => expect(screen.getAllByTestId('column-hired')[0]).toHaveTextContent(/Ngozi/));
   });

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AreaChart, Donut, Funnel, HBars, Heatmap, MovementBars, StackedBars, C } from '@/components/charts';
 import {
   Avatar,
@@ -23,12 +23,12 @@ import {
   Tr,
   type ChipKind,
 } from '@/components/ui';
-import { useDashboard, useEntities } from '@/features/dashboard/hooks';
+import { useDashboard } from '@/features/dashboard/hooks';
 import type { Dashboard } from '@/features/dashboard/schemas';
 import { formatDateTime, formatMoneyCompact, formatNumber } from '@/lib/format';
 import { errorMessage, isApiError } from '@/lib/errors';
 import { Can } from '@/lib/auth/context';
-import { FilterSelect, TabList } from '../people/form';
+import { FilterPicker, TabList } from '../people/form';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -58,13 +58,8 @@ export function DashboardView() {
   const [from, setFrom] = useState(yearStart());
   const [to, setTo] = useState(today());
   const [tab, setTab] = useState('overview');
-  const entities = useEntities();
-  const q = useDashboard({ entity, from, to });
-
-  const entityOptions = useMemo(
-    () => (entities.data ?? []).map((e) => ({ value: e.id, label: e.name })),
-    [entities.data],
-  );
+  const [deptLevel, setDeptLevel] = useState('1');
+  const q = useDashboard({ entity, from, to, deptLevel: Number(deptLevel) });
 
   return (
     <div data-testid="page-admin" className="flex flex-col gap-6">
@@ -73,12 +68,12 @@ export function DashboardView() {
         description={q.data?.entity_count ? `${q.data.entity_count} entities` : 'Group dashboard'}
         actions={
           <>
-            <FilterSelect
+            <FilterPicker
+              kind="entity"
               name="entity"
               label="Entity"
               value={entity}
               onChange={setEntity}
-              options={entityOptions}
               allLabel="All entities"
             />
             <label className="flex items-center gap-2 text-[13px] font-semibold text-muted">
@@ -102,6 +97,21 @@ export function DashboardView() {
                 onChange={(e) => setTo(e.target.value)}
                 className="h-10 rounded-ctl border border-[#D5E2F5] bg-white px-2 text-sm font-semibold text-navy"
               />
+            </label>
+            <label className="flex items-center gap-2 text-[13px] font-semibold text-muted">
+              Departments
+              <select
+                data-testid="filter-dept-level"
+                aria-label="Group department charts by level"
+                value={deptLevel}
+                onChange={(e) => setDeptLevel(e.target.value)}
+                className="h-10 rounded-ctl border border-[#D5E2F5] bg-white px-2 text-sm font-semibold text-navy"
+              >
+                <option value="1">Top level</option>
+                <option value="2">Down to level 2</option>
+                <option value="3">Down to level 3</option>
+                <option value="0">Full path</option>
+              </select>
             </label>
             <Can permission="reports:read">
               <ButtonLink href="/admin/reports" variant="outline" icon="dl">
@@ -478,8 +488,8 @@ function DashboardBody({ d, tab }: { d: Dashboard; tab: string }) {
                               <Avatar name={a.employee} size={28} />
                               <span>
                                 {a.employee}
-                                {a.department ? (
-                                  <span className="block text-xs text-muted">{a.department}</span>
+                                {a.department_path || a.department ? (
+                                  <span className="block text-xs text-muted">{a.department_path || a.department}</span>
                                 ) : null}
                               </span>
                             </span>

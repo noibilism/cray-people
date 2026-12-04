@@ -10,6 +10,8 @@ export const vacancySchema = z.object({
   id: z.string(),
   title: z.string(),
   department: s,
+  department_id: s,
+  department_path: s,
   location: s,
   entity_id: s,
   entity_name: s,

@@ -7,12 +7,14 @@ import { TabBar, TabPanel } from '@/components/admin/workflow/TabBar';
 import { ConfigPanel } from './ConfigPanel';
 import { CONFIG_SPECS } from './configSpecs';
 import { MockBanner } from './MockBanner';
+import { ProfilesPanel } from './ProfilesPanel';
 import { RunsPanel } from './RunsPanel';
 import { StatutoryPanel } from './StatutoryPanel';
 
 const TABS = [
   { id: 'runs', label: 'Runs' },
   ...CONFIG_SPECS.map((s) => ({ id: s.tab, label: s.title.split(' and ')[0] ?? s.title })),
+  { id: 'profiles', label: 'Pay profiles' },
   { id: 'statutory', label: 'Statutory' },
 ];
 
@@ -35,6 +37,9 @@ export function PayrollView() {
           <ConfigPanel spec={s} canWrite={can('payroll:run')} />
         </TabPanel>
       ))}
+      <TabPanel id="profiles" active={tab}>
+        <ProfilesPanel />
+      </TabPanel>
       <TabPanel id="statutory" active={tab}>
         <StatutoryPanel />
       </TabPanel>

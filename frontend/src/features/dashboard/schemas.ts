@@ -60,6 +60,7 @@ export const dashboardSchema = z
               type: z.string(),
               employee: z.string(),
               department: z.string().nullish(),
+              department_path: z.string().nullish(),
               entity: z.string().nullish(),
               waiting: z.string().nullish(),
               breached: z.boolean().nullish(),

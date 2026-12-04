@@ -1,4 +1,5 @@
 import { http, HttpResponse, type HttpHandler } from 'msw';
+import { mockDepartmentLabel } from './departments';
 
 const API = '*/api/v1';
 const err = (status: number, code: string, message: string, details: Record<string, unknown> = {}) =>
@@ -6,13 +7,18 @@ const err = (status: number, code: string, message: string, details: Record<stri
 
 type R = Record<string, unknown>;
 
+/** The last body the mock received on a vacancy write (tests assert that `department_id` is sent). */
+export let lastVacancyBody: Record<string, unknown> | null = null;
+
 /** Stateful recruitment + public careers mock. */
 export function createRecruitmentHandlers(): HttpHandler[] {
   const vacancies: R[] = [
     {
       id: 'v1',
       title: 'Backend engineer',
-      department: 'Engineering',
+      department: 'Platform',
+      department_id: 'd-plt',
+      department_path: 'Engineering / Platform',
       location: 'Lagos',
       entity_name: 'GPay Instant Solutions',
       employment_type: 'full_time',
@@ -99,14 +105,20 @@ export function createRecruitmentHandlers(): HttpHandler[] {
       const b = (await request.json()) as R;
       if (!b.title)
         return err(422, 'validation_failed', 'Invalid', { fields: { title: 'Title is required' } });
-      const v = { id: `v${vacancies.length + 1}`, status: 'draft', applicants_count: 0, ...b };
+      const dept = mockDepartmentLabel(b.department_id);
+      if (b.department_id && !dept)
+        return err(422, 'validation_failed', 'Invalid', { fields: { department_id: 'is not a department' } });
+      lastVacancyBody = b;
+      const v = { id: `v${vacancies.length + 1}`, status: 'draft', applicants_count: 0, ...b, ...(dept ?? {}) };
       vacancies.push(v);
       return HttpResponse.json({ data: v }, { status: 201 });
     }),
     http.patch(`${API}/admin/recruitment/vacancies/:id`, async ({ params, request }) => {
       const v = vacancies.find((x) => x.id === params.id);
       if (!v) return err(404, 'not_found', 'Not found');
-      Object.assign(v, await request.json());
+      const b = (await request.json()) as R;
+      lastVacancyBody = b;
+      Object.assign(v, b, mockDepartmentLabel(b.department_id) ?? {});
       return HttpResponse.json({ data: v });
     }),
     http.post(`${API}/admin/recruitment/vacancies/:id/publish`, ({ params }) => {

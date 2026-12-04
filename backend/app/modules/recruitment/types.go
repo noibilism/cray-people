@@ -98,6 +98,8 @@ type vacancyOut struct {
 	ID              uuid.UUID   `json:"id"`
 	Title           string      `json:"title"`
 	Department      string      `json:"department"`
+	DepartmentID    *uuid.UUID  `json:"department_id"`
+	DepartmentPath  string      `json:"department_path"`
 	Location        string      `json:"location"`
 	EntityID        *uuid.UUID  `json:"entity_id"`
 	EntityName      string      `json:"entity_name"`

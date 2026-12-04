@@ -142,7 +142,7 @@ func seedAccounts(ctx context.Context, tx core.DBTX, tenantID uuid.UUID) error {
 		       ELSE (10000000 + (('x' || substr(md5(e.id::text || m.provider), 1, 7))::bit(28)::int % 80000000))::text END,
 		  'active', coalesce(m.items, '[]'::jsonb), e.start_date::timestamptz + interval '8 hours', e.start_date::timestamptz + interval '8 hours'
 		FROM employees e
-		LEFT JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
+		LEFT JOIN (SELECT dp.tenant_id, dp.id, dp.names[1] AS name FROM department_paths dp) d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
 		JOIN LATERAL (
 		  SELECT 'slack'::text AS provider, '[{"kind":"channel","ref":"general","name":"#general"}]'::jsonb AS items
 		  UNION ALL SELECT 'google_workspace', '[{"kind":"group","ref":"all-staff@crayfinance.com","name":"all-staff"}]'::jsonb
@@ -173,7 +173,7 @@ func seedHistory(ctx context.Context, tx core.DBTX, sc core.SeedCtx) error {
 	  SELECT e.id, e.first_name, e.last_name, e.work_email, e.start_date, e.job_title, en.code AS entity, coalesce(d.name,'') AS dept,
 	         row_number() OVER (ORDER BY e.start_date DESC, e.employee_number) AS rn
 	  FROM employees e JOIN entities en ON en.tenant_id=e.tenant_id AND en.id=e.entity_id
-	  LEFT JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
+	  LEFT JOIN (SELECT dp.tenant_id, dp.id, dp.names[1] AS name FROM department_paths dp) d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
 	  WHERE e.tenant_id=$1 AND e.status IN ('active','on_leave','notice') AND e.start_date <= current_date),
 	steps(seq, provider, kind, title, hrs) AS (VALUES
 	  (1,'slack','create','Create account in Slack', -72),
@@ -208,7 +208,7 @@ func seedHistory(ctx context.Context, tx core.DBTX, sc core.SeedCtx) error {
 	  SELECT e.id, e.first_name, e.last_name, e.work_email, e.job_title, en.code AS entity, coalesce(d.name,'') AS dept,
 	         row_number() OVER (ORDER BY e.employee_number) AS rn
 	  FROM employees e JOIN entities en ON en.tenant_id=e.tenant_id AND en.id=e.entity_id
-	  JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
+	  JOIN (SELECT dp.tenant_id, dp.id, dp.names[1] AS name FROM department_paths dp) d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
 	  WHERE e.tenant_id=$1 AND e.status='active' AND d.name IN ('Engineering','Product','Finance','Compliance') AND e.start_date < current_date - 120),
 	steps(seq, provider, ref, gname, kind) AS (VALUES
 	  (1,'github','engineering','Engineering team','add_group'),
@@ -259,7 +259,7 @@ func seedStory(ctx context.Context, tx core.DBTX, tid uuid.UUID) error {
 		{"approval-aws-2", "aws_iam", "add_group", "mover", "Add to ReadOnly access in AWS IAM Identity Center", "awaiting_approval", "", 7, 0.1, 0},
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.first_name, e.last_name, e.work_email, e.job_title, en.code, d.name
-		FROM employees e JOIN entities en ON en.tenant_id=e.tenant_id AND en.id=e.entity_id JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
+		FROM employees e JOIN entities en ON en.tenant_id=e.tenant_id AND en.id=e.entity_id JOIN (SELECT dp.tenant_id, dp.id, dp.names[1] AS name FROM department_paths dp) d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
 		WHERE e.tenant_id=$1 AND e.status='active' AND d.name='Engineering' AND e.start_date < current_date - 120 ORDER BY e.employee_number LIMIT 12`, tid)
 	if err != nil {
 		return err

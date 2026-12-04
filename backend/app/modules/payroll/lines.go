@@ -1,6 +1,7 @@
 package payroll
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -40,18 +41,29 @@ type lineOut struct {
 	BankAccount          string    `json:"bank_account"`
 	PayStatus            string    `json:"pay_status"`
 	FailureCode          *string   `json:"failure_code"`
+	// BankStatus is ok, prior_in_use (a changed account is on hold, the previous one is paid), on_hold (no usable
+	// account yet: not paid) or missing (no account: not paid). ExcludedFromPayment is true for the last two.
+	BankStatus          string  `json:"bank_status"`
+	ExcludedFromPayment bool    `json:"excluded_from_payment"`
+	BankPendingFrom     *string `json:"bank_pending_from"`
 }
 
 const lineCols = `l.id, l.employee_id, l.employee_name, l.employee_number, l.department, l.currency, l.basic_minor, l.allowances_minor, l.bonus_minor, l.gross_minor,
 	l.tax_minor, l.pension_employee_minor, l.pension_employer_minor, l.nhf_minor, l.statutory_other_minor, l.loans_minor, l.other_deductions_minor,
-	l.total_deductions_minor, l.net_minor, l.employer_cost_minor, l.prev_net_minor, l.change_note, l.warnings, l.bank_name, l.bank_last4, l.pay_status, l.failure_code`
+	l.total_deductions_minor, l.net_minor, l.employer_cost_minor, l.prev_net_minor, l.change_note, l.warnings, l.bank_name, l.bank_last4, l.pay_status, l.failure_code, l.bank_state, l.bank_pending_from`
 
 func scanLine(r interface{ Scan(...any) error }) (lineOut, error) {
 	var o lineOut
 	var last4 string
+	var pend sql.NullTime
 	err := r.Scan(&o.ID, &o.EmployeeID, &o.EmployeeName, &o.EmployeeNumber, &o.Department, &o.Currency, &o.BasicMinor, &o.AllowancesMinor, &o.BonusMinor, &o.GrossMinor,
 		&o.TaxMinor, &o.PensionEmployeeMinor, &o.PensionEmployerMinor, &o.NHFMinor, &o.StatutoryOtherMinor, &o.LoansMinor, &o.OtherDeductionsMinor,
-		&o.TotalDeductionsMinor, &o.NetMinor, &o.EmployerCostMinor, &o.PrevNetMinor, &o.ChangeNote, scanStrings(&o.Warnings), &o.BankName, &last4, &o.PayStatus, &o.FailureCode)
+		&o.TotalDeductionsMinor, &o.NetMinor, &o.EmployerCostMinor, &o.PrevNetMinor, &o.ChangeNote, scanStrings(&o.Warnings), &o.BankName, &last4, &o.PayStatus, &o.FailureCode, &o.BankStatus, &pend)
+	o.ExcludedFromPayment = (o.BankStatus == bankOnHold || o.BankStatus == bankMissing) && o.PayStatus != "success"
+	if pend.Valid {
+		d := pend.Time.Format("2006-01-02")
+		o.BankPendingFrom = &d
+	}
 	if last4 != "" {
 		o.BankAccount = "******" + last4
 	}
@@ -59,7 +71,7 @@ func scanLine(r interface{ Scan(...any) error }) (lineOut, error) {
 	return o, err
 }
 
-// ListLines handles GET /admin/payroll/runs/{id}/lines?q&cursor&limit (default 50): one row per employee,
+// ListLines handles GET /admin/payroll/runs/{id}/lines?q&department&include_descendants&cursor&limit (default 50): one row per employee,
 // cursor paginated by (employee_name, id). Reading salary lines is an audited sensitive read.
 func ListLines(ctx contractshttp.Context) contractshttp.Response {
 	id, err := pathID(ctx, "id", "Payroll run")
@@ -87,6 +99,18 @@ func ListLines(ctx contractshttp.Context) contractshttp.Response {
 		}
 		args = append(args, like(q))
 		where += ` AND (l.employee_name ILIKE $3 OR l.employee_number ILIKE $3 OR l.department ILIKE $3)`
+	}
+	if v := strings.TrimSpace(ctx.Request().Query("department")); v != "" {
+		did, err := uuid.Parse(v)
+		if err != nil {
+			return core.Fail(ctx, validation("department", "must be a department id"))
+		}
+		incl, err := core.IncludeDescendants(ctx)
+		if err != nil {
+			return core.Fail(ctx, err)
+		}
+		args = append(args, did)
+		where += " AND " + core.DeptSnapshotFilterSQL("l.department_id", "l.department", "$"+strconv.Itoa(len(args)), incl)
 	}
 	if len(pq.Cursor) == 2 {
 		cid, err := uuid.Parse(pq.Cursor[1])

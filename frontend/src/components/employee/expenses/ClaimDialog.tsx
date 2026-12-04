@@ -1,7 +1,8 @@
 'use client';
 
 import Image from 'next/image';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { CurrencySelect } from '@/components/selects';
 import { Input, Select, Textarea, useToast } from '@/components/ui';
 import { FormDialog } from '@/components/employee/selfservice/Dialogs';
 import { FileInput } from '@/components/employee/selfservice/FileInput';
@@ -20,7 +21,6 @@ import {
   expenseFormSchema,
 } from '@/features/expenses/schemas';
 
-const CURRENCIES = ['NGN', 'GHS', 'KES', 'USD', 'GBP', 'EUR', 'CAD', 'ZAR'];
 
 type Check = { label: string; state: 'pass' | 'warn' | 'info' };
 
@@ -69,7 +69,6 @@ export function ClaimDialog({ open, onClose }: { open: boolean; onClose: () => v
     return () => URL.revokeObjectURL(url);
   }, [receipt]);
 
-  const currencies = useMemo(() => Array.from(new Set([defaultCurrency, ...CURRENCIES])), [defaultCurrency]);
   const cat = categories.find((c) => c.value === category);
   const minor = toMinor(amount, currency);
   const overLimit =
@@ -258,7 +257,7 @@ export function ClaimDialog({ open, onClose }: { open: boolean; onClose: () => v
           </Select>
         </SField>
       </div>
-      <div className="grid gap-4 sm:grid-cols-[1fr_130px]">
+      <div className="grid gap-4 sm:grid-cols-[1fr_240px]">
         <SField name="amount" label="Amount" error={errors.amount} required>
           <Input
             inputMode="decimal"
@@ -269,18 +268,14 @@ export function ClaimDialog({ open, onClose }: { open: boolean; onClose: () => v
           />
         </SField>
         <SField name="currency" label="Currency" error={errors.currency}>
-          <Select
+          <CurrencySelect
+            name="currency"
             data-testid="field-currency"
             value={currency}
-            onChange={(e) => setCurrency(e.target.value)}
-            {...errProps('currency', errors.currency)}
-          >
-            {currencies.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </Select>
+            required
+            onChange={setCurrency}
+            invalid={Boolean(errors.currency)}
+          />
         </SField>
       </div>
       <SField name="description" label="Business reason" error={errors.description} required>

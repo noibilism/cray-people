@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { pickOption } from '@/test/combobox';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminSession, renderWithApp } from '@/components/admin/workflow/test-utils';
@@ -72,12 +73,7 @@ describe('PayrollView', () => {
     expect(await screen.findByTestId('error-entity')).toBeInTheDocument();
     expect(screen.getByTestId('error-pay_group')).toBeInTheDocument();
 
-    await waitFor(() =>
-      expect(
-        (within(dialog).getByTestId('field-entity') as HTMLSelectElement).options.length,
-      ).toBeGreaterThan(1),
-    );
-    await userEvent.selectOptions(within(dialog).getByTestId('field-entity'), 'ent-1');
+    await pickOption(userEvent, within(dialog).getByTestId('field-entity'), 'ent-1', { by: 'value' });
     await waitFor(() =>
       expect(
         (within(dialog).getByTestId('field-pay_group') as HTMLSelectElement).options.length,
@@ -95,12 +91,7 @@ describe('PayrollView', () => {
     renderWithApp(<PayrollView />);
     await userEvent.click(await screen.findByTestId('btn-new-run'));
     const dialog = await screen.findByTestId('dialog-payroll-run');
-    await waitFor(() =>
-      expect(
-        (within(dialog).getByTestId('field-entity') as HTMLSelectElement).options.length,
-      ).toBeGreaterThan(1),
-    );
-    await userEvent.selectOptions(within(dialog).getByTestId('field-entity'), 'ent-1');
+    await pickOption(userEvent, within(dialog).getByTestId('field-entity'), 'ent-1', { by: 'value' });
     await waitFor(() =>
       expect(
         (within(dialog).getByTestId('field-pay_group') as HTMLSelectElement).options.length,

@@ -687,7 +687,7 @@ func TestAssignmentFanOutIsAsyncAndIdempotent(t *testing.T) {
 
 	var deptID, deptName string
 	var members int
-	sqlRow(t, "cray", `SELECT d.id::text, d.name, (SELECT count(*) FROM employees e WHERE e.department_id=d.id AND e.status IN ('active','on_leave','notice'))
+	sqlRow(t, "cray", `SELECT d.id::text, d.name, (SELECT count(*) FROM employees e WHERE e.department_id IN (WITH RECURSIVE t(id) AS (SELECT d.id UNION ALL SELECT c.id FROM departments c JOIN t ON c.parent_id=t.id) SELECT id FROM t) AND e.status IN ('active','on_leave','notice'))
 		FROM departments d WHERE d.id = (SELECT department_id FROM employees WHERE lower(work_email)=$1)`, []any{empEmail}, &deptID, &deptName, &members)
 	require.Greater(t, members, 4)
 

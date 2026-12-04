@@ -39,6 +39,7 @@ export const enrolmentSchema = z.object({
   id: z.string(),
   employee_name: z.string(),
   department: s,
+  department_path: s,
   plan_id: s,
   plan_name: s,
   provider_name: s,

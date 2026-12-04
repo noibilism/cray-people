@@ -92,7 +92,7 @@ export function PersonDetailView({ id }: { id: string }) {
 
   const p = q.data;
   const name = personName(p);
-  const sub = [p.job_title, p.department, p.manager_name ? `Reports to ${p.manager_name}` : null].filter(Boolean).join(' · ');
+  const sub = [p.job_title, p.department_path ?? p.department, p.manager_name ? `Reports to ${p.manager_name}` : null].filter(Boolean).join(' · ');
   const requests = crs.data ?? [];
   const exiting = /leav|exit|offboard|terminat/i.test(p.status ?? '');
 
@@ -164,7 +164,7 @@ export function PersonDetailView({ id }: { id: string }) {
       <TabList tabs={tabs} active={tab} onChange={setTab} label="Employee record sections" />
       <TabPanel id={tab}>
         {tab === 'overview' ? <OverviewTab p={p} revealed={revealed} onReveal={(field, label) => setRevealField({ field, label })} /> : null}
-        {tab === 'job' ? <JobTab p={p} /> : null}
+        {tab === 'job' ? <JobTab p={p} onPromote={() => setDialog('promote')} onTransfer={() => setDialog('transfer')} /> : null}
         {tab === 'pay' && can('payroll:read') ? <PayTab p={p} revealed={revealed} onReveal={(field, label) => setRevealField({ field, label })} /> : null}
         {tab === 'documents' ? <DocumentsTab p={p} /> : null}
         {tab === 'time-off' ? <TimeOffTab p={p} /> : null}

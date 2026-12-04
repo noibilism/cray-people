@@ -202,11 +202,14 @@ func generateFile(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInf
 	}
 	switch kind {
 	case "bank":
+		// only lines whose account is effective today go into the file; held and missing accounts are left out (they show as run exceptions)
+		payRows, _, _, err := planRelease(ctx, db, tenant, r, rows, false)
+		if err != nil {
+			return nil, err
+		}
 		var payable []*payengine.Payslip
-		for _, s := range slips {
-			if s.Totals.Net.Minor > 0 {
-				payable = append(payable, s)
-			}
+		for _, sr := range payRows {
+			payable = append(payable, sr.Slip)
 		}
 		b, err := payengine.BankFile(r.Country, payable, payengine.BankFileOptions{Reference: "SAL-" + r.Period + "-" + r.EntityCode, Narration: "Salary " + r.Period})
 		if err != nil {
@@ -254,12 +257,15 @@ type fileRec struct {
 // ensureFile returns the stored file for (run, kind, format), regenerating it when the run changed since.
 func ensureFile(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInfo, kind, format string, actorID uuid.UUID) (*fileRec, []byte, error) {
 	var f fileRec
-	err := db.QueryRowContext(ctx, `SELECT id, storage_path, content_type, size_bytes, calc_version, run_status FROM payroll_files
-		WHERE tenant_id=$1 AND run_id=$2 AND kind=$3 AND format=$4`, tenant, r.ID, kind, format).Scan(&f.ID, &f.Path, &f.CT, &f.Size, &f.CalcVersion, &f.RunStatus)
+	var stored string
+	err := db.QueryRowContext(ctx, `SELECT id, storage_path, content_type, size_bytes, calc_version, run_status, sha256 FROM payroll_files
+		WHERE tenant_id=$1 AND run_id=$2 AND kind=$3 AND format=$4`, tenant, r.ID, kind, format).Scan(&f.ID, &f.Path, &f.CT, &f.Size, &f.CalcVersion, &f.RunStatus, &stored)
 	if err != nil && !isNoRows(err) {
 		return nil, nil, err
 	}
-	if err == nil && f.CalcVersion == r.CalcVersion && f.RunStatus == r.Status {
+	// a bank file depends on which accounts are effective today (the bank hold), so it is rebuilt on every request and
+	// the stored copy is only reused when the content is identical
+	if err == nil && kind != "bank" && f.CalcVersion == r.CalcVersion && f.RunStatus == r.Status {
 		if b, rerr := readStored(tenant, filepath.Join(storageRoot(), filepath.FromSlash(f.Path))); rerr == nil {
 			return &f, b, nil
 		}
@@ -269,6 +275,11 @@ func ensureFile(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInfo,
 		return nil, nil, err
 	}
 	sum := sha256.Sum256(b)
+	if kind == "bank" && stored == hex.EncodeToString(sum[:]) && f.CalcVersion == r.CalcVersion && f.RunStatus == r.Status {
+		if _, rerr := readStored(tenant, filepath.Join(storageRoot(), filepath.FromSlash(f.Path))); rerr == nil {
+			return &f, b, nil
+		}
+	}
 	rel := fmt.Sprintf("tenants/%s/payroll/%s/%s-%s.%s", tenant, r.ID, kind, core.RandomToken(9), format)
 	full := filepath.Join(storageRoot(), filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {

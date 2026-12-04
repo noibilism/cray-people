@@ -1,6 +1,6 @@
 import { test, expect } from '../support/fixtures';
 import { DataList, Dialog, open } from '../support/pages';
-import { expectToast, fillForm, isoDay, tiny, watchHealth } from '../support/helpers';
+import { expectToast, fillForm, isoDay, pick, pickedValue, tiny, watchHealth } from '../support/helpers';
 import { uniq } from '../support/env';
 
 test.describe('admin: dashboard', () => {
@@ -40,7 +40,7 @@ test.describe('admin: dashboard', () => {
     const { page } = await as('amina');
     await open(page, '/admin');
     const before = await page.getByTestId('kpi-headcount').innerText();
-    await page.getByTestId('filter-entity').selectOption({ index: 1 });
+    await pick(page.getByTestId('filter-entity'), { index: 0 });
     await expect(page.getByTestId('kpi-headcount')).not.toHaveText(before);
     await expect(page.getByTestId('dashboard-currency')).toHaveText(/[A-Z]{3}/);
   });
@@ -68,8 +68,36 @@ test.describe('admin: people CRUD', () => {
     await expect(list.rows.first()).toBeVisible();
     await list.search('Tunde');
     await list.expectRow(/Tunde/);
-    await page.getByTestId('filter-entity').selectOption({ index: 1 });
+    await pick(page.getByTestId('filter-entity'), { index: 0 });
     await expect(list.rows.first()).toBeVisible();
+  });
+
+  test('create an employee with a work country and pay currency chosen from the dropdowns @admin', async ({ as }) => {
+    const last = uniq('Ct').replace(/[^a-zA-Z]/g, '');
+    const email = `${last.toLowerCase()}@cray.test`;
+    const { page, api } = await as('amina');
+    await open(page, '/admin/people');
+    await page.getByTestId('btn-add-person').click();
+    const d = new Dialog(page, 'person');
+    await fillForm(d.root, { first_name: 'Test', last_name: last, email, job_title: 'QA Engineer', start_date: isoDay(7) });
+    await pick(d.field('entity'), { index: 0 });
+    // The list opens inside the dialog and is not clipped by it.
+    const country = d.field('country');
+    await country.click();
+    await country.fill('kenya');
+    const kenya = page.getByRole('option', { name: /Kenya/ });
+    await expect(kenya).toBeVisible();
+    await expect(kenya).toBeInViewport();
+    await kenya.click();
+    await pick(d.field('pay_currency'), 'KES');
+    expect(await pickedValue(country)).toBe('KE');
+    await d.btn('submit').click();
+    await expectToast(page, 'success');
+    const rows = await api.list<{ name?: string; country?: string; pay_currency?: string }>('/admin/people', { q: last });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ country: 'KE' });
+    const filtered = await api.list('/admin/people', { q: last, country: 'KE' });
+    expect(filtered).toHaveLength(1);
   });
 
   test('create, edit, view and terminate an employee @smoke @admin', async ({ as }) => {
@@ -80,7 +108,7 @@ test.describe('admin: people CRUD', () => {
     await page.getByTestId('btn-add-person').click();
     const d = new Dialog(page, 'person');
     await fillForm(d.root, { first_name: 'Test', last_name: last, email, department: 'Engineering', job_title: 'QA Engineer', start_date: isoDay(7) });
-    await d.root.getByTestId('field-entity').selectOption({ index: 1 });
+    await pick(d.root.getByTestId('field-entity'), { index: 0 });
     await d.btn('submit').click();
     await expectToast(page, 'success');
     const list = new DataList(page, 'people');
@@ -94,8 +122,9 @@ test.describe('admin: people CRUD', () => {
     }
     await page.getByTestId('tab-job').click();
     await page.getByTestId('btn-edit').click();
-    await fillForm(page.getByTestId('panel-job'), { job_title: 'Senior QA Engineer' });
-    await page.getByTestId('btn-save').click();
+    const job = new Dialog(page, 'job');
+    await fillForm(job.root, { job_title: 'Senior QA Engineer' });
+    await job.btn('submit').click();
     await expectToast(page, 'success');
     await expect(page.getByTestId('panel-job')).toContainText('Senior QA Engineer');
     await page.getByTestId('tab-history').click();

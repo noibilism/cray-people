@@ -352,7 +352,7 @@ func exportCSV(ctx context.Context, db core.DBTX, tenant uuid.UUID, scope *core.
 			if e.End.Valid {
 				last = dateStr(e.End.Time)
 			}
-			row := []string{e.Number, e.First, e.Last, e.Email, e.Title, e.Dept, e.Grade, e.EntityName, e.Loc, e.Country, apiStatus(e.Status), e.EmpType, dateStr(e.Start), last, e.ManagerName}
+			row := []string{e.Number, e.First, e.Last, e.Email, e.Title, e.DeptPath, e.Grade, e.EntityName, e.Loc, e.Country, apiStatus(e.Status), e.EmpType, dateStr(e.Start), last, e.ManagerName}
 			for i := range row {
 				row[i] = csvSafe(row[i])
 			}

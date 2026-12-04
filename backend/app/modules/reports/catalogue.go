@@ -171,6 +171,17 @@ func colIndex(cols []Column, key string) int {
 // Query builder
 // ---------------------------------------------------------------------------------------------
 
+// deptLevelCap clamps dept_level to the depth the hierarchy allows.
+func deptLevelCap(n int) int {
+	if n < 1 {
+		return 1
+	}
+	if n > core.MaxDepartmentDepth {
+		return core.MaxDepartmentDepth
+	}
+	return n
+}
+
 // qb carries the bound arguments and parsed parameters while a report SQL text is assembled.
 // Every value goes through arg(): report builders never concatenate request data.
 type qb struct {
@@ -210,6 +221,54 @@ func (q *qb) eq(col, key string) string {
 		return ""
 	}
 	return " AND " + col + " = " + q.arg(v)
+}
+
+// dept returns " AND <col> in department" for the department parameter. With include_descendants (default true) a
+// parent department also matches everything below it; false is an exact match. col is the department id column.
+func (q *qb) dept(col string) string {
+	v, ok := q.p["department"]
+	if !ok {
+		return ""
+	}
+	incl := true
+	if b, ok := q.p["include_descendants"].(bool); ok {
+		incl = b
+	}
+	return " AND " + core.DeptFilterSQL(col, q.arg(v), incl)
+}
+
+// deptLabel is the SQL text that names a department in a group-by report: its full path ("Finance / Settlements"),
+// or with dept_level=n the path cut to its first n levels, so a report can roll everything up to Finance. alias is a
+// join of department_paths. The level is an integer parsed and clamped by this package, so it is inlined, not bound.
+func (q *qb) deptLabel(alias string) string { return q.deptLabelOr(alias, "") }
+
+// deptLabelOr is deptLabel with a text fallback for rows that have no department id (free text or a name snapshot).
+func (q *qb) deptLabelOr(alias, fallback string) string {
+	fb := ""
+	if fallback != "" {
+		fb = `nullif(` + fallback + `, ''), `
+	}
+	if n := q.num("dept_level"); n > 0 {
+		return `coalesce(array_to_string((` + alias + `.names)[1:` + strconv.Itoa(deptLevelCap(n)) + `], ' / '), ` + fb + `'No department')`
+	}
+	return `coalesce(` + alias + `.path, ` + fb + `'No department')`
+}
+
+// vacancyDeptLabel names a vacancy's department in group-by reports (the vdp join, else the free text).
+func (q *qb) vacancyDeptLabel() string { return q.deptLabelOr("vdp", "v.department") }
+
+// deptSnapshot is dept for tables that keep both a department id and the department name as it was when the row
+// was written (payroll lines). Rows without an id fall back to matching the name of the chosen department tree.
+func (q *qb) deptSnapshot(idCol, nameCol string) string {
+	v, ok := q.p["department"]
+	if !ok {
+		return ""
+	}
+	incl := true
+	if b, ok := q.p["include_descendants"].(bool); ok {
+		incl = b
+	}
+	return " AND " + core.DeptSnapshotFilterSQL(idCol, nameCol, q.arg(v), incl)
 }
 
 // dateRange returns conditions col >= from and col < to+1day for date parameters from/to when present.

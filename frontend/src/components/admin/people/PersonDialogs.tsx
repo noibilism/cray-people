@@ -2,11 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { useToast } from '@/components/ui';
-import { useEntities } from '@/features/dashboard/hooks';
 import { usePersonAction, useRefData, useReveal } from '@/features/people/hooks';
 import { EXIT_REASONS, type PersonDetail } from '@/features/people/schemas';
 import { errorMessage, isApiError } from '@/lib/errors';
-import { FormDialog, SelectField, TextAreaField, TextField } from './form';
+import { FormDialog, PickField, SelectField, TextAreaField, TextField } from './form';
 
 type Errors = Record<string, string>;
 
@@ -58,10 +57,9 @@ const req = (v: Record<string, string>, ...keys: string[]): Errors =>
   Object.fromEntries(keys.filter((k) => !v[k]?.trim()).map((k) => [k, 'This field is required']));
 
 export function PromoteDialog({ person, open, onClose }: { person: PersonDetail; open: boolean; onClose: () => void }) {
-  const grades = useRefData('grades');
   const f = useActionForm(
     open,
-    { job_title: person.job_title ?? '', grade: person.grade ?? '', effective: today(), reason: '' },
+    { job_title: person.job_title ?? '', grade: '', effective: today(), reason: '' },
     'promote',
     person.id,
     onClose,
@@ -72,7 +70,7 @@ export function PromoteDialog({ person, open, onClose }: { person: PersonDetail;
   return (
     <FormDialog name="promote" open={open} onClose={onClose} title="Promote" description="Effective-dated; shows in the employee history." submitLabel="Promote" loading={f.pending} formError={f.formError} onSubmit={f.submit}>
       <TextField name="job_title" label="New job title" required value={f.v.job_title} onChange={f.set('job_title')} error={f.errors.job_title} />
-      <SelectField name="grade" label="Grade" value={f.v.grade} onChange={f.set('grade')} placeholder="Keep current grade" options={(grades.data ?? []).map((g) => ({ value: g.id, label: g.name }))} error={f.errors.grade} />
+      <PickField kind="grade" name="grade" label="Grade" value={f.v.grade} onChange={f.set('grade')} emptyLabel="Keep current grade" error={f.errors.grade ?? f.errors.grade_id} />
       <TextField name="effective" label="Effective date" type="date" required value={f.v.effective} onChange={f.set('effective')} error={f.errors.effective} />
       <TextAreaField name="reason" label="Note" value={f.v.reason} onChange={f.set('reason')} error={f.errors.reason} />
     </FormDialog>
@@ -80,22 +78,21 @@ export function PromoteDialog({ person, open, onClose }: { person: PersonDetail;
 }
 
 export function TransferDialog({ person, open, onClose }: { person: PersonDetail; open: boolean; onClose: () => void }) {
-  const entities = useEntities();
   const locations = useRefData('locations');
   const f = useActionForm(
     open,
-    { entity: person.entity_id ?? '', department: person.department ?? '', location: '', effective: today(), reason: '' },
+    { entity: person.entity_id ?? '', department: '', location: '', effective: today(), reason: '' },
     'transfer',
     person.id,
     onClose,
     'Transfer recorded',
     (v) => req(v, 'effective'),
-    (v) => ({ entity_id: v.entity || undefined, department: v.department.trim() || undefined, location_id: v.location || undefined, effective: v.effective, reason: v.reason || undefined }),
+    (v) => ({ entity_id: v.entity || undefined, department_id: v.department || undefined, location_id: v.location || undefined, effective: v.effective, reason: v.reason || undefined }),
   );
   return (
     <FormDialog name="transfer" open={open} onClose={onClose} title="Transfer" description="Move to another entity, department or location." submitLabel="Transfer" loading={f.pending} formError={f.formError} onSubmit={f.submit}>
-      <SelectField name="entity" label="Entity" value={f.v.entity} onChange={f.set('entity')} options={(entities.data ?? []).map((e) => ({ value: e.id, label: e.name }))} placeholder="Keep current entity" error={f.errors.entity_id ?? f.errors.entity} />
-      <TextField name="department" label="Department" value={f.v.department} onChange={f.set('department')} error={f.errors.department} />
+      <PickField kind="entity" name="entity" label="Entity" value={f.v.entity} onChange={f.set('entity')} emptyLabel="Keep current entity" error={f.errors.entity_id ?? f.errors.entity} />
+      <PickField kind="department" name="department" label="Department" value={f.v.department} onChange={f.set('department')} emptyLabel="Keep current department" error={f.errors.department ?? f.errors.department_id} />
       <SelectField name="location" label="Location" value={f.v.location} onChange={f.set('location')} options={(locations.data ?? []).map((l) => ({ value: l.id, label: l.name }))} placeholder="Keep current location" error={f.errors.location_id ?? f.errors.location} />
       <TextField name="effective" label="Effective date" type="date" required value={f.v.effective} onChange={f.set('effective')} error={f.errors.effective} />
       <TextAreaField name="reason" label="Note" value={f.v.reason} onChange={f.set('reason')} error={f.errors.reason} />

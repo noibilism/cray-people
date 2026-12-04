@@ -1,5 +1,6 @@
 'use client';
 
+import { DepartmentSelect, EntitySelect } from '@/components/selects';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Panel } from '@/components/ui/Card';
@@ -7,7 +8,6 @@ import { Input, Select, Textarea } from '@/components/ui/Form';
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table';
 import { useToast } from '@/components/ui/Toast';
 import { formatDate } from '@/lib/format';
-import { useEntities } from '@/features/admin-payroll/hooks';
 import { useSaveVacancy, useVacancies, useVacancyAction } from '@/features/admin-recruitment/hooks';
 import { isLive, vacancyStatus, type Vacancy } from '@/features/admin-recruitment/schemas';
 import { splitApiError } from '@/features/workflow/util';
@@ -17,7 +17,7 @@ import { StatusChip } from '@/components/admin/workflow/StatusChip';
 
 const blank = {
   title: '',
-  department: '',
+  department_id: '',
   location: '',
   entity_id: '',
   employment_type: 'full_time',
@@ -37,7 +37,6 @@ function VacancyDialog({
   onClose: () => void;
 }) {
   const save = useSaveVacancy(vacancy?.id);
-  const entities = useEntities();
   const [f, setF] = useState(blank);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -49,7 +48,7 @@ function VacancyDialog({
       vacancy
         ? {
             title: vacancy.title,
-            department: vacancy.department ?? '',
+            department_id: vacancy.department_id ?? '',
             location: vacancy.location ?? '',
             entity_id: vacancy.entity_id ?? '',
             employment_type: vacancy.employment_type ?? 'full_time',
@@ -65,7 +64,7 @@ function VacancyDialog({
   const submit = async () => {
     const errs: Record<string, string> = {};
     if (!f.title.trim()) errs.title = 'Give the role a title';
-    if (!f.department.trim()) errs.department = 'Which department is hiring?';
+    if (!f.department_id) errs.department = 'Which department is hiring?';
     if (!f.location.trim()) errs.location = 'Where is the role based?';
     if (!f.description.trim()) errs.description = 'Describe the role';
     setErrors(errs);
@@ -103,11 +102,21 @@ function VacancyDialog({
         <Input data-testid="field-title" value={f.title} onChange={(e) => set('title', e.target.value)} />
       </FormField>
       <div className="grid gap-4 sm:grid-cols-2">
-        <FormField name="department" label="Department" required error={errors.department}>
-          <Input
+        <FormField
+          name="department"
+          label="Department"
+          required
+          error={errors.department ?? errors.department_id}
+          {...(vacancy && !vacancy.department_id && vacancy.department
+            ? { hint: `Currently the free text "${vacancy.department}". Choose the department it belongs to.` }
+            : {})}
+        >
+          <DepartmentSelect
+            name="department"
             data-testid="field-department"
-            value={f.department}
-            onChange={(e) => set('department', e.target.value)}
+            required
+            value={f.department_id}
+            onChange={(v) => set('department_id', v)}
           />
         </FormField>
         <FormField name="location" label="Location" required error={errors.location}>
@@ -118,18 +127,13 @@ function VacancyDialog({
           />
         </FormField>
         <FormField name="entity_id" label="Hiring entity" error={errors.entity_id}>
-          <Select
+          <EntitySelect
+            name="entity_id"
             data-testid="field-entity_id"
+            emptyLabel="Not set"
             value={f.entity_id}
-            onChange={(e) => set('entity_id', e.target.value)}
-          >
-            <option value="">Not set</option>
-            {(entities.data?.data ?? []).map((en) => (
-              <option key={en.id} value={en.id}>
-                {en.name}
-              </option>
-            ))}
-          </Select>
+            onChange={(v) => set('entity_id', v)}
+          />
         </FormField>
         <FormField name="closes_at" label="Closing date" error={errors.closes_at}>
           <Input
@@ -246,7 +250,7 @@ export function VacanciesPanel() {
                     <Td>
                       <p className="font-bold">{v.title}</p>
                       <p className="text-xs text-muted">
-                        {[v.department, v.location].filter(Boolean).join(' · ')}
+                        {[v.department_path ?? v.department, v.location].filter(Boolean).join(' · ')}
                       </p>
                     </Td>
                     <Td>{v.entity_name ?? '-'}</Td>

@@ -1,5 +1,6 @@
 'use client';
 
+import { EntitySelect } from '@/components/selects';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import {
@@ -19,7 +20,6 @@ import { errorMessage } from '@/lib/errors';
 import { formatDate, formatMoneyCompact } from '@/lib/format';
 import { downloadCsv, downloadFrom, slug } from '@/features/ops/http';
 import { moneyText, sumByCurrency, toAmount, totalsText } from '@/features/ops/money';
-import { useEntities } from '@/features/ops/lookups';
 import { QueryBoundary } from '@/components/admin/ops/QueryBoundary';
 import { StatusChip } from '@/components/admin/ops/StatusChip';
 import { DataGrid, type GridColumn } from '@/components/admin/ops/DataGrid';
@@ -51,7 +51,6 @@ const empl = (r: PayrollRun) => toAmount(r.employer_cost, cur(r));
 const entityOf = (r: PayrollRun) => r.entity_name ?? entityName(r.entity);
 
 export function PayrollHistoryView() {
-  const ents = useEntities();
   const toast = useToast();
   const thisYear = new Date().getFullYear();
   const [entity, setEntity] = useState('');
@@ -245,23 +244,17 @@ export function PayrollHistoryView() {
           }}
           placeholder="Search by period or entity"
         />
-        <Select
-          data-testid="filter-entity"
+        <EntitySelect
           aria-label="Entity"
-          className="w-52"
+          data-testid="filter-entity"
+          className="w-full sm:w-52"
+          emptyLabel="All entities"
           value={entity}
-          onChange={(e) => {
-            setEntity(e.target.value);
+          onChange={(v) => {
+            setEntity(v);
             setPage(1);
           }}
-        >
-          <option value="">All entities</option>
-          {(ents.data ?? []).map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.name}
-            </option>
-          ))}
-        </Select>
+        />
         <Select
           data-testid="filter-year"
           aria-label="Year"

@@ -19,8 +19,23 @@ func marker(tenant, survey, employee uuid.UUID) string {
 func isUnique(err error) bool { return core.IsUniqueViolation(err) }
 
 // audienceOK checks the survey is live, in date and targets this employee.
-func audienceOK(s surveyRow, e *talent.Emp) bool {
-	return Targeted(s.TargetType, s.TargetIDs, e.EntityID, e.DepartmentID)
+// A survey that targets a department also reaches everyone in its sub departments.
+func audienceOK(ctx contractshttp.Context, s surveyRow, e *talent.Emp) bool {
+	if Targeted(s.TargetType, s.TargetIDs, e.EntityID, e.DepartmentID) {
+		return true
+	}
+	if s.TargetType == "department" && e.DepartmentID != nil {
+		anc, err := core.DeptAncestorIDs(ctx, core.DBFor(ctx), *e.DepartmentID)
+		if err != nil {
+			return false
+		}
+		for _, a := range anc {
+			if Targeted(s.TargetType, s.TargetIDs, e.EntityID, &a) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func participated(ctx contractshttp.Context, survey, employee uuid.UUID) (bool, error) {
@@ -37,7 +52,7 @@ func MyList(ctx contractshttp.Context) contractshttp.Response {
 		return core.Fail(ctx, err)
 	}
 	rows, err := core.DBFor(ctx).QueryContext(ctx, `SELECT `+surveyCols+surveyFrom+` WHERE s.tenant_id=$1 AND s.status='live' AND (s.closes_at IS NULL OR s.closes_at > now())
-		AND (s.target_type='all' OR (s.target_type='entity' AND $2 = ANY(s.target_ids)) OR (s.target_type='department' AND $3::uuid IS NOT NULL AND $3 = ANY(s.target_ids)))
+		AND (s.target_type='all' OR (s.target_type='entity' AND $2 = ANY(s.target_ids)) OR (s.target_type='department' AND $3::uuid IS NOT NULL AND s.target_ids && ARRAY(SELECT department_ancestors($3::uuid))))
 		ORDER BY s.launched_at DESC, s.id DESC LIMIT 100`, core.TenantID(ctx), e.EntityID, e.DepartmentID)
 	if err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
@@ -99,7 +114,7 @@ func MyGet(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil {
 		return core.Fail(ctx, err)
 	}
-	if s.Status != "live" || !audienceOK(s, e) {
+	if s.Status != "live" || !audienceOK(ctx, s, e) {
 		return core.Fail(ctx, core.ErrNotFound("Survey"))
 	}
 	qs, err := loadQuestions(ctx, id)
@@ -147,7 +162,7 @@ func Respond(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil {
 		return core.Fail(ctx, err)
 	}
-	if !audienceOK(s, e) {
+	if !audienceOK(ctx, s, e) {
 		return core.Fail(ctx, core.ErrNotFound("Survey"))
 	}
 	if s.Status == "draft" {

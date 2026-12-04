@@ -49,6 +49,7 @@ type patchEmployeeReq struct {
 	ManagerID      opt `json:"manager_id"`
 	EmploymentType opt `json:"employment_type"`
 	ProbationEnd   opt `json:"probation_end"`
+	StartDate      opt `json:"start_date"`
 	Status         opt `json:"status"`
 	PayCurrency    opt `json:"pay_currency"`
 }
@@ -97,6 +98,7 @@ type selfPatchReq struct {
 }
 
 type changeRequestDetails struct {
+	BankCode    string `json:"bank_code" validate:"max=12"`
 	BankName    string `json:"bank_name" validate:"max=120"`
 	AccountName string `json:"account_name" validate:"max=120"`
 }
@@ -147,6 +149,7 @@ type PersonRow struct {
 	Email          string  `json:"email"`
 	JobTitle       string  `json:"job_title"`
 	Department     string  `json:"department"`
+	DepartmentPath string  `json:"department_path"`
 	DepartmentID   *string `json:"department_id"`
 	EntityID       string  `json:"entity_id"`
 	EntityName     string  `json:"entity_name"`
@@ -165,20 +168,21 @@ type PersonRow struct {
 
 // DirectoryPerson holds public fields only: no salary, bank, ID numbers, date of birth or personal contact.
 type DirectoryPerson struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	FirstName   string  `json:"first_name"`
-	LastName    string  `json:"last_name"`
-	Title       string  `json:"title"`
-	Department  string  `json:"department"`
-	Location    string  `json:"location"`
-	Entity      string  `json:"entity"`
-	Email       string  `json:"email"`
-	Phone       string  `json:"phone"`
-	ManagerID   *string `json:"manager_id"`
-	ManagerName string  `json:"manager_name"`
-	StartDate   string  `json:"start_date"`
-	AvatarURL   *string `json:"avatar_url"`
+	ID             string  `json:"id"`
+	Name           string  `json:"name"`
+	FirstName      string  `json:"first_name"`
+	LastName       string  `json:"last_name"`
+	Title          string  `json:"title"`
+	Department     string  `json:"department"`
+	DepartmentPath string  `json:"department_path"`
+	Location       string  `json:"location"`
+	Entity         string  `json:"entity"`
+	Email          string  `json:"email"`
+	Phone          string  `json:"phone"`
+	ManagerID      *string `json:"manager_id"`
+	ManagerName    string  `json:"manager_name"`
+	StartDate      string  `json:"start_date"`
+	AvatarURL      *string `json:"avatar_url"`
 }
 
 type historyOut struct {
@@ -234,4 +238,7 @@ type bankOut struct {
 	Currency            string    `json:"currency"`
 	UpdatedAt           time.Time `json:"updated_at"`
 	PendingChange       bool      `json:"pending_change"`
+	// EffectiveFrom is the first day a pay run may use the account (3 working days after a change); OnHold is true before it.
+	EffectiveFrom *string `json:"effective_from,omitempty"`
+	OnHold        bool    `json:"on_hold"`
 }

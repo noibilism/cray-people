@@ -48,6 +48,7 @@ export const calibrationItemSchema = z.object({
   name: z.string().nullish(),
   employee: z.string().nullish(),
   department: z.string().nullish(),
+  department_path: z.string().nullish(),
   manager: z.string().nullish(),
   rating: z.string().nullish(),
   proposed_rating: z.string().nullish(),

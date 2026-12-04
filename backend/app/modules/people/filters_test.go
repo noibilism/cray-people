@@ -15,10 +15,10 @@ func TestAdminListEveryFilter(t *testing.T) {
 	hr := hrTok(t)
 	base := get(t, hr, "/admin/people?limit=100&country=NG").List()[0].(map[string]any)
 	cases := map[string]func(m map[string]any) bool{
-		"entity=" + url.QueryEscape(str(base, "entity_code")): func(m map[string]any) bool { return m["entity_code"] == base["entity_code"] },
-		"entity=" + str(base, "entity_id"):                    func(m map[string]any) bool { return m["entity_id"] == base["entity_id"] },
-		"dept=" + str(base, "department_id"):                  func(m map[string]any) bool { return m["department_id"] == base["department_id"] },
-		"location=" + url.QueryEscape(str(base, "location")):  func(m map[string]any) bool { return m["location"] == base["location"] },
+		"entity=" + url.QueryEscape(str(base, "entity_code")):               func(m map[string]any) bool { return m["entity_code"] == base["entity_code"] },
+		"entity=" + str(base, "entity_id"):                                  func(m map[string]any) bool { return m["entity_id"] == base["entity_id"] },
+		"dept=" + str(base, "department_id") + "&include_descendants=false": func(m map[string]any) bool { return m["department_id"] == base["department_id"] },
+		"location=" + url.QueryEscape(str(base, "location")):                func(m map[string]any) bool { return m["location"] == base["location"] },
 		"country=ng":        func(m map[string]any) bool { return m["country"] == "NG" },
 		"status=probation":  func(m map[string]any) bool { return m["status"] == "active" },
 		"status=on_leave":   func(m map[string]any) bool { return m["status"] == "on_leave" },

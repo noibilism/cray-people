@@ -73,6 +73,33 @@ var seedPlans = []struct {
 }
 
 var seedDepartments = [][2]string{{"ENG", "Engineering"}, {"PROD", "Product"}, {"FIN", "Finance"}, {"PEO", "People and Culture"}, {"OPS", "Operations"}, {"CMP", "Compliance"}, {"CS", "Customer Success"}, {"SAL", "Sales"}}
+
+// seedSubDepartments is the demo hierarchy under the root departments above: {code, name, parent code}. Parents come
+// before their children. Codes and names stay unique so name lookups in the demo data are never ambiguous.
+var seedSubDepartments = [][3]string{
+	{"FIN-ACC", "Accounts", "FIN"}, {"FIN-SET", "Settlements", "FIN"}, {"FIN-REC", "Recon", "FIN"},
+	{"FIN-ACC-AP", "Accounts Payable", "FIN-ACC"}, {"FIN-ACC-AR", "Accounts Receivable", "FIN-ACC"},
+	{"ENG-PLAT", "Platform Engineering", "ENG"}, {"ENG-APPS", "Mobile and Web", "ENG"}, {"ENG-SRE", "DevOps and SRE", "ENG"}, {"ENG-QA", "Quality Assurance", "ENG"},
+	{"ENG-PLAT-PAY", "Payments Core", "ENG-PLAT"}, {"ENG-PLAT-LED", "Ledger", "ENG-PLAT"},
+	{"PROD-DES", "Product Design", "PROD"}, {"PROD-PM", "Product Management", "PROD"},
+	{"PEO-TA", "Talent Acquisition", "PEO"}, {"PEO-OPS", "People Operations", "PEO"},
+	{"OPS-PAY", "Payouts", "OPS"}, {"OPS-TRE", "Treasury and Liquidity", "OPS"},
+	{"CMP-AML", "AML and Sanctions", "CMP"}, {"CMP-RISK", "Risk", "CMP"},
+	{"CS-T1", "Tier 1 Support", "CS"}, {"CS-T2", "Tier 2 Support", "CS"},
+	{"SAL-PART", "Partnerships", "SAL"}, {"SAL-DIR", "Direct Sales", "SAL"},
+}
+
+// SeedSubDepartmentCodes lists the child codes of a root demo department (direct children only), for the people seed.
+func SeedSubDepartmentCodes(parent string) []string {
+	var out []string
+	for _, d := range seedSubDepartments {
+		if d[2] == parent {
+			out = append(out, d[0])
+		}
+	}
+	return out
+}
+
 var seedLocations = [][4]string{{"LOS-HQ", "Lagos HQ", "Lagos", "NG"}, {"NBO", "Nairobi Office", "Nairobi", "KE"}, {"ACC", "Accra Office", "Accra", "GH"}, {"YYZ", "Toronto Office", "Toronto", "CA"}}
 
 // RunSeed loads deterministic demo data. Idempotent. Refuses production unless SEED_PROD=true.
@@ -240,6 +267,12 @@ func seedOneTenant(ctx context.Context, t seedTenant, base SeedCtx, hash string)
 				return err
 			}
 			if _, err := db.ExecContext(c, `INSERT INTO cost_centres (tenant_id, entity_id, code, name) VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id, code) DO NOTHING`, sc.TenantID, sc.Entities[first], "CC-"+d[0], d[1]); err != nil {
+				return err
+			}
+		}
+		for _, d := range seedSubDepartments {
+			if _, err := db.ExecContext(c, `INSERT INTO departments (tenant_id, code, name, parent_id) VALUES ($1,$2,$3,(SELECT id FROM departments WHERE tenant_id=$1 AND code=$4))
+				ON CONFLICT (tenant_id, code) DO UPDATE SET parent_id = COALESCE(departments.parent_id, EXCLUDED.parent_id)`, sc.TenantID, d[0], d[1], d[2]); err != nil {
 				return err
 			}
 		}

@@ -439,7 +439,7 @@ function UnreturnedTab() {
       header: 'Person',
       cell: (u) => <span className="font-bold">{u.person ?? u.name ?? '-'}</span>,
     },
-    { key: 'department', header: 'Department', cell: (u) => u.department ?? '-' },
+    { key: 'department', header: 'Department', cell: (u) => u.department_path ?? u.department ?? '-' },
     {
       key: 'devices',
       header: 'Devices not returned',

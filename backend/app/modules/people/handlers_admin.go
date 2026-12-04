@@ -31,6 +31,11 @@ func filterFromQuery(ctx contractshttp.Context) (listFilter, error) {
 	if f.Dept == "" {
 		f.Dept = strings.TrimSpace(r.Query("department"))
 	}
+	incl, err := core.IncludeDescendants(ctx)
+	if err != nil {
+		return f, err
+	}
+	f.ExactDept = !incl
 	if len([]rune(f.Q)) > 100 {
 		return f, core.ErrValidation(map[string]string{"q": "is too long"})
 	}
@@ -357,6 +362,7 @@ func AdminPatchProfile(ctx contractshttp.Context) contractshttp.Response {
 }
 
 type adminBankReq struct {
+	BankCode      string `json:"bank_code" validate:"max=12"`
 	BankName      string `json:"bank_name" validate:"required,notblank,max=120"`
 	AccountName   string `json:"account_name" validate:"required,notblank,max=120"`
 	AccountNumber string `json:"account_number" validate:"required,min=6,max=40"`
@@ -382,11 +388,12 @@ func AdminSetBank(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil {
 		return core.Fail(ctx, internal(err))
 	}
+	// the account name check (must contain two of the employee's name parts) runs inside setBank, for every path
 	ccy := req.Currency
 	if ccy == "" {
 		ccy = e.Currency
 	}
-	if err := setBank(ctx, db, p.TenantID, id, req.BankName, req.AccountName, req.AccountNumber, ccy, "hr", actorOf(p)); err != nil {
+	if err := setBank(ctx, db, p.TenantID, id, req.BankCode, req.BankName, req.AccountName, req.AccountNumber, ccy, "hr", actorOf(p)); err != nil {
 		return core.Fail(ctx, internal(err))
 	}
 	if err := recordAudit(ctx, "people.bank.update", e, nil, map[string]any{"bank_name": req.BankName, "account_last4": last4(req.AccountNumber)}, true, nil); err != nil {
@@ -399,7 +406,8 @@ func AdminSetBank(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil || b == nil {
 		return core.Fail(ctx, internal(err))
 	}
-	return core.OK(ctx, bankOut{BankName: b.BankName, AccountName: b.AccountName, AccountNumberMasked: maskLast4(b.Last4), Currency: b.Currency, UpdatedAt: b.UpdatedAt})
+	eff, hold := bankHold(b.EffectiveFrom)
+	return core.OK(ctx, bankOut{BankName: b.BankName, AccountName: b.AccountName, AccountNumberMasked: maskLast4(b.Last4), Currency: b.Currency, UpdatedAt: b.UpdatedAt, EffectiveFrom: eff, OnHold: hold})
 }
 
 // AdminReveal handles POST /admin/people/{id}/reveal.
@@ -461,6 +469,92 @@ func AdminUploadDocument(ctx contractshttp.Context) contractshttp.Response {
 		return core.Fail(ctx, internal(err))
 	}
 	return core.Created(ctx, d.out("/api/v1/admin/people/"+id.String()+"/documents/"))
+}
+
+// AdminDeleteDocument handles DELETE /admin/people/{id}/documents/{docId}: HR removes any document, verified or not.
+func AdminDeleteDocument(ctx contractshttp.Context) contractshttp.Response {
+	id, err := routeUUID(ctx, "id", "Employee")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	did, err := routeUUID(ctx, "docId", "Document")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	p, scope, err := adminCtx(ctx, "people:write")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	db := core.DBFor(ctx)
+	e, err := getEmployeeScoped(ctx, db, p.TenantID, id, scope)
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	d, err := getDoc(ctx, db, p.TenantID, id, did, true)
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE employee_documents SET deleted_at = now(), updated_at = now() WHERE tenant_id = $1 AND id = $2`, p.TenantID, did); err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	if err := recordAudit(ctx, "people.document.delete", e, map[string]any{"document_id": did.String(), "type": d.Type, "status": d.Status}, nil, d.Type == "government_id", map[string]any{"by": "hr"}); err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	return core.NoContent(ctx)
+}
+
+type historyNoteReq struct {
+	Note      string `json:"note" validate:"required,notblank,max=1000"`
+	Effective string `json:"effective" validate:"omitempty,max=10"`
+}
+
+// AdminAddHistoryNote handles POST /admin/people/{id}/history: HR adds a free-text entry to the employment history.
+func AdminAddHistoryNote(ctx contractshttp.Context) contractshttp.Response {
+	id, err := routeUUID(ctx, "id", "Employee")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	var req historyNoteReq
+	if err := core.Bind(ctx, &req); err != nil {
+		return core.Fail(ctx, err)
+	}
+	p, scope, err := adminCtx(ctx, "people:write")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	eff := today()
+	if strings.TrimSpace(req.Effective) != "" {
+		if eff, err = parseDate("effective", req.Effective); err != nil {
+			return core.Fail(ctx, err)
+		}
+		if eff.After(today()) {
+			return core.Fail(ctx, core.ErrValidation(map[string]string{"effective": "a note cannot be dated in the future"}))
+		}
+		if eff.Year() < 1990 {
+			return core.Fail(ctx, core.ErrValidation(map[string]string{"effective": "is out of range"}))
+		}
+	}
+	db := core.DBFor(ctx)
+	e, err := getEmployeeScoped(ctx, db, p.TenantID, id, scope)
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	note := cleanText(req.Note, 1000)
+	if note == "" {
+		return core.Fail(ctx, core.ErrValidation(map[string]string{"note": "is required"}))
+	}
+	hid, err := addHistory(ctx, db, p.TenantID, id, "note", "applied", eff, note, map[string]any{}, "", actorOf(p))
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	if err := recordAudit(ctx, "people.history.note", e, nil, map[string]any{"history_id": hid.String()}, false, nil); err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	h, err := listHistory(ctx, db, p.TenantID, id, 1)
+	if err != nil || len(h) == 0 {
+		return core.Created(ctx, map[string]any{"id": hid.String(), "kind": "note"})
+	}
+	return core.Created(ctx, h[0])
 }
 
 // AdminDownloadDocument handles GET /admin/people/{id}/documents/{docId}/download (audited sensitive read).

@@ -6,6 +6,21 @@ export interface HBarRow {
   color?: string;
 }
 
+/** A path that does not fit keeps its last levels: "Finance / Accounts / Accounts Payable" -> "… / Accounts Payable". */
+export function shortLabel(name: string, max = 22): string {
+  if (name.length <= max) return name;
+  const parts = name.split(' / ');
+  let out = parts.pop() ?? name;
+  if (out.length > max) return `${out.slice(0, max - 1)}…`;
+  while (parts.length) {
+    const next = `${parts[parts.length - 1]} / ${out}`;
+    if (next.length + 4 > max) break;
+    out = next;
+    parts.pop();
+  }
+  return parts.length ? `… / ${out}` : out;
+}
+
 export function HBars({
   rows,
   target,
@@ -22,7 +37,7 @@ export function HBars({
   label?: string;
 }) {
   const rh = 38;
-  const L = 112;
+  const L = rows.some((r) => r.name.length > 16) ? 150 : 112;
   const pw = width - L - 40;
   const h = rows.length * rh + 22;
   const tx = target !== undefined ? L + (pw * target) / max : 0;
@@ -40,7 +55,8 @@ export function HBars({
         return (
           <g key={r.name}>
             <text x="0" y={yy + 15} fontSize="12.5" fontWeight={600} fill={C.navy}>
-              {r.name}
+              <title>{r.name}</title>
+              {shortLabel(r.name)}
             </text>
             <rect x={L} y={yy + 3} width={pw} height="14" rx="7" fill={C.grid} />
             <rect

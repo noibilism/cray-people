@@ -14,14 +14,14 @@ func (e *empRec) directoryPerson() DirectoryPerson {
 		name = fullName(e.Preferred, e.Last)
 	}
 	return DirectoryPerson{
-		ID: e.ID.String(), Name: name, FirstName: e.First, LastName: e.Last, Title: e.Title, Department: e.Dept, Location: e.Loc, Entity: e.EntityName,
+		ID: e.ID.String(), Name: name, FirstName: e.First, LastName: e.Last, Title: e.Title, Department: e.Dept, DepartmentPath: e.DeptPath, Location: e.Loc, Entity: e.EntityName,
 		Email: e.Email, Phone: e.Phone, ManagerID: uuidStrPtr(e.ManagerID), ManagerName: e.ManagerName, StartDate: dateStr(e.Start),
 	}
 }
 
 func (e *empRec) personRow() PersonRow {
 	return PersonRow{
-		ID: e.ID.String(), EmployeeNo: e.Number, FirstName: e.First, LastName: e.Last, Name: e.name(), Email: e.Email, JobTitle: e.Title, Department: e.Dept,
+		ID: e.ID.String(), EmployeeNo: e.Number, FirstName: e.First, LastName: e.Last, Name: e.name(), Email: e.Email, JobTitle: e.Title, Department: e.Dept, DepartmentPath: e.DeptPath,
 		DepartmentID: uuidStrPtr(e.DeptID), EntityID: e.EntityID.String(), EntityName: e.EntityName, EntityCode: e.EntityCode, Location: e.Loc,
 		Country: e.Country, Status: apiStatus(e.Status), StatusRaw: e.Status, EmploymentType: e.EmpType, StartDate: dateStr(e.Start), LastDay: dateStrPtr(e.End),
 		ManagerID: uuidStrPtr(e.ManagerID), ManagerName: e.ManagerName,
@@ -32,6 +32,10 @@ type facet struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Code string `json:"code,omitempty"`
+	// departments only: the hierarchy, so a picker can indent and a filter can say which parent it rolls up to
+	Path     string  `json:"path,omitempty"`
+	Depth    int     `json:"depth,omitempty"`
+	ParentID *string `json:"parent_id,omitempty"`
 }
 
 // directoryFacets returns the filter choices (three small indexed queries, first page only).
@@ -39,7 +43,8 @@ func directoryFacets(ctx context.Context, db core.DBTX, tenant uuid.UUID) (map[s
 	out := map[string][]facet{}
 	for _, f := range []struct{ key, q string }{
 		{"entities", `SELECT id::text, name, code FROM entities WHERE tenant_id = $1 AND status = 'active' ORDER BY name`},
-		{"departments", `SELECT id::text, name, code FROM departments WHERE tenant_id = $1 AND active ORDER BY name`},
+		{"departments", `SELECT d.id::text, d.name, d.code, dp.path, dp.depth, d.parent_id::text FROM departments d JOIN department_paths dp ON dp.tenant_id = d.tenant_id AND dp.id = d.id
+			WHERE d.tenant_id = $1 AND d.active ORDER BY lower(dp.path), d.id`},
 		{"locations", `SELECT id::text, name, code FROM locations WHERE tenant_id = $1 AND active ORDER BY name`},
 	} {
 		rows, err := db.QueryContext(ctx, f.q, tenant)
@@ -49,7 +54,13 @@ func directoryFacets(ctx context.Context, db core.DBTX, tenant uuid.UUID) (map[s
 		list := []facet{}
 		for rows.Next() {
 			var x facet
-			if err := rows.Scan(&x.ID, &x.Name, &x.Code); err != nil {
+			var err error
+			if f.key == "departments" {
+				err = rows.Scan(&x.ID, &x.Name, &x.Code, &x.Path, &x.Depth, &x.ParentID)
+			} else {
+				err = rows.Scan(&x.ID, &x.Name, &x.Code)
+			}
+			if err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -159,23 +170,24 @@ func orgChart(ctx context.Context, db core.DBTX, tenant uuid.UUID, root *uuid.UU
 // ---------- team ----------
 
 type teamMember struct {
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	FirstName    string  `json:"first_name"`
-	LastName     string  `json:"last_name"`
-	Title        string  `json:"title"`
-	Department   string  `json:"department"`
-	Email        string  `json:"email"`
-	Phone        string  `json:"phone"`
-	Status       string  `json:"status"`
-	StartDate    string  `json:"start_date"`
-	LastDay      *string `json:"last_day"`
-	ProbationEnd *string `json:"probation_end"`
-	AvatarURL    *string `json:"avatar_url"`
+	ID             string  `json:"id"`
+	Name           string  `json:"name"`
+	FirstName      string  `json:"first_name"`
+	LastName       string  `json:"last_name"`
+	Title          string  `json:"title"`
+	Department     string  `json:"department"`
+	DepartmentPath string  `json:"department_path"`
+	Email          string  `json:"email"`
+	Phone          string  `json:"phone"`
+	Status         string  `json:"status"`
+	StartDate      string  `json:"start_date"`
+	LastDay        *string `json:"last_day"`
+	ProbationEnd   *string `json:"probation_end"`
+	AvatarURL      *string `json:"avatar_url"`
 }
 
 func (e *empRec) teamMember() teamMember {
-	return teamMember{ID: e.ID.String(), Name: e.name(), FirstName: e.First, LastName: e.Last, Title: e.Title, Department: e.Dept, Email: e.Email, Phone: e.Phone,
+	return teamMember{ID: e.ID.String(), Name: e.name(), FirstName: e.First, LastName: e.Last, Title: e.Title, Department: e.Dept, DepartmentPath: e.DeptPath, Email: e.Email, Phone: e.Phone,
 		Status: apiStatus(e.Status), StartDate: dateStr(e.Start), LastDay: dateStrPtr(e.End), ProbationEnd: dateStrPtr(e.Probation)}
 }
 

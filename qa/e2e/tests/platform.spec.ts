@@ -1,6 +1,6 @@
 import { test, expect } from '../support/fixtures';
 import { DataList, Dialog, open } from '../support/pages';
-import { expectToast, fillForm } from '../support/helpers';
+import { expectToast, fillForm, pick, pickedValue } from '../support/helpers';
 import { uniq } from '../support/env';
 
 test.describe('platform console (super admin)', () => {
@@ -34,6 +34,39 @@ test.describe('platform console (super admin)', () => {
     for (const hr of ['salary', 'payroll', 'bank']) await expect(page.getByTestId('panel-usage')).not.toContainText(new RegExp(hr, 'i'));
     const tenants = await api.list<{ id: string; slug: string }>('/platform/tenants');
     expect(tenants.find((t) => t.slug === slug)).toBeTruthy();
+  });
+
+  test('new tenant wizard: country and currency are searchable dropdowns with keyboard support @admin', async ({ as }) => {
+    const slug = uniq('c').replace(/[^a-z0-9]/g, '').slice(0, 14);
+    const { page, api } = await as('super');
+    await open(page, '/platform/tenants/new');
+    await fillForm(page, { name: 'QA Country ' + slug, slug });
+    // Country by keyboard only: type to filter (accent and case insensitive), arrow, Enter.
+    const country = page.getByTestId('field-country');
+    await country.click();
+    await country.fill('GHANA');
+    const list = page.getByRole('listbox');
+    await expect(list.getByRole('option')).toHaveCount(1);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(list).toBeHidden();
+    expect(await pickedValue(country)).toBe('GH');
+    // Choosing a country suggests its currency, which can still be changed by search.
+    expect(await pickedValue(page.getByTestId('field-default_currency'))).toBe('GHS');
+    await pick(page.getByTestId('field-default_currency'), 'cad');
+    expect(await pickedValue(page.getByTestId('field-default_currency'))).toBe('CAD');
+    // Esc closes the list and keeps the previous value.
+    await country.click();
+    await country.fill('zzz');
+    await expect(page.getByRole('status')).toContainText('No matching country');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Tab');
+    expect(await pickedValue(country)).toBe('GH');
+    await fillForm(page, { max_employees: '25' });
+    await page.getByTestId('btn-create-tenant').click();
+    await expect(page.getByTestId('page-platform-tenants-detail')).toBeVisible();
+    const t = (await api.list<{ slug: string; country: string; default_currency: string }>('/platform/tenants')).find((x) => x.slug === slug);
+    expect(t).toMatchObject({ country: 'GH', default_currency: 'CAD' });
   });
 
   test('suspend a tenant blocks its users immediately; reactivate restores access @smoke @security', async ({ as, apiAs }) => {

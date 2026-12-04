@@ -239,7 +239,7 @@ func (*Module) Seed(ctx context.Context, db core.DBTX, sc core.SeedCtx) error {
 	if err := idsInto(ctx, db, &entIDs, `SELECT id FROM entities WHERE tenant_id=$1 ORDER BY code`, sc.TenantID); err != nil {
 		return err
 	}
-	if err := idsInto(ctx, db, &deptIDs, `SELECT id FROM departments WHERE tenant_id=$1 ORDER BY code LIMIT 4`, sc.TenantID); err != nil {
+	if err := idsInto(ctx, db, &deptIDs, `SELECT id FROM departments WHERE tenant_id=$1 AND parent_id IS NULL ORDER BY code LIMIT 4`, sc.TenantID); err != nil {
 		return err
 	}
 	var author *uuid.UUID

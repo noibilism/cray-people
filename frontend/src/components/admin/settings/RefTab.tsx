@@ -5,14 +5,13 @@ import { Button, Chip, EmptyState, ErrorState, SkeletonRows, Table, TBody, Td, T
 import { useRefList, useSaveRef, type RefRow } from '@/features/settings/hooks';
 import type { RefKind } from '@/features/settings/schemas';
 import { errorMessage, isApiError } from '@/lib/errors';
-import { FormDialog, SelectField, TextField, CanSettings } from '../people/form';
-import { useEntities } from '@/features/dashboard/hooks';
+import { FormDialog, PickField, SelectField, TextField, CanSettings } from '../people/form';
 
 interface FieldDef {
   name: string;
   label: string;
   required?: boolean;
-  type?: 'text' | 'number' | 'entity' | 'active' | 'status';
+  type?: 'text' | 'number' | 'entity' | 'country' | 'currency' | 'active' | 'status';
   hint?: string;
 }
 interface Cfg {
@@ -28,14 +27,14 @@ export const REF_CONFIG: Cfg[] = [
     kind: 'entities', singular: 'entity', title: 'Entities',
     fields: [
       { name: 'code', label: 'Code', required: true }, { name: 'name', label: 'Name', required: true }, { name: 'legal_name', label: 'Legal name' },
-      { name: 'country', label: 'Country (2 letters)', required: true }, { name: 'currency', label: 'Currency (3 letters)', required: true },
+      { name: 'country', label: 'Country', type: 'country', required: true }, { name: 'currency', label: 'Currency', type: 'currency', required: true },
       { name: 'timezone', label: 'Time zone' }, { name: 'reg_number', label: 'Registration number' }, { name: 'address', label: 'Address' }, { name: 'status', label: 'Status', type: 'status' },
     ],
     columns: ['name', 'code', 'country', 'currency', 'status'],
   },
   { kind: 'departments', singular: 'department', title: 'Departments', fields: [{ name: 'code', label: 'Code', required: true }, { name: 'name', label: 'Name', required: true }, { name: 'entity_id', label: 'Entity', type: 'entity' }, { name: 'active', label: 'Status', type: 'active' }], columns: ['name', 'code', 'active'] },
   { kind: 'grades', singular: 'grade', title: 'Grades', fields: [{ name: 'code', label: 'Code', required: true }, { name: 'name', label: 'Name', required: true }, { name: 'level', label: 'Level', type: 'number' }, { name: 'active', label: 'Status', type: 'active' }], columns: ['name', 'code', 'level', 'active'] },
-  { kind: 'locations', singular: 'location', title: 'Locations', fields: [{ name: 'code', label: 'Code', required: true }, { name: 'name', label: 'Name', required: true }, { name: 'entity_id', label: 'Entity', type: 'entity' }, { name: 'city', label: 'City' }, { name: 'country', label: 'Country (2 letters)' }, { name: 'timezone', label: 'Time zone' }, { name: 'address', label: 'Address' }, { name: 'active', label: 'Status', type: 'active' }], columns: ['name', 'code', 'city', 'country', 'active'] },
+  { kind: 'locations', singular: 'location', title: 'Locations', fields: [{ name: 'code', label: 'Code', required: true }, { name: 'name', label: 'Name', required: true }, { name: 'entity_id', label: 'Entity', type: 'entity' }, { name: 'city', label: 'City' }, { name: 'country', label: 'Country', type: 'country' }, { name: 'timezone', label: 'Time zone' }, { name: 'address', label: 'Address' }, { name: 'active', label: 'Status', type: 'active' }], columns: ['name', 'code', 'city', 'country', 'active'] },
   { kind: 'cost-centres', singular: 'cost-centre', title: 'Cost centres', fields: [{ name: 'code', label: 'Code', required: true }, { name: 'name', label: 'Name', required: true }, { name: 'entity_id', label: 'Entity', type: 'entity' }, { name: 'active', label: 'Status', type: 'active' }], columns: ['name', 'code', 'active'] },
 ];
 
@@ -107,7 +106,6 @@ export function RefSection({ cfg }: { cfg: Cfg }) {
 
 function RefDialog({ cfg, editing, onClose }: { cfg: Cfg; editing: RefRow | 'new' | null; onClose: () => void }) {
   const toast = useToast();
-  const entities = useEntities();
   const save = useSaveRef(cfg.kind);
   const [v, setV] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -170,7 +168,9 @@ function RefDialog({ cfg, editing, onClose }: { cfg: Cfg; editing: RefRow | 'new
         {cfg.fields.map((f) => {
           const common = { name: f.name, label: f.label, error: errors[f.name], value: v[f.name] ?? '', onChange: (x: string) => setV((s) => ({ ...s, [f.name]: x })) };
           if (f.type === 'entity')
-            return <SelectField key={f.name} {...common} placeholder="Group wide" options={(entities.data ?? []).map((e) => ({ value: e.id, label: e.name }))} />;
+            return <PickField key={f.name} kind="entity" {...common} emptyLabel="Group wide" />;
+          if (f.type === 'country' || f.type === 'currency')
+            return <PickField key={f.name} kind={f.type} {...common} required={Boolean(f.required)} clearable={!f.required} />;
           if (f.type === 'active')
             return <SelectField key={f.name} {...common} options={[{ value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }]} />;
           if (f.type === 'status')

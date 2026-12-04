@@ -12,6 +12,7 @@ export const personSchema = z
     email: str,
     job_title: str,
     department: str,
+    department_path: str,
     entity_id: str,
     entity_name: str,
     location: str,
@@ -30,7 +31,19 @@ export const personName = (p: Pick<Person, 'name' | 'first_name' | 'last_name'>)
   p.name?.trim() || `${p.first_name} ${p.last_name}`.trim() || 'Unnamed';
 
 const doc = z
-  .object({ id: z.string(), name: z.string(), status: str, expires_at: str, url: str })
+  .object({
+    id: z.string(),
+    name: z.string(),
+    type: str,
+    status: str,
+    verification: str,
+    expiry_status: str,
+    expires_at: str,
+    url: str,
+    reason: str,
+    uploaded_at: str,
+    size_bytes: z.number().nullish(),
+  })
   .passthrough();
 const device = z
   .object({ id: z.string(), name: z.string(), tag: str, issued_at: str, status: str })
@@ -38,6 +51,9 @@ const device = z
 const historyItem = z
   .object({
     id: z.string().optional(),
+    kind: str,
+    state: str,
+    reason: str,
     effective_at: str,
     at: str,
     change: str,
@@ -74,7 +90,11 @@ export const personDetailSchema = personSchema
   .extend({
     probation_end: str,
     grade: str,
+    grade_id: str,
     cost_centre: str,
+    cost_centre_id: str,
+    location_id: str,
+    department_id: str,
     employment_type: str,
     overview: z
       .object({
@@ -83,7 +103,12 @@ export const personDetailSchema = personSchema
         work_email: str,
         phone: str,
         home_address: str,
+        personal_email: str,
+        date_of_birth_masked: str,
         emergency_contact: str,
+        emergency_contact_name: str,
+        emergency_contact_phone: str,
+        emergency_contact_relationship: str,
         national_id_masked: str,
         tax_id_masked: str,
       })
@@ -93,10 +118,12 @@ export const personDetailSchema = personSchema
       .object({
         job_title: str,
         department: str,
+        department_path: str,
         grade: str,
         cost_centre: str,
         location: str,
         manager_name: str,
+        manager_id: str,
         employment_type: str,
         start_date: str,
         probation_end: str,
@@ -111,6 +138,24 @@ export const personDetailSchema = personSchema
         pay_frequency: str,
         bank_name: str,
         bank_account_masked: str,
+        account_name: str,
+        bank_effective_from: str,
+        bank_on_hold: z.boolean().nullish(),
+        bank_history: z
+          .array(
+            z
+              .object({
+                bank_name: str,
+                account_number_masked: str,
+                status: str,
+                source: str,
+                from: str,
+                to: str,
+              })
+              .passthrough(),
+          )
+          .default([]),
+        payroll_link: str,
         tax_id_masked: str,
         pension_pin_masked: str,
       })
@@ -173,7 +218,12 @@ export const importSummarySchema = z
     created: z.number().default(0),
     updated: z.number().nullish(),
     skipped: z.number().nullish(),
-    errors: z.array(z.object({ row: z.number().nullish(), message: z.string() })).default([]),
+    failed: z.number().nullish(),
+    /** False when rows failed and the import is all-or-nothing: nothing was saved. */
+    committed: z.boolean().nullish(),
+    errors: z
+      .array(z.object({ row: z.number().nullish(), field: z.string().nullish(), message: z.string() }))
+      .default([]),
   })
   .passthrough();
 export type ImportSummary = z.infer<typeof importSummarySchema>;
@@ -213,3 +263,18 @@ export const newPersonSchema = z.object({
   start_date: z.string().optional(),
 });
 export type NewPerson = z.infer<typeof newPersonSchema>;
+
+export const bankSchema = z
+  .object({
+    bank_name: str,
+    account_name: str,
+    account_number_masked: str,
+    currency: str,
+    effective_from: str,
+    on_hold: z.boolean().nullish(),
+  })
+  .passthrough();
+
+export const loginUserSchema = z
+  .object({ id: z.string(), email: z.string(), name: str, status: z.string(), roles: z.array(z.string()).default([]) })
+  .passthrough();

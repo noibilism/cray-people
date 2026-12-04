@@ -10,6 +10,8 @@ export interface DashboardFilters {
   entity?: string;
   from?: string;
   to?: string;
+  /** Group department charts by the first n levels (1 = top level, the API default; 0 = the full path). */
+  deptLevel?: number | undefined;
 }
 
 export function useDashboard(f: DashboardFilters) {
@@ -17,7 +19,7 @@ export function useDashboard(f: DashboardFilters) {
     queryKey: ['admin', 'dashboard', f],
     queryFn: () =>
       api.get('/admin/dashboard', {
-        query: { entity: f.entity || undefined, from: f.from || undefined, to: f.to || undefined },
+        query: { entity: f.entity || undefined, from: f.from || undefined, to: f.to || undefined, dept_level: f.deptLevel },
         schema: oneOf(dashboardSchema),
       }),
     refetchInterval: 5 * 60_000,

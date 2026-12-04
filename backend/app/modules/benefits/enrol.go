@@ -23,6 +23,7 @@ type enrolmentOut struct {
 	EmployeeName     string    `json:"employee_name"`
 	EmployeeNumber   string    `json:"employee_number,omitempty"`
 	Department       *string   `json:"department"`
+	DepartmentPath   string    `json:"department_path"`
 	EntityID         string    `json:"entity_id"`
 	EntityName       string    `json:"entity_name,omitempty"`
 	PlanID           string    `json:"plan_id"`
@@ -43,18 +44,19 @@ type enrolmentOut struct {
 
 const enrolCols = `en.id, en.employee_id, e.first_name || ' ' || e.last_name, e.employee_number, d.name, en.entity_id, ent.name, en.plan_id, p.name, pr.name, en.category, %s, en.effective_date, en.end_date,
 	en.dependants_count, (SELECT count(*) FROM benefit_enrolment_dependants x JOIN benefit_dependants bd ON bd.tenant_id=x.tenant_id AND bd.id=x.dependant_id
-	  WHERE x.tenant_id=en.tenant_id AND x.enrolment_id=en.id AND bd.document_status IN ('missing','rejected')), en.employee_premium_minor, en.employer_premium_minor, en.currency, en.created_at`
+	  WHERE x.tenant_id=en.tenant_id AND x.enrolment_id=en.id AND bd.document_status IN ('missing','rejected')), en.employee_premium_minor, en.employer_premium_minor, en.currency, en.created_at, coalesce(dp.path,'')`
 
 const enrolFrom = ` FROM benefit_enrolments en JOIN employees e ON e.tenant_id=en.tenant_id AND e.id=en.employee_id
 	JOIN benefit_plans p ON p.tenant_id=en.tenant_id AND p.id=en.plan_id LEFT JOIN benefit_providers pr ON pr.tenant_id=p.tenant_id AND pr.id=p.provider_id
-	JOIN entities ent ON ent.tenant_id=en.tenant_id AND ent.id=en.entity_id LEFT JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id`
+	JOIN entities ent ON ent.tenant_id=en.tenant_id AND ent.id=en.entity_id LEFT JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
+	LEFT JOIN department_paths dp ON dp.tenant_id=e.tenant_id AND dp.id=e.department_id`
 
 func scanEnrolment(r interface{ Scan(...any) error }) (*enrolmentOut, error) {
 	var o enrolmentOut
 	var eff time.Time
 	var end sql.NullTime
 	if err := r.Scan(&o.ID, &o.EmployeeID, &o.EmployeeName, &o.EmployeeNumber, &o.Department, &o.EntityID, &o.EntityName, &o.PlanID, &o.PlanName, &o.ProviderName, &o.Category, &o.Status, &eff, &end,
-		&o.DependantsCount, &o.DocumentsMissing, &o.EmployeePremium, &o.EmployerPremium, &o.Currency, &o.CreatedAt); err != nil {
+		&o.DependantsCount, &o.DocumentsMissing, &o.EmployeePremium, &o.EmployerPremium, &o.Currency, &o.CreatedAt, &o.DepartmentPath); err != nil {
 		return nil, err
 	}
 	o.EffectiveDate = fmtDate(eff)

@@ -59,6 +59,11 @@ type runOut struct {
 	Events   []eventOut   `json:"events,omitempty"`
 	Journals []journalOut `json:"journals,omitempty"`
 	Issues   []issueOut   `json:"issues,omitempty"`
+
+	// Bank hold exceptions (detail only): lines not paid because the bank account is on hold or missing, and
+	// accounts changed in the hold window. ExceptionSummary is always present in the detail.
+	Exceptions       []exceptionOut    `json:"exceptions,omitempty"`
+	ExceptionSummary *exceptionSummary `json:"exception_summary,omitempty"`
 }
 
 type inputOut struct {
@@ -319,6 +324,11 @@ func runDetail(ctx context.Context, db core.DBTX, tenant, id uuid.UUID, perm str
 		}
 		irows.Close()
 	}
+	ex, err := runExceptions(ctx, db, tenant, &o)
+	if err != nil {
+		return o, internal(err)
+	}
+	o.Exceptions, o.ExceptionSummary = ex, summarize(ex)
 	return o, nil
 }
 

@@ -7,6 +7,10 @@ var (
 	parEntity     = Param{Key: "entity", Label: "Entity", Type: pUUID, Ref: "entity"}
 	parDepartment = Param{Key: "department", Label: "Department", Type: pUUID, Ref: "department"}
 	parCurrency   = Param{Key: "currency", Label: "Currency", Type: pCurrency}
+	// parInclDesc goes next to parDepartment: true (the default) makes a parent department match its sub departments.
+	parInclDesc = Param{Key: "include_descendants", Label: "Include sub departments", Type: pBool, Default: "true"}
+	// parDeptLevel rolls group by department reports up to the first n levels of the hierarchy (1 = top level only).
+	parDeptLevel = Param{Key: "dept_level", Label: "Roll up to department level", Type: pInt}
 )
 
 func parFrom(def string) Param {
@@ -29,7 +33,7 @@ func init() {
 	register(&Report{
 		Key: "headcount", Title: "Headcount by entity and department", Category: "People", Module: "people", Perm: "people:read",
 		Description: "Everyone on the books today (including people who have not started yet), or in post on a past date, split by entity and department.",
-		Params:      []Param{{Key: "as_of", Label: "As of (blank = today)", Type: pDate}, parEntity, parDepartment},
+		Params:      []Param{{Key: "as_of", Label: "As of (blank = today)", Type: pDate}, parEntity, parDepartment, parInclDesc, parDeptLevel},
 		Cols: []Column{
 			{Key: "entity", Label: "Entity", Type: tText}, {Key: "department", Label: "Department", Type: tText},
 			{Key: "headcount", Label: "Headcount", Type: tInt, Sum: true}, {Key: "pre_hire", Label: "Starting soon", Type: tInt, Sum: true},
@@ -48,7 +52,8 @@ func init() {
 				cond = `e.start_date <= ` + a + ` AND (e.end_date IS NULL OR e.end_date > ` + a + `)`
 				pre = `0`
 			}
-			return `SELECT en.name AS entity, coalesce(d.name, 'No department') AS department,
+			lbl := q.deptLabel("dp")
+			return `SELECT en.name AS entity, ` + lbl + ` AS department,
 				count(*)::int AS headcount, ` + pre + ` AS pre_hire,
 				count(*) FILTER (WHERE e.status = 'on_leave')::int AS on_leave,
 				count(*) FILTER (WHERE e.status = 'notice')::int AS on_notice,
@@ -57,17 +62,17 @@ func init() {
 				round(avg(greatest((` + ref + ` - e.start_date) / 365.25, 0))::numeric, 1) AS avg_tenure_years
 			FROM employees e
 			JOIN entities en ON en.tenant_id = e.tenant_id AND en.id = e.entity_id
-			LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
+			LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
 			WHERE e.tenant_id = $1 AND ` + q.entityScope("e.entity_id") + ` AND ` + cond +
-				q.eq("e.entity_id", "entity") + q.eq("e.department_id", "department") + `
-			GROUP BY en.name, d.name`
+				q.eq("e.entity_id", "entity") + q.dept("e.department_id") + `
+			GROUP BY en.name, ` + lbl
 		},
 	})
 
 	register(&Report{
 		Key: "headcount-movement", Title: "Headcount movement by month", Category: "People", Module: "people", Perm: "people:read",
 		Description: "Opening headcount, joiners, leavers and closing headcount for each month, with monthly attrition.",
-		Params:      []Param{parFromMonth("-11m"), parToMonth("this_month"), parEntity, parDepartment},
+		Params:      []Param{parFromMonth("-11m"), parToMonth("this_month"), parEntity, parDepartment, parInclDesc},
 		Cols: []Column{
 			{Key: "month", Label: "Month", Type: tText}, {Key: "opening", Label: "Opening", Type: tInt},
 			{Key: "joiners", Label: "Joiners", Type: tInt, Sum: true}, {Key: "leavers", Label: "Leavers", Type: tInt, Sum: true},
@@ -79,7 +84,7 @@ func init() {
 			from, to := q.arg(q.date("from_month")), q.arg(q.date("to_month"))
 			return `WITH f AS MATERIALIZED (
 				SELECT e.start_date, e.end_date FROM employees e
-				WHERE e.tenant_id = $1 AND ` + q.entityScope("e.entity_id") + q.eq("e.entity_id", "entity") + q.eq("e.department_id", "department") + `
+				WHERE e.tenant_id = $1 AND ` + q.entityScope("e.entity_id") + q.eq("e.entity_id", "entity") + q.dept("e.department_id") + `
 			), m AS (
 				SELECT gs::date AS ms, (gs + interval '1 month')::date AS me
 				FROM generate_series(` + from + `::date, ` + to + `::date, interval '1 month') gs
@@ -100,7 +105,7 @@ func init() {
 	register(&Report{
 		Key: "joiners-leavers", Title: "Joiners and leavers", Category: "People", Module: "people", Perm: "people:read",
 		Description: "Every person who joined or left in the period, with tenure and the recorded reason for leaving.",
-		Params: []Param{parFrom("-90d"), parTo("today"), parEntity, parDepartment,
+		Params: []Param{parFrom("-90d"), parTo("today"), parEntity, parDepartment, parInclDesc,
 			{Key: "event", Label: "Event", Type: pEnum, Enum: []string{"joiner", "leaver"}}},
 		Cols: []Column{
 			{Key: "employee_number", Label: "Employee no.", Type: tText}, {Key: "employee", Label: "Employee", Type: tText},
@@ -113,20 +118,20 @@ func init() {
 		Build: func(q *qb) string {
 			sc := q.entityScope("e.entity_id")
 			join := ` FROM employees e JOIN entities en ON en.tenant_id = e.tenant_id AND en.id = e.entity_id
-				LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id `
+				LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id `
 			var parts []string
 			ev := q.str("event")
 			if ev == "" || ev == "joiner" {
-				parts = append(parts, `SELECT e.employee_number, `+empName+` AS employee, en.name AS entity, coalesce(d.name, 'No department') AS department,
+				parts = append(parts, `SELECT e.employee_number, `+empName+` AS employee, en.name AS entity, coalesce(dp.path, 'No department') AS department,
 					e.job_title, 'joiner'::text AS event, e.start_date AS event_date, NULL::numeric AS tenure_months, NULL::text AS reason`+join+`
-					WHERE e.tenant_id = $1 AND `+sc+q.dateRange("e.start_date", "from", "to")+q.eq("e.entity_id", "entity")+q.eq("e.department_id", "department"))
+					WHERE e.tenant_id = $1 AND `+sc+q.dateRange("e.start_date", "from", "to")+q.eq("e.entity_id", "entity")+q.dept("e.department_id"))
 			}
 			if ev == "" || ev == "leaver" {
-				parts = append(parts, `SELECT e.employee_number, `+empName+` AS employee, en.name AS entity, coalesce(d.name, 'No department') AS department,
+				parts = append(parts, `SELECT e.employee_number, `+empName+` AS employee, en.name AS entity, coalesce(dp.path, 'No department') AS department,
 					e.job_title, 'leaver'::text AS event, e.end_date AS event_date, round(((e.end_date - e.start_date) / 30.4375)::numeric, 1) AS tenure_months, h.reason`+join+`
 					LEFT JOIN LATERAL (SELECT x.reason FROM employment_history x WHERE x.tenant_id = e.tenant_id AND x.employee_id = e.id AND x.kind = 'termination'
 						ORDER BY x.effective_date DESC LIMIT 1) h ON true
-					WHERE e.tenant_id = $1 AND e.end_date IS NOT NULL AND e.status IN ('terminated', 'notice') AND `+sc+q.dateRange("e.end_date", "from", "to")+q.eq("e.entity_id", "entity")+q.eq("e.department_id", "department"))
+					WHERE e.tenant_id = $1 AND e.end_date IS NOT NULL AND e.status IN ('terminated', 'notice') AND `+sc+q.dateRange("e.end_date", "from", "to")+q.eq("e.entity_id", "entity")+q.dept("e.department_id"))
 			}
 			return strings.Join(parts, " UNION ALL ")
 		},
@@ -135,7 +140,7 @@ func init() {
 	register(&Report{
 		Key: "attrition", Title: "Attrition by department", Category: "People", Module: "people", Perm: "people:read",
 		Description: "Leavers against average headcount, annualised, with voluntary (resignation) and other exits.",
-		Params:      []Param{parFrom("-12m"), parTo("today"), parEntity},
+		Params:      []Param{parFrom("-12m"), parTo("today"), parEntity, parDepartment, parInclDesc, parDeptLevel},
 		Cols: []Column{
 			{Key: "department", Label: "Department", Type: tText}, {Key: "hc_start", Label: "Headcount at start", Type: tInt},
 			{Key: "hc_end", Label: "Headcount at end", Type: tInt}, {Key: "avg_headcount", Label: "Average headcount", Type: tNumber},
@@ -145,12 +150,13 @@ func init() {
 		Sort: "-attrition_pct", Tie: []string{"department"},
 		Build: func(q *qb) string {
 			from, to := q.arg(q.date("from"))+"::date", q.arg(q.date("to"))+"::date"
+			lbl := q.deptLabel("dp")
 			return `WITH e AS (
-				SELECT coalesce(d.name, 'No department') AS dept, e.start_date, e.end_date,
+				SELECT ` + lbl + ` AS dept, e.start_date, e.end_date,
 					(SELECT h.reason FROM employment_history h WHERE h.tenant_id = e.tenant_id AND h.employee_id = e.id AND h.kind = 'termination'
 						ORDER BY h.effective_date DESC LIMIT 1) AS reason
-				FROM employees e LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
-				WHERE e.tenant_id = $1 AND ` + q.entityScope("e.entity_id") + q.eq("e.entity_id", "entity") + `
+				FROM employees e LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
+				WHERE e.tenant_id = $1 AND ` + q.entityScope("e.entity_id") + q.eq("e.entity_id", "entity") + q.dept("e.department_id") + `
 			), a AS (
 				SELECT dept,
 					count(*) FILTER (WHERE start_date <= ` + from + ` AND (end_date IS NULL OR end_date > ` + from + `))::int AS hc_start,

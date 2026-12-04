@@ -69,9 +69,9 @@ func AdminCompliance(ctx contractshttp.Context) contractshttp.Response {
 	for i, c := range hcols {
 		colIdx[c.id], cols[i] = i, c.title
 	}
-	hrows, err := db.QueryContext(ctx, `SELECT coalesce(d.name,'No department'), x.course_id, count(*)::int, count(*) FILTER (WHERE `+validCompletion+`)::int
+	hrows, err := db.QueryContext(ctx, `SELECT coalesce(d.path,'No department'), x.course_id, count(*)::int, count(*) FILTER (WHERE `+validCompletion+`)::int
 		FROM learn_enrolments x JOIN learn_courses c ON c.tenant_id=x.tenant_id AND c.id=x.course_id JOIN employees e ON e.tenant_id=x.tenant_id AND e.id=x.employee_id
-		LEFT JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
+		LEFT JOIN department_paths d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
 		WHERE x.tenant_id=$1 AND x.mandatory AND c.status='published' AND e.status IN ('active','on_leave','notice') AND `+frag+` GROUP BY 1, 2 ORDER BY 1`, args...)
 	if err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))

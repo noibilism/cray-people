@@ -66,7 +66,7 @@ func TestAdminListFiltersSortAndCursor(t *testing.T) {
 		require.Equal(t, "NG", m["country"])
 		require.Equal(t, "active", m["status"])
 	}
-	d := get(t, hr, "/admin/people?limit=100&department=Engineering")
+	d := get(t, hr, "/admin/people?limit=100&department=Engineering&include_descendants=false")
 	for _, x := range d.List() {
 		require.Equal(t, "Engineering", x.(map[string]any)["department"])
 	}
@@ -292,7 +292,7 @@ func TestAdminProfileAndBankWrites(t *testing.T) {
 	pp := send(t, "PATCH", hr, "/admin/people/"+id+"/profile", map[string]any{"address": "7 Admin Close, Lekki", "emergency_contact_name": "Mum"})
 	require.Equal(t, 200, pp.Status, string(pp.Body))
 	require.Equal(t, 422, send(t, "PATCH", hr, "/admin/people/"+id+"/profile", map[string]any{"national_id": "abc"}).Status)
-	bk := send(t, "PUT", hr, "/admin/people/"+id+"/bank", map[string]any{"bank_name": "Zenith Bank", "account_name": "Zed Test", "account_number": "0011223344", "currency": "NGN"})
+	bk := send(t, "PUT", hr, "/admin/people/"+id+"/bank", map[string]any{"bank_name": "Zenith Bank", "account_name": "Zed " + str(e, "last_name"), "account_number": "0011223344", "currency": "NGN"})
 	require.Equal(t, 200, bk.Status, string(bk.Body))
 	require.NotContains(t, string(bk.Body), "0011223344")
 	require.Equal(t, 422, send(t, "PUT", hr, "/admin/people/"+id+"/bank", map[string]any{"bank_name": "Z", "account_name": "Z", "account_number": "12", "currency": "NGN"}).Status)

@@ -1,11 +1,13 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { z } from 'zod';
 import { Button, useToast } from '@/components/ui';
 import {
   CheckField,
   FormModal,
+  Fld,
+  PickField,
   SelectField,
   TextField,
   TextareaField,
@@ -14,9 +16,11 @@ import {
   type Errors,
 } from '@/components/admin/ops/forms';
 import { FileInput } from '@/components/admin/ops/FileInput';
-import { LookupDatalist, PersonPicker } from '@/components/admin/ops/pickers';
+import { PersonPicker } from '@/components/admin/ops/pickers';
+import { SearchableSelect } from '@/components/ui';
 import { COURSE_CONTENT_RULE } from '@/features/ops/files';
-import { resolvePerson, useDepartments, useEntities, useRoles, type PersonRef } from '@/features/ops/lookups';
+import { resolvePerson, useEntities, useRoles, type PersonRef } from '@/features/ops/lookups';
+import { useDepartmentNodes } from '@/features/refs/hooks';
 import { useAssignCourse, useCreateCourse, type Course } from '@/features/courses';
 
 interface Q {
@@ -246,10 +250,9 @@ const TARGETS = [
 export function AssignDialog({ course, onClose }: { course: Course | null; onClose: () => void }) {
   const assign = useAssignCourse();
   const toast = useToast();
-  const dept = useDepartments();
+  const dept = useDepartmentNodes();
   const ent = useEntities();
   const roles = useRoles();
-  const listId = useId();
   const [type, setType] = useState<'person' | 'department' | 'entity' | 'role'>('department');
   const [target, setTarget] = useState('');
   const [picked, setPicked] = useState<PersonRef | null>(null);
@@ -268,13 +271,18 @@ export function AssignDialog({ course, onClose }: { course: Course | null; onClo
     onClose();
   }
   const lookup =
-    type === 'department'
-      ? dept.data
-      : type === 'entity'
+    type === 'entity'
         ? ent.data
         : type === 'role'
           ? roles.data
           : undefined;
+
+  const targetLabel =
+    type === 'department'
+      ? (dept.data?.find((d) => d.id === target)?.path ?? target)
+      : type === 'entity'
+        ? (ent.data?.find((e) => e.id === target)?.name ?? target)
+        : target.trim();
 
   async function submit() {
     if (!course) return;
@@ -291,6 +299,9 @@ export function AssignDialog({ course, onClose }: { course: Course | null; onClo
         setBusy(false);
         if ('error' in r) errs.target = r.error;
         else targetId = r.person.id;
+      } else if (type === 'department' || type === 'entity') {
+        // The pickers store ids, so two departments with the same name can never be confused.
+        targetId = target;
       } else if (lookup && lookup.length > 0) {
         const m = lookup.find((x) => x.name.toLowerCase() === target.trim().toLowerCase());
         if (m) targetId = m.id;
@@ -304,13 +315,13 @@ export function AssignDialog({ course, onClose }: { course: Course | null; onClo
         course_id: course.id,
         target_type: type,
         ...(targetId ? { target_id: targetId } : {}),
-        target_name: target.trim(),
+        ...(type === 'department' || type === 'entity' ? {} : { target_name: target.trim() }),
         due_date: due || null,
         mandatory,
       },
       {
         onSuccess: () => {
-          toast.success('Course assigned', `${course.title} assigned to ${target.trim()}`);
+          toast.success('Course assigned', `${course.title} assigned to ${targetLabel}`);
           close();
         },
         onError: (e) => {
@@ -357,17 +368,33 @@ export function AssignDialog({ course, onClose }: { course: Course | null; onClo
         />
       ) : (
         <>
-          <TextField
-            name="target"
-            label={type === 'department' ? 'Department' : type === 'entity' ? 'Entity' : 'Role'}
-            required
-            value={target}
-            onChange={setTarget}
-            list={listId}
-            error={errors.target}
-            autoComplete="off"
-          />
-          <LookupDatalist id={listId} items={lookup} />
+          {type === 'role' ? (
+            <Fld name="target" label="Role" required error={errors.target}>
+              {(p) => (
+                <SearchableSelect
+                  {...p}
+                  name="target"
+                  value={target}
+                  onChange={setTarget}
+                  required
+                  placeholder="Select a role"
+                  options={(roles.data ?? []).map((r) => ({ value: r.name, label: r.name }))}
+                  loading={roles.isLoading}
+                />
+              )}
+            </Fld>
+          ) : (
+            <PickField
+              kind={type === 'department' ? 'department' : 'entity'}
+              valueKey="id"
+              name="target"
+              label={type === 'department' ? 'Department' : 'Entity'}
+              required
+              value={target}
+              onChange={setTarget}
+              error={errors.target}
+            />
+          )}
         </>
       )}
       <TextField name="due" label="Due date" type="date" value={due} onChange={setDue} error={errors.due} />

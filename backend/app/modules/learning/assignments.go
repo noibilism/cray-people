@@ -32,8 +32,7 @@ func targetPredicate(targetType string) (string, bool) {
 	case "entity":
 		return `e.entity_id = $4`, true
 	case "department":
-		return `e.department_id IN (WITH RECURSIVE d AS (SELECT id FROM departments WHERE tenant_id=$1 AND id=$4
-			UNION ALL SELECT c.id FROM departments c JOIN d ON c.parent_id=d.id WHERE c.tenant_id=$1) SELECT id FROM d)`, true
+		return `e.department_id IN (SELECT department_subtree($4::uuid))`, true
 	case "role":
 		return `e.user_id IN (SELECT ur.user_id FROM user_roles ur WHERE ur.tenant_id=$1 AND ur.role_id=$4)`, true
 	}

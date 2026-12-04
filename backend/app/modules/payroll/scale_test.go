@@ -27,6 +27,7 @@ func TestCalculatesFiveThousandEmployeesQuickly(t *testing.T) {
 		err := core.WithTenantTx(context.Background(), tid, func(c context.Context, db core.DBTX) error {
 			for _, q := range []string{
 				`DELETE FROM payroll_runs WHERE tenant_id=$1 AND entity_id=$2`, `DELETE FROM ledger_outbox WHERE tenant_id=$1 AND entity_id=$2`,
+				`DELETE FROM employee_bank_accounts WHERE tenant_id=$1 AND employee_id IN (SELECT id FROM employees WHERE tenant_id=$1 AND entity_id=$2)`,
 				`DELETE FROM payroll_pay_profiles WHERE tenant_id=$1 AND employee_id IN (SELECT id FROM employees WHERE tenant_id=$1 AND entity_id=$2)`,
 				`DELETE FROM payroll_pay_groups WHERE tenant_id=$1 AND entity_id=$2`, `DELETE FROM employees WHERE tenant_id=$1 AND entity_id=$2`, `DELETE FROM entities WHERE tenant_id=$1 AND id=$2`,
 			} {
@@ -57,8 +58,11 @@ func TestCalculatesFiveThousandEmployeesQuickly(t *testing.T) {
 			SELECT t.id::uuid, $1, $2, $3 || '-' || t.i, 'Scale', 'Employee ' || t.i, lower($3) || t.i || '@scale.test', 'Tester', date '2024-01-01', 'NG', 'NGN'
 			FROM unnest($4::text[]) WITH ORDINALITY AS t(id, i)`, tid, ent, code, ids)
 		require.NoError(t, err)
-		_, err = db.ExecContext(ctx, `INSERT INTO payroll_pay_profiles (tenant_id, employee_id, pay_group_id, currency, pay_enc, bank_code, bank_name, account_name, account_last4, bank_enc)
-			SELECT $1, t.e::uuid, $2, 'NGN', t.p, '044', 'Access Bank', 'Scale', t.l, t.b FROM unnest($3::text[], $4::text[], $5::text[], $6::text[]) AS t(e,p,b,l)`, tid, grp, ids, pay, bank, l4)
+		_, err = db.ExecContext(ctx, `INSERT INTO payroll_pay_profiles (tenant_id, employee_id, pay_group_id, currency, pay_enc)
+			SELECT $1, t.e::uuid, $2, 'NGN', t.p FROM unnest($3::text[], $4::text[]) AS t(e,p)`, tid, grp, ids, pay)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, `INSERT INTO employee_bank_accounts (tenant_id, employee_id, bank_code, bank_name, account_name, account_number_enc, account_last4, currency, source)
+			SELECT $1, t.e::uuid, '044', 'Access Bank', 'Scale Employee', t.b, t.l, 'NGN', 'seed' FROM unnest($2::text[], $3::text[], $4::text[]) AS t(e,b,l)`, tid, ids, bank, l4)
 		require.NoError(t, err)
 	})
 	f := fixture{entity: ent, group: grp, code: code}

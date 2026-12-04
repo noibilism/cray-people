@@ -556,6 +556,17 @@ func AdminEnrolments(ctx contractshttp.Context) contractshttp.Response {
 		}
 		b.and("en.employee_id = %s", id)
 	}
+	if v := ctx.Request().Query("department"); v != "" {
+		id, ok := parseUUID(v)
+		if !ok {
+			return core.Fail(ctx, valErr("department", "must be a valid UUID"))
+		}
+		incl, ierr := core.IncludeDescendants(ctx)
+		if ierr != nil {
+			return core.Fail(ctx, ierr)
+		}
+		b.and(core.DeptFilterSQL("e.department_id", "%s", incl), id)
+	}
 	if v := ctx.Request().Query("category"); v != "" {
 		b.and("en.category = %s", v)
 	}

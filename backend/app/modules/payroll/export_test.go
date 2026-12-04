@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"crayhr/app/core"
+	"crayhr/app/lib/bankacct"
 )
 
 type countingDB struct {
@@ -47,13 +48,14 @@ var (
 	VerifyFileToken = verifyFileToken
 )
 
-// EncryptProfileForTest returns the encrypted salary blob and bank account of a synthetic profile.
+// EncryptProfileForTest returns the encrypted salary blob and the encrypted account number (as stored in
+// employee_bank_accounts) of a synthetic profile.
 func EncryptProfileForTest(tenant uuid.UUID, gross int64, account string) (pay, bank string, err error) {
 	pay, err = encryptSecrets(tenant, paySecrets{GrossMinor: gross})
 	if err != nil {
 		return "", "", err
 	}
-	bank, err = encryptBank(tenant, labelBank, account)
+	bank, err = core.Svc().Crypto.EncryptString(tenant, bankacct.Label, account)
 	return pay, bank, err
 }
 
@@ -69,4 +71,10 @@ func SeedRunForTest(ctx context.Context, db core.DBTX, tenant uuid.UUID, entityC
 		return uuid.Nil, err
 	}
 	return seedOneRun(ctx, db, tenant, &e, period, maker, maker, target, 10000)
+}
+
+// EncryptLegacyBankForTest encrypts an account number the way the old pay profile column did (before the single
+// source of truth), to test the one-time adoption.
+func EncryptLegacyBankForTest(tenant uuid.UUID, account string) (string, error) {
+	return encryptBank(tenant, labelBank, account)
 }

@@ -1,5 +1,7 @@
+import { pickOption } from '@/test/combobox';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderAdminA } from '@/features/people/testing';
 import { adminCoreHandlers, resetAdminCoreMock } from '@/mocks/modules/admin-core';
@@ -34,6 +36,39 @@ describe('PeopleView', () => {
     await user.selectOptions(screen.getByTestId('filter-status'), 'probation');
     await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(1));
     expect(screen.getByText('Esi Adjei')).toBeInTheDocument();
+  });
+
+  it('shows the department path and filters by department including sub departments by default', async () => {
+    const user = userEvent.setup();
+    const seen: string[] = [];
+    server.events.on('request:start', ({ request }) => {
+      if (request.url.includes('/admin/people?')) seen.push(request.url);
+    });
+    renderAdminA(<PeopleView />);
+    await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(3));
+    // Wanjiru sits in Engineering / Platform, shown as a path.
+    expect(screen.getByText('Engineering / Platform')).toBeInTheDocument();
+    expect(screen.queryByTestId('toggle-include-sub')).toBeNull();
+
+    await pickOption(user, screen.getByTestId('filter-department'), 'Engineering', { type: 'engineering' });
+    // Tunde and Wanjiru: Engineering itself plus the person in Platform below it.
+    await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(2));
+    expect(seen.at(-1)).toContain('department=d1');
+    expect(seen.at(-1)).toContain('include_descendants=true');
+    const toggle = screen.getByTestId('toggle-include-sub');
+    expect(toggle).toBeChecked();
+
+    await user.click(toggle);
+    await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(1));
+    expect(seen.at(-1)).toContain('include_descendants=false');
+    expect(screen.getByText('Tunde Bello')).toBeInTheDocument();
+
+    // Export carries the same department filter.
+    await user.click(screen.getByTestId('btn-export'));
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(3));
+    expect(screen.queryByTestId('toggle-include-sub')).toBeNull();
   });
 
   it('shows the empty state when nothing matches', async () => {
@@ -72,8 +107,7 @@ describe('PeopleView', () => {
     await user.type(within(d).getByTestId('field-first_name'), 'Nia');
     await user.type(within(d).getByTestId('field-last_name'), 'Okoro');
     await user.type(within(d).getByTestId('field-email'), 'nia.okoro@cray.test');
-    await within(d).findByRole('option', { name: 'Bloc MFB' });
-    await user.selectOptions(within(d).getByTestId('field-entity'), 'e-bloc');
+    await pickOption(user, within(d).getByTestId('field-entity'), 'e-bloc', { by: 'value' });
     await user.click(within(d).getByTestId('btn-submit'));
     await screen.findByText('Employee added');
     await waitFor(() => expect(screen.getAllByTestId('row-people')).toHaveLength(4));
@@ -95,6 +129,33 @@ describe('PeopleView', () => {
     );
     await user.click(within(d).getByTestId('btn-submit'));
     expect(await within(d).findByTestId('import-summary')).toHaveTextContent('1 created');
+  });
+
+  it('explains a department name that matches more than one department on import', async () => {
+    server.use(
+      http.post('*/api/v1/admin/people/import', () =>
+        HttpResponse.json({
+          data: {
+            created: 1,
+            updated: 0,
+            skipped: 0,
+            failed: 1,
+            committed: false,
+            errors: [{ row: 3, field: 'department', message: 'matches more than one department; use the department code or its full path such as "Finance / Settlements"' }],
+          },
+        }),
+      ),
+    );
+    const user = userEvent.setup({ applyAccept: false });
+    renderAdminA(<PeopleView />);
+    await user.click(await screen.findByTestId('btn-import'));
+    const d = await screen.findByTestId('dialog-import');
+    await user.upload(within(d).getByTestId('field-file'), new File(['first_name\nA'], 'p.csv', { type: 'text/csv' }));
+    await user.click(within(d).getByTestId('btn-submit'));
+    const summary = await within(d).findByTestId('import-summary');
+    expect(summary).toHaveTextContent('Nothing was imported: 1 row need');
+    expect(summary).toHaveTextContent('Row 3: the department name matches more than one department');
+    expect(summary).toHaveTextContent('Finance / Settlements');
   });
 
   it('exports and supports bulk selection and saved filters', async () => {
@@ -173,18 +234,19 @@ describe('PersonDetailView', () => {
     expect(screen.queryByTestId('tab-pay')).toBeNull();
   });
 
-  it('edits the job, shows the new title and history', async () => {
+  it('edits the job in a dialog, shows the new title and history', async () => {
     const user = userEvent.setup();
     renderAdminA(<PersonDetailView id="p-1" />);
     await screen.findByText('Tunde Bello');
     await user.click(screen.getByTestId('tab-job'));
     await user.click(screen.getByTestId('btn-edit'));
-    const panel = screen.getByTestId('panel-job');
-    await user.clear(within(panel).getByTestId('field-job_title'));
-    await user.click(screen.getByTestId('btn-save'));
-    expect(within(panel).getByTestId('error-job_title')).toBeInTheDocument();
-    await user.type(within(panel).getByTestId('field-job_title'), 'Senior QA Engineer');
-    await user.click(screen.getByTestId('btn-save'));
+    const d = await screen.findByTestId('dialog-job');
+    await user.clear(within(d).getByTestId('field-job_title'));
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('error-job_title')).toBeInTheDocument();
+    await user.type(within(d).getByTestId('field-job_title'), 'Senior QA Engineer');
+    await user.click(within(d).getByTestId('btn-submit'));
+    await waitFor(() => expect(screen.queryByTestId('dialog-job')).toBeNull());
     await waitFor(() => expect(screen.getByTestId('panel-job')).toHaveTextContent('Senior QA Engineer'));
     await user.click(screen.getByTestId('tab-history'));
     expect(

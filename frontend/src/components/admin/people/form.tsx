@@ -1,7 +1,8 @@
 'use client';
 
 import { useId, type FormEvent, type ReactNode } from 'react';
-import { Button, Icon, Modal } from '@/components/ui';
+import { Button, Icon, Modal, type SearchableSelectProps } from '@/components/ui';
+import { CountrySelect, CurrencySelect, DepartmentSelect, EntitySelect, GradeSelect } from '@/components/selects';
 import { cn } from '@/lib/cn';
 import { useSession } from '@/lib/auth/context';
 
@@ -85,6 +86,7 @@ export function TextField({
   disabled,
   className,
   autoComplete,
+  inputMode,
 }: {
   name: string;
   label: ReactNode;
@@ -98,6 +100,7 @@ export function TextField({
   disabled?: boolean;
   className?: string;
   autoComplete?: string;
+  inputMode?: 'text' | 'numeric' | 'decimal' | 'tel' | 'email';
 }) {
   return (
     <FormField name={name} label={label} error={error} hint={hint} required={required} className={className}>
@@ -109,6 +112,7 @@ export function TextField({
           placeholder={placeholder}
           disabled={disabled}
           autoComplete={autoComplete}
+          inputMode={inputMode}
           onChange={(e) => onChange(e.target.value)}
         />
       )}
@@ -435,4 +439,90 @@ export function TabPanel({ id, children }: { id: string; children: ReactNode }) 
 export function CanSettings({ children }: { children: ReactNode }) {
   const { canAny } = useSession();
   return canAny(['settings', 'settings:manage']) ? <>{children}</> : null;
+}
+
+
+export type PickKind = 'country' | 'currency' | 'entity' | 'department' | 'grade';
+
+interface PickShared {
+  value: string;
+  onChange: (v: string) => void;
+  kind: PickKind;
+  /** What is stored for entity, department and grade pickers (default: the id). */
+  valueKey?: 'id' | 'name' | 'code';
+  placeholder?: string;
+  /** Label of the empty choice ("All entities", "Keep current grade"). */
+  emptyLabel?: string;
+  clearable?: boolean;
+  disabled?: boolean;
+  required?: boolean;
+  /** Department pickers only: ids to leave out (a parent picker excludes the node and its descendants). */
+  excludeIds?: ReadonlySet<string> | readonly string[];
+}
+
+function Picker({ kind, valueKey, excludeIds, ...rest }: PickShared & Omit<SearchableSelectProps, 'options' | 'value' | 'onChange'>) {
+  switch (kind) {
+    case 'country':
+      return <CountrySelect {...rest} />;
+    case 'currency':
+      return <CurrencySelect {...rest} />;
+    case 'entity':
+      return <EntitySelect {...rest} valueKey={valueKey ?? 'id'} />;
+    case 'department':
+      return <DepartmentSelect {...rest} valueKey={valueKey ?? 'id'} excludeIds={excludeIds} />;
+    case 'grade':
+      return <GradeSelect {...rest} valueKey={valueKey ?? 'id'} />;
+  }
+}
+
+/** Labelled searchable picker for a country, currency, entity, department or grade. Test id `field-<name>`. */
+export function PickField({
+  name,
+  label,
+  error,
+  hint,
+  className,
+  required,
+  ...rest
+}: PickShared & {
+  name: string;
+  label: ReactNode;
+  error?: string | null | undefined;
+  hint?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <FormField name={name} label={label} error={error} hint={hint} required={required} className={className}>
+      {(p) => (
+        <Picker
+          {...rest}
+          required={required}
+          id={p.id}
+          name={p.name}
+          data-testid={p['data-testid']}
+          aria-invalid={p['aria-invalid']}
+          aria-describedby={p['aria-describedby']}
+        />
+      )}
+    </FormField>
+  );
+}
+
+/** Toolbar filter version of the picker. Test id `filter-<name>`; the empty choice is `allLabel`. */
+export function FilterPicker({
+  name,
+  label,
+  allLabel,
+  className,
+  ...rest
+}: PickShared & { name: string; label: string; allLabel: string; className?: string }) {
+  return (
+    <Picker
+      {...rest}
+      emptyLabel={allLabel}
+      aria-label={label}
+      data-testid={`filter-${name}`}
+      className={cn('w-full sm:w-52', className)}
+    />
+  );
 }

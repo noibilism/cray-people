@@ -1,6 +1,6 @@
 import { test, expect } from '../support/fixtures';
 import { DataList, Dialog, open, tid } from '../support/pages';
-import { expectToast, fillForm, isoDay, tiny } from '../support/helpers';
+import { expectToast, fillForm, isoDay, pick, tiny } from '../support/helpers';
 import { API_URL, TENANT_CRAY, WEB_URL, uniq } from '../support/env';
 
 test.describe('admin: expenses approve and flag', () => {
@@ -134,7 +134,7 @@ test.describe('admin story: recruitment end to end', () => {
     await hr.page.getByTestId('btn-hire').click();
     const h = new Dialog(hr.page, 'hire');
     await fillForm(h.root, { start_date: isoDay(30) });
-    await h.root.getByTestId('field-entity').selectOption({ index: 1 });
+    await pick(h.root.getByTestId('field-entity'), { index: 0 });
     await h.btn('submit').click();
     await expectToast(hr.page, 'success');
 

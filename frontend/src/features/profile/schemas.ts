@@ -21,6 +21,7 @@ export const profileSchema = z
     title: z.string().nullish(),
     job_title: z.string().nullish(),
     department: z.union([z.string(), z.object({ name: z.string() }).transform((o) => o.name)]).nullish(),
+    department_path: z.string().nullish(),
     entity: z.union([z.string(), z.object({ name: z.string() }).transform((o) => o.name)]).nullish(),
     location: z.string().nullish(),
     country: z.string().nullish(),
@@ -45,6 +46,7 @@ export const profileSchema = z
     emergency_contact_relationship: p.emergency_contact_relationship ?? null,
     title: p.title ?? p.job_title ?? null,
     department: p.department ?? null,
+    department_path: p.department_path ?? p.department ?? null,
     entity: p.entity ?? null,
     location: p.location ?? null,
     country: p.country ?? null,
@@ -86,6 +88,8 @@ export const bankSchema = z
     account_number: z.string().nullish(),
     currency: z.string().nullish(),
     updated_at: z.string().nullish(),
+    on_hold: z.boolean().nullish(),
+    effective_from: z.string().nullish(),
   })
   .nullable()
   .transform((b) =>
@@ -96,6 +100,8 @@ export const bankSchema = z
           masked: maskAccount(b.account_number_masked ?? b.account_number ?? null),
           currency: b.currency ?? null,
           updated_at: b.updated_at ?? null,
+          on_hold: b.on_hold === true,
+          effective_from: b.effective_from ?? null,
         }
       : null,
   );

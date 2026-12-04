@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Provider errors.
@@ -101,6 +102,9 @@ func (b PayoutBatch) Validate() error {
 			return invalid("item ref %q empty or duplicated", it.Ref)
 		}
 		refs[it.Ref] = true
+		if it.Bank.OnHold(time.Now()) {
+			return fmt.Errorf("%w: item %s", ErrBankOnHold, it.Ref)
+		}
 		if it.Amount.Currency != b.Currency {
 			return fmt.Errorf("%w: item %s is %s, batch is %s", ErrCurrencyMismatch, it.Ref, it.Amount.Currency, b.Currency)
 		}

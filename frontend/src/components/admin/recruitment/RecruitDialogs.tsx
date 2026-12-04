@@ -1,14 +1,14 @@
 'use client';
 
+import { EntitySelect } from '@/components/selects';
 import { useEffect, useState } from 'react';
-import { Input, Select } from '@/components/ui/Form';
+import { Input } from '@/components/ui/Form';
 import { Modal } from '@/components/ui/Modal';
 import { ErrorState } from '@/components/ui/EmptyState';
 import { SkeletonRows } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table';
 import { errorMessage } from '@/lib/errors';
-import { useEntities } from '@/features/admin-payroll/hooks';
 import { useCompare, useHire } from '@/features/admin-recruitment/hooks';
 import { CRITERIA, stageLabel } from '@/features/admin-recruitment/schemas';
 import { splitApiError, titleCase } from '@/features/workflow/util';
@@ -24,7 +24,6 @@ export function HireDialog({
   onHired?: () => void;
 }) {
   const hire = useHire();
-  const entities = useEntities();
   const [f, setF] = useState({ start_date: '', entity: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -73,18 +72,13 @@ export function HireDialog({
         />
       </FormField>
       <FormField name="entity" label="Hiring entity" required error={errors.entity}>
-        <Select
+        <EntitySelect
+          name="entity"
           data-testid="field-entity"
+          required
           value={f.entity}
-          onChange={(e) => setF({ ...f, entity: e.target.value })}
-        >
-          <option value="">Select an entity</option>
-          {(entities.data?.data ?? []).map((en) => (
-            <option key={en.id} value={en.id}>
-              {en.name}
-            </option>
-          ))}
-        </Select>
+          onChange={(entity) => setF({ ...f, entity })}
+        />
       </FormField>
     </FormDialog>
   );

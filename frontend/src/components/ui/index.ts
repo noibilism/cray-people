@@ -12,6 +12,7 @@ export * from './Kpi';
 export * from './Modal';
 export * from './Pagination';
 export * from './Progress';
+export * from './SearchableSelect';
 export * from './Skeleton';
 export * from './Stepper';
 export * from './Table';

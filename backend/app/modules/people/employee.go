@@ -27,6 +27,7 @@ type empRec struct {
 	EntityCode    string
 	DeptID        uuid.NullUUID
 	Dept          string
+	DeptPath      string // root-to-leaf names, for example "Finance / Settlements"
 	GradeID       uuid.NullUUID
 	Grade         string
 	LocID         uuid.NullUUID
@@ -51,11 +52,12 @@ type empRec struct {
 const empCols = `e.id, e.employee_number, e.first_name, e.last_name, coalesce(e.preferred_name,''), e.work_email, coalesce(e.personal_email,''), coalesce(e.phone,''),
  e.entity_id, en.name, en.code, e.department_id, coalesce(d.name,''), e.grade_id, coalesce(g.name,''), e.location_id, coalesce(l.name,''),
  e.cost_centre_id, coalesce(cc.name,''), e.manager_id, coalesce(m.first_name || ' ' || m.last_name,''), e.user_id,
- e.job_title, e.employment_type, e.status, e.start_date, e.probation_end, e.end_date, e.country, e.pay_currency, e.created_at, e.updated_at`
+ e.job_title, e.employment_type, e.status, e.start_date, e.probation_end, e.end_date, e.country, e.pay_currency, e.created_at, e.updated_at, coalesce(dp.path,'')`
 
 const empFrom = ` FROM employees e
  JOIN entities en ON en.tenant_id = e.tenant_id AND en.id = e.entity_id
  LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
+ LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
  LEFT JOIN grades g ON g.tenant_id = e.tenant_id AND g.id = e.grade_id
  LEFT JOIN locations l ON l.tenant_id = e.tenant_id AND l.id = e.location_id
  LEFT JOIN cost_centres cc ON cc.tenant_id = e.tenant_id AND cc.id = e.cost_centre_id
@@ -68,7 +70,7 @@ func scanEmp(r rowScanner, extra ...any) (*empRec, error) {
 	dest := []any{&e.ID, &e.Number, &e.First, &e.Last, &e.Preferred, &e.Email, &e.PersonalEmail, &e.Phone,
 		&e.EntityID, &e.EntityName, &e.EntityCode, &e.DeptID, &e.Dept, &e.GradeID, &e.Grade, &e.LocID, &e.Loc,
 		&e.CCID, &e.CC, &e.ManagerID, &e.ManagerName, &e.UserID,
-		&e.Title, &e.EmpType, &e.Status, &e.Start, &e.Probation, &e.End, &e.Country, &e.Currency, &e.Created, &e.Updated}
+		&e.Title, &e.EmpType, &e.Status, &e.Start, &e.Probation, &e.End, &e.Country, &e.Currency, &e.Created, &e.Updated, &e.DeptPath}
 	dest = append(dest, extra...)
 	if err := r.Scan(dest...); err != nil {
 		return nil, err
@@ -159,7 +161,8 @@ func (b *qb) where() string {
 type listFilter struct {
 	Q         string
 	Entity    string
-	Dept      string
+	Dept      string // department id, code or name; matches that department and (unless ExactDept) everything below it
+	ExactDept bool   // include_descendants=false
 	Location  string
 	Status    string
 	Country   string
@@ -189,9 +192,9 @@ func (f *listFilter) apply(b *qb, now time.Time) error {
 	}
 	if f.Dept != "" {
 		if id, err := uuid.Parse(f.Dept); err == nil {
-			b.add(`e.department_id = ?`, id)
+			b.add(core.DeptFilterSQL("e.department_id", "?", !f.ExactDept), id)
 		} else {
-			b.add(`(upper(d.code) = upper(?) OR lower(d.name) = lower(?))`, f.Dept, f.Dept)
+			b.add(core.DeptNameSubtreeSQL("e.department_id", "?", "?", !f.ExactDept), f.Dept, f.Dept)
 		}
 	}
 	if f.Location != "" {
@@ -356,12 +359,53 @@ func resolveRef(ctx context.Context, db core.DBTX, tenant uuid.UUID, kind, field
 		}
 		return got, err
 	}
+	if kind == "departments" {
+		return resolveDepartmentName(ctx, db, tenant, field, value)
+	}
 	var got uuid.UUID
 	err := db.QueryRowContext(ctx, `SELECT id FROM `+table+` WHERE tenant_id = $1 AND (upper(code) = upper($2) OR lower(name) = lower($2)) ORDER BY code LIMIT 1`, tenant, value).Scan(&got)
 	if isNoRows(err) {
 		return uuid.Nil, core.ErrValidation(map[string]string{field: "was not found"})
 	}
 	return got, err
+}
+
+// resolveDepartmentName finds a department from text: its code first, then its full path ("Finance / Settlements"), then
+// its plain name. Names repeat in a hierarchy, so a name that matches several departments is an error that asks for the
+// code or path instead of silently picking one.
+func resolveDepartmentName(ctx context.Context, db core.DBTX, tenant uuid.UUID, field, value string) (uuid.UUID, error) {
+	rows, err := db.QueryContext(ctx, `SELECT d.id, CASE WHEN upper(d.code) = upper($2) THEN 1 WHEN lower(dp.path) = lower($2) THEN 2 ELSE 3 END AS rank
+		FROM departments d JOIN department_paths dp ON dp.tenant_id = d.tenant_id AND dp.id = d.id
+		WHERE d.tenant_id = $1 AND (upper(d.code) = upper($2) OR lower(dp.path) = lower($2) OR lower(d.name) = lower($2)) ORDER BY rank, d.code`, tenant, value)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	best := 0
+	for rows.Next() {
+		var id uuid.UUID
+		var rank int
+		if err := rows.Scan(&id, &rank); err != nil {
+			return uuid.Nil, err
+		}
+		if best == 0 {
+			best = rank
+		}
+		if rank == best {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return uuid.Nil, err
+	}
+	switch len(ids) {
+	case 0:
+		return uuid.Nil, core.ErrValidation(map[string]string{field: "was not found"})
+	case 1:
+		return ids[0], nil
+	}
+	return uuid.Nil, core.ErrValidation(map[string]string{field: "matches more than one department; use the department code or its full path such as \"Finance / Settlements\""})
 }
 
 func resolveEntity(ctx context.Context, db core.DBTX, tenant uuid.UUID, field, value string) (uuid.UUID, string, string, error) {

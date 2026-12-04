@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, type ChangeEvent, type ReactNode } from 'react';
+import { CountrySelect, CurrencySelect, DepartmentSelect, EntitySelect, GradeSelect } from '@/components/selects';
 import { Button, Checkbox, Field, Input, Modal, Select, Textarea } from '@/components/ui';
 import { ApiError, errorMessage } from '@/lib/errors';
 import type { z } from 'zod';
@@ -313,5 +314,55 @@ export function ConfirmDialog({
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Labelled searchable picker (entity, department, grade, country or currency) for the ops forms. Test id `field-<name>`. */
+export function PickField({
+  name,
+  label,
+  kind,
+  value,
+  onChange,
+  valueKey,
+  error,
+  hint,
+  required,
+  className,
+  emptyLabel,
+  placeholder,
+}: {
+  name: string;
+  label: string;
+  kind: 'entity' | 'department' | 'grade' | 'country' | 'currency';
+  value: string;
+  onChange: (v: string) => void;
+  /** What is stored: the id (default), or the name or code for fields that hold free text (a code is unique). */
+  valueKey?: 'id' | 'name' | 'code';
+  error?: string | undefined;
+  hint?: ReactNode;
+  required?: boolean;
+  className?: string;
+  emptyLabel?: string;
+  placeholder?: string;
+}) {
+  return (
+    <Fld name={name} label={label} error={error} hint={hint} required={required} className={className}>
+      {(p) => {
+        const shared = { ...p, name, value, onChange, required, emptyLabel, placeholder };
+        const k = valueKey ?? 'id';
+        return kind === 'entity' ? (
+          <EntitySelect {...shared} valueKey={k} />
+        ) : kind === 'department' ? (
+          <DepartmentSelect {...shared} valueKey={k} />
+        ) : kind === 'grade' ? (
+          <GradeSelect {...shared} valueKey={k} />
+        ) : kind === 'country' ? (
+          <CountrySelect {...shared} />
+        ) : (
+          <CurrencySelect {...shared} />
+        );
+      }}
+    </Fld>
   );
 }

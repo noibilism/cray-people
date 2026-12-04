@@ -1,3 +1,4 @@
+import { pickOption } from '@/test/combobox';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -30,10 +31,26 @@ describe('DashboardView', () => {
     const user = userEvent.setup();
     renderAdminA(<DashboardView />);
     await screen.findByTestId('kpi-headcount');
-    await screen.findByRole('option', { name: 'Mamlaka' });
-    await user.selectOptions(screen.getByTestId('filter-entity'), 'e-mamlaka');
+    await pickOption(user, screen.getByTestId('filter-entity'), 'Mamlaka');
     await waitFor(() => expect(screen.getByTestId('kpi-headcount')).not.toHaveTextContent('268'));
     expect(screen.getByTestId('dashboard-currency')).toHaveTextContent('KES');
+  });
+
+  it('rolls department charts up to the chosen level', async () => {
+    resetAdminCoreMock();
+    server.use(...adminCoreHandlers);
+    const user = userEvent.setup();
+    renderAdminA(<DashboardView />);
+    const chart = await screen.findByTestId('chart-attrition-by-department');
+    // Default: top level departments.
+    await waitFor(() => expect(chart).toHaveTextContent('Engineering'));
+    expect(chart).not.toHaveTextContent('Engineering / Platform');
+    await user.selectOptions(screen.getByTestId('filter-dept-level'), '0');
+    await waitFor(() => expect(screen.getByTestId('chart-attrition-by-department')).toHaveTextContent('Finance / Accounts / Accounts Payable'));
+    expect(screen.getByTestId('chart-attrition-by-department')).toHaveTextContent('Engineering / Platform');
+    await user.selectOptions(screen.getByTestId('filter-dept-level'), '2');
+    await waitFor(() => expect(screen.getByTestId('chart-attrition-by-department')).toHaveTextContent('Finance / Accounts'));
+    expect(screen.getByTestId('chart-attrition-by-department')).not.toHaveTextContent('Accounts Payable');
   });
 
   it('shows tab subsets and the compliance heatmap', async () => {

@@ -72,12 +72,12 @@ func init() {
 			{Key: "tenure_years", Label: "Tenure (years)", Type: tNumber},
 		},
 		Build: func(q *qb) string {
-			return `SELECT e.employee_number, e.first_name, e.last_name, e.work_email, e.job_title, en.name AS entity, coalesce(d.name, '') AS department,
+			return `SELECT e.employee_number, e.first_name, e.last_name, e.work_email, e.job_title, en.name AS entity, coalesce(d.path, '') AS department,
 				coalesce(g.name, '') AS grade, coalesce(lo.name, '') AS location, e.country::text AS country, e.status, e.employment_type, e.start_date, e.end_date,
 				coalesce(m.first_name || ' ' || m.last_name, '') AS manager,
 				round((greatest(coalesce(e.end_date, ` + q.arg(q.today) + `::date) - e.start_date, 0) / 365.25)::numeric, 1) AS tenure_years
 			FROM employees e JOIN entities en ON en.tenant_id = e.tenant_id AND en.id = e.entity_id
-			LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
+			LEFT JOIN department_paths d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
 			LEFT JOIN grades g ON g.tenant_id = e.tenant_id AND g.id = e.grade_id
 			LEFT JOIN locations lo ON lo.tenant_id = e.tenant_id AND lo.id = e.location_id
 			LEFT JOIN employees m ON m.tenant_id = e.tenant_id AND m.id = e.manager_id
@@ -118,12 +118,12 @@ func init() {
 			{Key: "submitted_at", Label: "Submitted", Type: tDateTime}, {Key: "paid_at", Label: "Paid", Type: tDateTime},
 		},
 		Build: func(q *qb) string {
-			return `SELECT c.claim_number AS number, c.expense_date, ` + empName + ` AS employee, en.name AS entity, coalesce(d.name, '') AS department,
+			return `SELECT c.claim_number AS number, c.expense_date, ` + empName + ` AS employee, en.name AS entity, coalesce(d.path, '') AS department,
 				coalesce(cat.name, '') AS category, c.merchant, c.currency::text AS currency, c.amount_minor AS amount, c.status, array_to_string(c.flags, ', ') AS flags,
 				c.receipts_count AS receipts, c.submitted_at, c.paid_at
 			FROM expense_claims c JOIN employees e ON e.tenant_id = c.tenant_id AND e.id = c.employee_id
 			JOIN entities en ON en.tenant_id = c.tenant_id AND en.id = c.entity_id
-			LEFT JOIN departments d ON d.tenant_id = c.tenant_id AND d.id = c.department_id
+			LEFT JOIN department_paths d ON d.tenant_id = c.tenant_id AND d.id = c.department_id
 			LEFT JOIN expense_categories cat ON cat.tenant_id = c.tenant_id AND cat.id = c.category_id
 			WHERE c.tenant_id = $1 AND c.status <> 'draft' AND ` + q.entityScope("c.entity_id")
 		},
@@ -137,12 +137,12 @@ func init() {
 			{Key: "requested_at", Label: "Requested", Type: tDateTime}, {Key: "decided_at", Label: "Decided", Type: tDateTime},
 		},
 		Build: func(q *qb) string {
-			return `SELECT e.employee_number, ` + empName + ` AS employee, en.name AS entity, coalesce(d.name, '') AS department, lt.name AS leave_type, r.status,
+			return `SELECT e.employee_number, ` + empName + ` AS employee, en.name AS entity, coalesce(d.path, '') AS department, lt.name AS leave_type, r.status,
 				r.start_date, r.end_date, r.days, r.created_at AS requested_at, r.decided_at
 			FROM leave_requests r JOIN employees e ON e.tenant_id = r.tenant_id AND e.id = r.employee_id
 			JOIN leave_types lt ON lt.tenant_id = r.tenant_id AND lt.id = r.leave_type_id
 			JOIN entities en ON en.tenant_id = r.tenant_id AND en.id = r.entity_id
-			LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
+			LEFT JOIN department_paths d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
 			WHERE r.tenant_id = $1 AND ` + q.entityScope("r.entity_id")
 		},
 	})
@@ -172,12 +172,12 @@ func init() {
 			{Key: "completed_at", Label: "Completed", Type: tDateTime}, {Key: "expires_at", Label: "Expires", Type: tDateTime}, {Key: "due_date", Label: "Due", Type: tDate},
 		},
 		Build: func(q *qb) string {
-			return `SELECT ` + empName + ` AS employee, en.name AS entity, coalesce(d.name, '') AS department, c.title AS course, c.category, x.mandatory, x.status,
+			return `SELECT ` + empName + ` AS employee, en.name AS entity, coalesce(d.path, '') AS department, c.title AS course, c.category, x.mandatory, x.status,
 				x.progress_pct::int AS progress_pct, x.enrolled_at, x.completed_at, x.expires_at, x.due_date
 			FROM learn_enrolments x JOIN learn_courses c ON c.tenant_id = x.tenant_id AND c.id = x.course_id
 			JOIN employees e ON e.tenant_id = x.tenant_id AND e.id = x.employee_id
 			JOIN entities en ON en.tenant_id = e.tenant_id AND en.id = e.entity_id
-			LEFT JOIN departments d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
+			LEFT JOIN department_paths d ON d.tenant_id = e.tenant_id AND d.id = e.department_id
 			WHERE x.tenant_id = $1 AND ` + q.entityScope("e.entity_id")
 		},
 	})
@@ -189,9 +189,10 @@ func init() {
 			{Key: "hired_at", Label: "Hired", Type: tDateTime}, {Key: "days_to_hire", Label: "Days to hire", Type: tNumber},
 		},
 		Build: func(q *qb) string {
-			return `SELECT c.first_name || ' ' || c.last_name AS candidate, v.title AS vacancy, coalesce(v.department, '') AS department, a.stage_key AS stage, a.source,
+			return `SELECT c.first_name || ' ' || c.last_name AS candidate, v.title AS vacancy, coalesce(vdp.path, v.department, '') AS department, a.stage_key AS stage, a.source,
 				a.applied_at, a.hired_at, round((extract(epoch FROM a.hired_at - a.applied_at) / 86400)::numeric, 1) AS days_to_hire
 			FROM applications a JOIN vacancies v ON v.tenant_id = a.tenant_id AND v.id = a.vacancy_id
+			LEFT JOIN department_paths vdp ON vdp.tenant_id = v.tenant_id AND vdp.id = v.department_id
 			JOIN candidates c ON c.tenant_id = a.tenant_id AND c.id = a.candidate_id
 			WHERE a.tenant_id = $1 AND ` + q.entityScope("v.entity_id")
 		},

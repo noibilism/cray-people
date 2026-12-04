@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"crayhr/app/core"
+	"crayhr/app/lib/bankacct"
 )
 
 // seedPDF is a tiny valid PDF used as the content of every seeded document.
@@ -95,7 +96,7 @@ func seedProfilesAndBanks(ctx context.Context, db core.DBTX, sc core.SeedCtx, em
 		ECRel   string `json:"ecrel"`
 	}
 	type bank struct {
-		Emp, Bank, Name, Enc, L4, Ccy string
+		Emp, Bank, Code, Name, Enc, L4, Ccy string
 	}
 	var profs []prof
 	var banks []bank
@@ -135,7 +136,7 @@ func seedProfilesAndBanks(ctx context.Context, db core.DBTX, sc core.SeedCtx, em
 		if err != nil {
 			return err
 		}
-		banks = append(banks, bank{e.ID.String(), list[h%uint32(len(list))], e.First + " " + e.Last, acctE, last4(acct), e.Currency}) // #nosec G115 -- demo seed data only, never runs outside seeding (bounded index arithmetic)
+		banks = append(banks, bank{e.ID.String(), list[h%uint32(len(list))], bankacct.CodeFor(list[h%uint32(len(list))]), e.First + " " + e.Last, acctE, last4(acct), e.Currency}) // #nosec G115 -- demo seed data only, never runs outside seeding (bounded index arithmetic)
 	}
 	pj, _ := json.Marshal(profs)
 	if _, err := db.ExecContext(ctx, `INSERT INTO employee_profiles (tenant_id, employee_id, date_of_birth_enc, national_id_enc, national_id_last4, tax_id_enc, tax_id_last4, pension_pin_enc, pension_pin_last4, address, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship)
@@ -150,9 +151,9 @@ func seedProfilesAndBanks(ctx context.Context, db core.DBTX, sc core.SeedCtx, em
 
 func seedBankRows(ctx context.Context, db core.DBTX, sc core.SeedCtx, banks any) error {
 	bj, _ := json.Marshal(banks)
-	_, err := db.ExecContext(ctx, `INSERT INTO employee_bank_accounts (tenant_id, employee_id, bank_name, account_name, account_number_enc, account_last4, currency, status, source)
-		SELECT $1, x."Emp"::uuid, x."Bank", x."Name", x."Enc", x."L4", x."Ccy", 'active', 'seed'
-		FROM jsonb_to_recordset($2::jsonb) AS x("Emp" text, "Bank" text, "Name" text, "Enc" text, "L4" text, "Ccy" text)
+	_, err := db.ExecContext(ctx, `INSERT INTO employee_bank_accounts (tenant_id, employee_id, bank_code, bank_name, account_name, account_number_enc, account_last4, currency, status, source)
+		SELECT $1, x."Emp"::uuid, x."Code", x."Bank", x."Name", x."Enc", x."L4", x."Ccy", 'active', 'seed'
+		FROM jsonb_to_recordset($2::jsonb) AS x("Emp" text, "Bank" text, "Code" text, "Name" text, "Enc" text, "L4" text, "Ccy" text)
 		ON CONFLICT DO NOTHING`, sc.TenantID, string(bj))
 	if err != nil {
 		return fmt.Errorf("seed bank accounts: %w", err)

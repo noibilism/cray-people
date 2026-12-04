@@ -134,7 +134,7 @@ function JobPanel() {
         {p ? (
           <dl data-testid="profile-job" className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
             <Field label="Job title">{p.title}</Field>
-            <Field label="Department">{p.department}</Field>
+            <Field label="Department">{p.department_path ?? p.department}</Field>
             <Field label="Entity">{p.entity}</Field>
             <Field label="Location">{[p.location, p.country].filter(Boolean).join(', ')}</Field>
             <Field label="Manager">{p.manager_name}</Field>
@@ -243,6 +243,16 @@ function BankPanel() {
             <Field label="Account number" testId="bank-account">
               {b.masked}
             </Field>
+            {b.on_hold ? (
+              <p
+                data-testid="bank-pending"
+                role="status"
+                className="mt-3 rounded-ctl bg-warn-bg px-3 py-2 text-[13px] font-semibold text-warn sm:col-span-3"
+              >
+                Change pending until {b.effective_from ? formatDate(b.effective_from) : 'it takes effect'}. Until
+                then your salary is paid into your previous account, if you had one.
+              </p>
+            ) : null}
           </dl>
         ) : (
           <EmptyState
@@ -333,7 +343,7 @@ export function ProfileView() {
             <div className="min-w-0 flex-1">
               <h1 className="text-2xl font-extrabold tracking-tight">{p.name}</h1>
               <p className="text-sm text-muted">
-                {[p.title, p.department, p.manager_name ? `Reports to ${p.manager_name}` : null]
+                {[p.title, p.department_path ?? p.department, p.manager_name ? `Reports to ${p.manager_name}` : null]
                   .filter(Boolean)
                   .join(' · ')}
               </p>

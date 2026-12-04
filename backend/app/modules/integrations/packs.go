@@ -201,10 +201,10 @@ func fillPackExtras(ctx context.Context, db core.DBTX, tenantID uuid.UUID, packs
 	rows.Close()
 	crow, err := db.QueryContext(ctx, `SELECT p.id, (SELECT count(*) FROM employees e
 			JOIN entities en ON en.tenant_id=e.tenant_id AND en.id=e.entity_id
-			LEFT JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
 			LEFT JOIN grades g ON g.tenant_id=e.tenant_id AND g.id=e.grade_id
 			WHERE e.tenant_id=p.tenant_id AND e.status <> 'terminated'
-			  AND (p.department='' OR lower(p.department) IN (lower(coalesce(d.name,'')), lower(coalesce(d.code,''))))
+			  AND (p.department='' OR EXISTS (SELECT 1 FROM departments d WHERE d.tenant_id=e.tenant_id AND d.id IN (SELECT department_ancestors(e.department_id))
+			        AND lower(p.department) IN (lower(d.name), lower(d.code))))
 			  AND (p.entity='' OR lower(p.entity) IN (lower(en.name), lower(en.code)))
 			  AND (p.grade='' OR lower(p.grade) IN (lower(coalesce(g.name,'')), lower(coalesce(g.code,''))))
 			  AND (p.role_key='' OR position(lower(p.role_key) in lower(e.job_title)) > 0))
@@ -448,6 +448,14 @@ func PatchPack(ctx contractshttp.Context) contractshttp.Response {
 // attrs are the employee attributes pack rules match on.
 type attrs struct {
 	DeptName, DeptCode, EntityName, EntityCode, GradeName, GradeCode, Title string
+	// DeptAncestors holds the names and codes of the departments above the employee's own, so a pack written for a
+	// parent department also reaches its sub departments.
+	DeptAncestors []string
+}
+
+func deptJSON(a attrs) string {
+	b, _ := json.Marshal(append([]string{a.DeptName, a.DeptCode}, a.DeptAncestors...))
+	return string(b)
 }
 
 type matched struct {
@@ -469,12 +477,12 @@ func matchPacks(ctx context.Context, db core.DBTX, tenantID uuid.UUID, a attrs, 
 	rows, err := db.QueryContext(ctx, `SELECT p.name, a.provider, a.items, a.approval_required
 		FROM integration_access_packs p JOIN integration_pack_apps a ON a.tenant_id=p.tenant_id AND a.pack_id=p.id
 		WHERE p.tenant_id=$1 AND p.active AND ($2::boolean = false OR p.auto_assign)
-		  AND (p.department='' OR lower(p.department) IN (lower($3), lower($4)))
-		  AND (p.entity='' OR lower(p.entity) IN (lower($5), lower($6)))
-		  AND (p.grade='' OR lower(p.grade) IN (lower($7), lower($8)))
-		  AND (p.role_key='' OR position(lower(p.role_key) in lower($9)) > 0)
+		  AND (p.department='' OR lower(p.department) IN (SELECT lower(x) FROM jsonb_array_elements_text($3::jsonb) AS x))
+		  AND (p.entity='' OR lower(p.entity) IN (lower($4), lower($5)))
+		  AND (p.grade='' OR lower(p.grade) IN (lower($6), lower($7)))
+		  AND (p.role_key='' OR position(lower(p.role_key) in lower($8)) > 0)
 		ORDER BY p.baseline DESC, lower(p.name), a.provider`,
-		tenantID, autoOnly, a.DeptName, a.DeptCode, a.EntityName, a.EntityCode, a.GradeName, a.GradeCode, a.Title)
+		tenantID, autoOnly, deptJSON(a), a.EntityName, a.EntityCode, a.GradeName, a.GradeCode, a.Title)
 	if err != nil {
 		return nil, err
 	}

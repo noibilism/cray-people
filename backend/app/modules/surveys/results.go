@@ -2,6 +2,7 @@ package surveys
 
 import (
 	"sort"
+	"strconv"
 
 	"github.com/google/uuid"
 	contractshttp "github.com/goravel/framework/contracts/http"
@@ -17,7 +18,9 @@ type group struct {
 	n    int
 }
 
-// AdminResults handles GET /admin/surveys/{id}/results?by=department|entity.
+// AdminResults handles GET /admin/surveys/{id}/results?by=department|entity&dept_level=n.
+// Department groups are named by their full path ("Finance / Settlements"). dept_level=n rolls the groups up to the
+// first n levels of the hierarchy (1 = top level departments), which also makes small cohorts big enough to show.
 //
 // Privacy rules enforced here, on every survey (anonymous or not):
 //   - fewer than min_cohort responses in total: no figures at all, only the suppression flag;
@@ -35,6 +38,14 @@ func AdminResults(ctx contractshttp.Context) contractshttp.Response {
 	by := ctx.Request().Query("by", "department")
 	if by != "department" && by != "entity" {
 		return core.Fail(ctx, core.ErrValidation(map[string]string{"by": "must be department or entity"}))
+	}
+	level := 0
+	if v := ctx.Request().Query("dept_level"); v != "" {
+		n, e := strconv.Atoi(v)
+		if e != nil || n < 0 || n > core.MaxDepartmentDepth {
+			return core.Fail(ctx, core.ErrValidation(map[string]string{"dept_level": "must be 0 (full path) to 8"}))
+		}
+		level = n
 	}
 	s, err := loadSurvey(ctx, id, false)
 	if err != nil {
@@ -168,7 +179,13 @@ func AdminResults(ctx contractshttp.Context) contractshttp.Response {
 	}
 
 	// breakdown by cohort attribute
-	col, join, nameCol := "r.department_id", "LEFT JOIN departments g ON g.tenant_id=r.tenant_id AND g.id=r.department_id", "g.name"
+	col, join, nameCol := "r.department_id", "LEFT JOIN department_paths g ON g.tenant_id=r.tenant_id AND g.id=r.department_id", "g.path"
+	if by == "department" && level > 0 {
+		// roll each response's department up to its ancestor at the chosen level (or itself when it sits higher)
+		col = "(dp.ids)[LEAST(" + strconv.Itoa(level) + ", dp.depth)]"
+		join = `LEFT JOIN department_paths dp ON dp.tenant_id=r.tenant_id AND dp.id=r.department_id
+			LEFT JOIN department_paths g ON g.tenant_id=r.tenant_id AND g.id=(dp.ids)[LEAST(` + strconv.Itoa(level) + `, dp.depth)]`
+	}
 	if by == "entity" {
 		col, join, nameCol = "r.entity_id", "LEFT JOIN entities g ON g.tenant_id=r.tenant_id AND g.id=r.entity_id", "g.name"
 	}
@@ -224,7 +241,7 @@ func AdminResults(ctx contractshttp.Context) contractshttp.Response {
 	}
 	grows.Close()
 	// Responses per group come from the responses table so that groups whose answers are all text still count.
-	crow, err := db.QueryContext(ctx, `SELECT `+col+`, count(*)::int FROM survey_responses r WHERE r.tenant_id=$1 AND r.survey_id=$2 GROUP BY 1`, tenant, id)
+	crow, err := db.QueryContext(ctx, `SELECT `+col+`, count(*)::int FROM survey_responses r `+join+` WHERE r.tenant_id=$1 AND r.survey_id=$2 GROUP BY 1`, tenant, id)
 	if err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}

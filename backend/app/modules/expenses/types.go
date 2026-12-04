@@ -103,30 +103,31 @@ type historyOut struct {
 }
 
 type claimOut struct {
-	ID            uuid.UUID  `json:"id"`
-	ClaimNumber   string     `json:"claim_number"`
-	EmployeeID    uuid.UUID  `json:"employee_id"`
-	EmployeeName  string     `json:"employee_name"`
-	Department    string     `json:"department"`
-	EntityID      uuid.UUID  `json:"entity_id"`
-	EntityName    string     `json:"entity_name"`
-	Category      string     `json:"category"`
-	CategoryName  string     `json:"category_name"`
-	Merchant      string     `json:"merchant"`
-	Description   string     `json:"description"`
-	AmountMinor   int64      `json:"amount_minor"`
-	Currency      string     `json:"currency"`
-	Date          string     `json:"date"`
-	Status        string     `json:"status"`
-	Flags         []string   `json:"flags"`
-	PolicyMessage string     `json:"policy_message"`
-	ReceiptsCount int        `json:"receipts_count"`
-	SubmittedAt   *time.Time `json:"submitted_at"`
-	PaidAt        *time.Time `json:"paid_at"`
-	CreatedAt     time.Time  `json:"created_at"`
-	InfoMessage   string     `json:"info_message,omitempty"`
-	RejectReason  string     `json:"reject_reason,omitempty"`
-	PayoutRef     string     `json:"payout_ref,omitempty"`
+	ID             uuid.UUID  `json:"id"`
+	ClaimNumber    string     `json:"claim_number"`
+	EmployeeID     uuid.UUID  `json:"employee_id"`
+	EmployeeName   string     `json:"employee_name"`
+	Department     string     `json:"department"`
+	DepartmentPath string     `json:"department_path"`
+	EntityID       uuid.UUID  `json:"entity_id"`
+	EntityName     string     `json:"entity_name"`
+	Category       string     `json:"category"`
+	CategoryName   string     `json:"category_name"`
+	Merchant       string     `json:"merchant"`
+	Description    string     `json:"description"`
+	AmountMinor    int64      `json:"amount_minor"`
+	Currency       string     `json:"currency"`
+	Date           string     `json:"date"`
+	Status         string     `json:"status"`
+	Flags          []string   `json:"flags"`
+	PolicyMessage  string     `json:"policy_message"`
+	ReceiptsCount  int        `json:"receipts_count"`
+	SubmittedAt    *time.Time `json:"submitted_at"`
+	PaidAt         *time.Time `json:"paid_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	InfoMessage    string     `json:"info_message,omitempty"`
+	RejectReason   string     `json:"reject_reason,omitempty"`
+	PayoutRef      string     `json:"payout_ref,omitempty"`
 }
 
 type claimDetail struct {

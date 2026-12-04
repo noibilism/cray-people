@@ -413,7 +413,7 @@ func depts(t *testing.T, n int) []deptRow {
 	var out []deptRow
 	tid := testkit.TenantID(t, "cray")
 	require.NoError(t, core.WithTenantTx(context.Background(), tid, func(ctx context.Context, db core.DBTX) error {
-		rows, err := db.QueryContext(ctx, `SELECT id::text, name FROM departments WHERE tenant_id=$1 ORDER BY name LIMIT $2`, tid, n)
+		rows, err := db.QueryContext(ctx, `SELECT id::text, path FROM department_paths WHERE tenant_id=$1 ORDER BY path LIMIT $2`, tid, n)
 		if err != nil {
 			return err
 		}
@@ -588,7 +588,7 @@ func TestTargeting(t *testing.T) {
 
 	// a department with fewer than 5 people cannot be surveyed: results could never be shown
 	var tiny string
-	sqlRow(t, "cray", `SELECT coalesce((SELECT d.id::text FROM departments d WHERE (SELECT count(*) FROM employees e WHERE e.department_id=d.id AND e.status IN ('active','on_leave','notice')) < 5 ORDER BY d.id LIMIT 1),'')`, nil, &tiny)
+	sqlRow(t, "cray", `SELECT coalesce((SELECT d.id::text FROM departments d WHERE (WITH RECURSIVE sub(id) AS (SELECT d.id UNION ALL SELECT c.id FROM departments c JOIN sub ON c.parent_id=sub.id) SELECT count(*) FROM employees e WHERE e.department_id IN (SELECT id FROM sub) AND e.status IN ('active','on_leave','notice')) < 5 ORDER BY d.id LIMIT 1),'')`, nil, &tiny)
 	if tiny != "" {
 		id := newSurvey(t, true, map[string]any{"target_type": "department", "target_ids": []string{tiny}})
 		must(t, do(t, "POST", "/admin/surveys/"+id+"/launch", hr, nil), 422)

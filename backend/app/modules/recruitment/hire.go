@@ -158,9 +158,9 @@ func AdminApplicationHire(ctx contractshttp.Context) contractshttp.Response {
 		return core.Fail(ctx, err)
 	}
 	var vac struct {
-		Title, Dept, Type, Status string
+		Title, Dept, DeptRef, Type, Status string
 	}
-	if err := db.QueryRowContext(ctx, `SELECT title, department, employment_type, status FROM vacancies WHERE tenant_id=$1 AND id=$2`, p.TenantID, a.VacancyID).Scan(&vac.Title, &vac.Dept, &vac.Type, &vac.Status); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT title, department, coalesce(department_id::text, department), employment_type, status FROM vacancies WHERE tenant_id=$1 AND id=$2`, p.TenantID, a.VacancyID).Scan(&vac.Title, &vac.Dept, &vac.DeptRef, &vac.Type, &vac.Status); err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}
 	if vac.Status == VacDraft {
@@ -222,7 +222,7 @@ func AdminApplicationHire(ctx contractshttp.Context) contractshttp.Response {
 	}
 	if c := currentCreator(); c != nil {
 		empID, err := c.CreateEmployee(ctx, db, p, NewHire{ApplicationID: id, VacancyID: a.VacancyID, FirstName: a.FirstName, LastName: a.LastName, Email: a.Email,
-			Phone: a.Phone, Location: a.Location, EntityID: entity, JobTitle: title, Department: vac.Dept, EmploymentType: vac.Type, StartDate: req.StartDate})
+			Phone: a.Phone, Location: a.Location, EntityID: entity, JobTitle: title, Department: vac.DeptRef, EmploymentType: vac.Type, StartDate: req.StartDate})
 		if err != nil {
 			return core.Fail(ctx, err)
 		}

@@ -5,7 +5,7 @@ import { Button, Chip, ErrorState, Panel, SkeletonRows, Switch, useToast } from 
 import { useTenantSettings, useUpdateTenant } from '@/features/settings/hooks';
 import { MFA_POLICIES } from '@/features/settings/schemas';
 import { errorMessage, isApiError } from '@/lib/errors';
-import { SelectField, TextField, CanSettings } from '../people/form';
+import { PickField, SelectField, TextField, CanSettings } from '../people/form';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -122,8 +122,8 @@ export function TenantTab() {
       </Panel>
       <Panel title="Regional and security">
         <div className="grid gap-4 sm:grid-cols-2">
-          <TextField name="default_currency" label="Default currency" value={v.default_currency} onChange={set('default_currency')} error={errors.default_currency} placeholder="NGN" />
-          <TextField name="country" label="Country" value={v.country} onChange={set('country')} error={errors.country} placeholder="NG" />
+          <PickField kind="currency" name="default_currency" label="Default currency" value={v.default_currency} onChange={set('default_currency')} error={errors.default_currency} />
+          <PickField kind="country" name="country" label="Country" value={v.country} onChange={set('country')} error={errors.country} />
           <SelectField name="mfa-policy" label="MFA policy" value={v.mfa} onChange={set('mfa')} options={MFA_POLICIES} error={errors['mfa-policy']} />
           <TextField name="retention_days" label="Data retention (days)" type="number" value={v.retention_days} onChange={set('retention_days')} error={errors.retention_days} />
           <TextField name="email_sender" label="Email sender" type="email" value={v.email_sender} onChange={set('email_sender')} error={errors.email_sender} />

@@ -173,11 +173,21 @@ func TestProfilesAreMaskedAndAudited(t *testing.T) {
 	ok(t, put(map[string]any{"pay_group": f.group.String(), "gross_minor": gross, "unknown": 1}), 422)
 	ok(t, call(t, "PUT", "/admin/payroll/profiles/"+emp, a.fin.Access, map[string]any{"pay_group": f.group.String(), "gross_minor": gross}), 403)
 	ok(t, call(t, "PUT", "/admin/payroll/profiles/"+emp, a.acme.Access, map[string]any{"pay_group": f.group.String(), "gross_minor": gross}), 404)
-	up := ok(t, put(map[string]any{"pay_group": f.group.String(), "gross_minor": gross + 100, "bank": map[string]any{"bank_code": "004", "bank_name": "Royal Trust Bank", "account_number": "123456789"}}), 200)
+	// the bank block goes through the shared account store: the name must be the employee's, and a changed account is held
+	prev := str(p.Data(), "bank_account")
+	holder := scalar[string](t, `SELECT first_name || ' ' || last_name FROM employees WHERE tenant_id=$1 AND id=$2`, tenantID(t), emp)
+	ok(t, put(map[string]any{"pay_group": f.group.String(), "gross_minor": gross, "bank": map[string]any{"bank_code": "004", "bank_name": "Royal Trust Bank", "account_name": "Somebody Else", "account_number": "123456789"}}), 422)
+	up := ok(t, put(map[string]any{"pay_group": f.group.String(), "gross_minor": gross + 100, "bank": map[string]any{"bank_code": "004", "bank_name": "Royal Trust Bank", "account_name": holder, "account_number": "123456789"}}), 200)
 	require.EqualValues(t, gross+100, num(up.Data(), "gross_minor"))
-	require.Regexp(t, `\*+6789`, str(up.Data(), "bank_account"))
+	require.Equal(t, prev, str(up.Data(), "bank_account"), "the previous account stays the paying account until the new one takes effect")
+	require.Equal(t, true, up.Data()["bank_on_hold"])
+	require.Equal(t, "****6789", str(up.Data()["pending_bank"].(map[string]any), "account_masked"))
+	require.NotNil(t, up.Data()["bank_effective_from"])
 	ok(t, put(map[string]any{"pay_group": f.group.String(), "gross_minor": gross}), 200)
-	require.Regexp(t, `\*+6789`, str(ok(t, get(t, "/admin/payroll/profiles/"+emp, a.fin.Access), 200).Data(), "bank_account"), "omitting the bank keeps the stored account")
+	again := ok(t, get(t, "/admin/payroll/profiles/"+emp, a.fin.Access), 200)
+	require.Equal(t, prev, str(again.Data(), "bank_account"), "omitting the bank keeps the stored account")
+	require.Equal(t, "****6789", str(again.Data()["pending_bank"].(map[string]any), "account_masked"))
+	require.EqualValues(t, 1, scalar[int64](t, `SELECT count(*) FROM audit_log WHERE tenant_id=$1 AND action='bank.account.hold' AND object_id IN (SELECT id::text FROM employee_bank_accounts WHERE tenant_id=$1 AND employee_id=$2 AND account_last4='6789')`, tenantID(t), emp), "a change in the hold window is audited")
 }
 
 func TestSettingsAndStatutoryConfig(t *testing.T) {

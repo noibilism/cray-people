@@ -1,3 +1,4 @@
+import { pickOption } from '@/test/combobox';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -41,11 +42,10 @@ describe('CoursesView', () => {
     await user.click(within(dlg).getByTestId('btn-submit'));
     expect(within(dlg).getByTestId('error-target')).toBeInTheDocument();
     await user.selectOptions(within(dlg).getByTestId('field-target_type'), 'department');
-    await user.type(within(dlg).getByTestId('field-target'), 'Nope');
-    await user.click(within(dlg).getByTestId('btn-submit'));
-    expect(await within(dlg).findByTestId('error-target')).toHaveTextContent('No department');
-    await user.clear(within(dlg).getByTestId('field-target'));
-    await user.type(within(dlg).getByTestId('field-target'), 'Engineering');
+    await user.click(within(dlg).getByTestId('field-target'));
+    await user.keyboard('Nope');
+    expect(await screen.findByText('No matching department')).toBeInTheDocument();
+    await pickOption(user, within(dlg).getByTestId('field-target'), 'Engineering', { type: '{Control>}a{/Control}Engin' });
     await user.click(within(dlg).getByTestId('btn-submit'));
     await waitFor(() => expect(screen.queryByTestId('dialog-assign-course')).toBeNull());
   });

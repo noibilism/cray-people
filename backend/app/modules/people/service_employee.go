@@ -413,7 +413,7 @@ func patchEmployee(ctx context.Context, db core.DBTX, p *core.Principal, scope c
 		return nil, err
 	}
 	if cur.Status == "terminated" && (req.JobTitle.Set || req.Department.Set || req.DepartmentID.Set || req.Grade.Set || req.GradeID.Set || req.Location.Set || req.LocationID.Set ||
-		req.CostCentre.Set || req.CostCentreID.Set || req.ManagerID.Set || req.EmploymentType.Set || req.Status.Set || req.PayCurrency.Set || req.ProbationEnd.Set) {
+		req.CostCentre.Set || req.CostCentreID.Set || req.ManagerID.Set || req.EmploymentType.Set || req.Status.Set || req.PayCurrency.Set || req.ProbationEnd.Set || req.StartDate.Set) {
 		return nil, core.ErrConflict("This person has left; only name and contact details can still be corrected")
 	}
 	before := empAuditView(cur)
@@ -621,6 +621,26 @@ func patchEmployee(ctx context.Context, db core.DBTX, p *core.Principal, scope c
 				changed = append(changed, "probation_end")
 				job = append(job, fieldChange{Field: "probation_end", Label: "Probation end", From: from, To: dateStr(d), FromLabel: fromL, ToLabel: dateStr(d)})
 			}
+		}
+	}
+	if req.StartDate.Set {
+		if req.StartDate.clear() {
+			return nil, core.ErrValidation(map[string]string{"start_date": "cannot be empty"})
+		}
+		d, err := parseDate("start_date", req.StartDate.str())
+		if err != nil {
+			return nil, err
+		}
+		if d.Year() < 1990 || d.After(today().AddDate(2, 0, 0)) {
+			return nil, core.ErrValidation(map[string]string{"start_date": "is out of range"})
+		}
+		if cur.Probation.Valid && d.After(cur.Probation.Time) && !req.ProbationEnd.Set {
+			return nil, core.ErrValidation(map[string]string{"start_date": "cannot be after the probation end"})
+		}
+		if !cur.Start.Equal(d) {
+			set("start_date", d)
+			changed = append(changed, "start_date")
+			job = append(job, fieldChange{Field: "start_date", Label: "Start date", From: dateStr(cur.Start), To: dateStr(d), FromLabel: dateStr(cur.Start), ToLabel: dateStr(d)})
 		}
 	}
 	if req.PayCurrency.Set {

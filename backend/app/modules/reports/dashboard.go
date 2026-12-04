@@ -35,10 +35,14 @@ type dash struct {
 	p      *core.Principal
 	tenant uuid.UUID
 	entity *uuid.UUID
-	from   time.Time // first day of the first month shown
-	to     time.Time // last day of the range
-	months int
-	today  time.Time
+	// department filter (people, attrition and training sections) and the level group by department charts roll up to
+	deptID    *uuid.UUID
+	deptExact bool      // include_descendants=false
+	deptLevel int       // 1 = top level departments (default), 0 = full path, n = first n levels
+	from      time.Time // first day of the first month shown
+	to        time.Time // last day of the range
+	months    int
+	today     time.Time
 }
 
 // scoped starts a query builder for perm, or nil when the caller lacks it.
@@ -47,7 +51,7 @@ func (d *dash) scoped(perm string) *qb {
 	if !ok {
 		return nil
 	}
-	return newQB(d.tenant, sc, d.p.Has(payPerm), nil)
+	return newQB(d.tenant, sc, d.p.Has(payPerm), map[string]any{"dept_level": d.deptLevel})
 }
 
 // ent narrows col to the dashboard's entity filter.
@@ -56,6 +60,15 @@ func (d *dash) ent(q *qb, col string) string {
 		return ""
 	}
 	return " AND " + col + " = " + q.arg(*d.entity)
+}
+
+// dept narrows col (an employees.department_id column) to the dashboard's department filter and, unless
+// include_descendants=false, everything below it.
+func (d *dash) dept(q *qb, col string) string {
+	if d.deptID == nil {
+		return ""
+	}
+	return " AND " + core.DeptFilterSQL(col, q.arg(*d.deptID), !d.deptExact)
 }
 
 type kpiVal struct {
@@ -87,6 +100,26 @@ func AdminDashboard(ctx contractshttp.Context) contractshttp.Response {
 			return core.Fail(ctx, core.ErrValidation(map[string]string{"entity": "must be a UUID"}))
 		}
 		d.entity = &id
+	}
+	d.deptLevel = 1
+	if s := q.Query("department"); s != "" {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return core.Fail(ctx, core.ErrValidation(map[string]string{"department": "must be a UUID"}))
+		}
+		d.deptID = &id
+	}
+	incl, err := core.IncludeDescendants(ctx)
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	d.deptExact = !incl
+	if s := q.Query("dept_level"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 || n > core.MaxDepartmentDepth {
+			return core.Fail(ctx, core.ErrValidation(map[string]string{"dept_level": "must be 0 (full path) to 8"}))
+		}
+		d.deptLevel = n
 	}
 	to, from := d.today, time.Date(d.today.Year(), d.today.Month()-11, 1, 0, 0, 0, 0, time.UTC)
 	for name, dst := range map[string]*time.Time{"from": &from, "to": &to} {
@@ -195,7 +228,7 @@ func (d *dash) people(out map[string]any, kpis map[string]any) error {
 	if q == nil {
 		return nil
 	}
-	sc := q.entityScope("e.entity_id") + d.ent(q, "e.entity_id")
+	sc := q.entityScope("e.entity_id") + d.ent(q, "e.entity_id") + d.dept(q, "e.department_id")
 	var cur int
 	if err := d.db.QueryRowContext(d.ctx, `SELECT count(*)::int FROM employees e WHERE e.tenant_id = $1 AND `+sc+` AND e.status <> 'terminated'`, q.args...).Scan(&cur); err != nil {
 		return err
@@ -203,7 +236,7 @@ func (d *dash) people(out map[string]any, kpis map[string]any) error {
 
 	// monthly series: closing headcount, joiners, leavers
 	q2 := d.scoped("people:read")
-	sc2 := q2.entityScope("e.entity_id") + d.ent(q2, "e.entity_id")
+	sc2 := q2.entityScope("e.entity_id") + d.ent(q2, "e.entity_id") + d.dept(q2, "e.department_id")
 	fromArg, nArg := q2.arg(d.from), q2.arg(d.months-1)
 	rows, err := d.db.QueryContext(d.ctx, `WITH m AS (
 			SELECT (date_trunc('month', `+fromArg+`::date) + make_interval(months => g))::date AS ms FROM generate_series(0, `+nArg+`::int) g
@@ -254,7 +287,7 @@ func (d *dash) people(out map[string]any, kpis map[string]any) error {
 
 	// headcount by entity
 	q3 := d.scoped("people:read")
-	sc3 := q3.entityScope("e.entity_id") + d.ent(q3, "e.entity_id")
+	sc3 := q3.entityScope("e.entity_id") + d.ent(q3, "e.entity_id") + d.dept(q3, "e.department_id")
 	rows, err = d.db.QueryContext(d.ctx, `SELECT en.name, count(*)::int FROM employees e JOIN entities en ON en.tenant_id = e.tenant_id AND en.id = e.entity_id
 		WHERE e.tenant_id = $1 AND `+sc3+` AND e.status <> 'terminated' GROUP BY en.name ORDER BY 2 DESC, 1`, q3.args...)
 	if err != nil {
@@ -275,13 +308,13 @@ func (d *dash) people(out map[string]any, kpis map[string]any) error {
 
 	// attrition by department over the range
 	q4 := d.scoped("people:read")
-	sc4 := q4.entityScope("e.entity_id") + d.ent(q4, "e.entity_id")
+	sc4 := q4.entityScope("e.entity_id") + d.ent(q4, "e.entity_id") + d.dept(q4, "e.department_id")
 	f, t := q4.arg(d.from), q4.arg(d.to)
-	rows, err = d.db.QueryContext(d.ctx, `SELECT coalesce(dp.name, 'No department'),
+	rows, err = d.db.QueryContext(d.ctx, `SELECT `+q4.deptLabel("dp")+`,
 			count(*) FILTER (WHERE e.status = 'terminated' AND e.end_date >= `+f+`::date AND e.end_date <= `+t+`::date)::float8,
 			count(*) FILTER (WHERE e.start_date <= `+f+`::date AND (e.end_date IS NULL OR e.end_date > `+f+`::date))::float8,
 			count(*) FILTER (WHERE e.start_date <= `+t+`::date AND (e.end_date IS NULL OR e.end_date > `+t+`::date))::float8
-		FROM employees e LEFT JOIN departments dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
+		FROM employees e LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
 		WHERE e.tenant_id = $1 AND `+sc4+` GROUP BY 1`, q4.args...)
 	if err != nil {
 		return err
@@ -373,14 +406,14 @@ func (d *dash) compliance(out map[string]any, kpis map[string]any) error {
 	if q == nil {
 		return nil
 	}
-	sc := q.entityScope("e.entity_id") + d.ent(q, "e.entity_id")
+	sc := q.entityScope("e.entity_id") + d.ent(q, "e.entity_id") + d.dept(q, "e.department_id")
 	today := q.arg(d.today)
-	rows, err := d.db.QueryContext(d.ctx, `SELECT coalesce(dp.name, 'No department'), c.title, count(*)::int,
+	rows, err := d.db.QueryContext(d.ctx, `SELECT `+q.deptLabel("dp")+`, c.title, count(*)::int,
 			count(*) FILTER (WHERE `+validCompletion+`)::int, count(*) FILTER (WHERE NOT `+validCompletion+` AND x.due_date < `+today+`::date)::int
 		FROM learn_enrolments x
 		JOIN learn_courses c ON c.tenant_id = x.tenant_id AND c.id = x.course_id
 		JOIN employees e ON e.tenant_id = x.tenant_id AND e.id = x.employee_id
-		LEFT JOIN departments dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
+		LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id
 		WHERE x.tenant_id = $1 AND x.mandatory AND c.status = 'published' AND e.status IN ('active', 'on_leave', 'notice') AND `+sc+`
 		GROUP BY 1, 2`, q.args...)
 	if err != nil {
@@ -576,10 +609,10 @@ func (d *dash) approvals(out map[string]any) error {
 	type src struct {
 		perm, typ, href, sql string
 	}
-	nameCols := `e.first_name || ' ' || e.last_name, coalesce(dp.name, ''), en.name`
+	nameCols := `e.first_name || ' ' || e.last_name, coalesce(dp.path, ''), en.name`
 	joins := `JOIN employees e ON e.tenant_id = X.tenant_id AND e.id = X.employee_id
 		JOIN entities en ON en.tenant_id = e.tenant_id AND en.id = e.entity_id
-		LEFT JOIN departments dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id`
+		LEFT JOIN department_paths dp ON dp.tenant_id = e.tenant_id AND dp.id = e.department_id`
 	srcs := []src{
 		{"timeoff:manage", "Leave request", "/admin/people/", `SELECT X.id::text, e.id::text, ` + nameCols + `, X.created_at FROM leave_requests X ` + strings.ReplaceAll(joins, "X.", "X.") +
 			` WHERE X.tenant_id = $1 AND X.status = 'pending' AND %s`},

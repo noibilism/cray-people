@@ -69,7 +69,7 @@ export function PersonDrawer({
             <Avatar name={p.name} src={p.avatar_url} size={64} />
             <div className="min-w-0">
               <p className="text-lg font-extrabold">{p.name}</p>
-              <p className="text-sm text-muted">{[p.title, p.department].filter(Boolean).join(' · ')}</p>
+              <p className="text-sm text-muted">{[p.title, p.department_path ?? p.department].filter(Boolean).join(' · ')}</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {p.entity ? <Chip kind="info">{p.entity}</Chip> : null}
                 {p.location ? <Chip kind="neutral">{p.location}</Chip> : null}

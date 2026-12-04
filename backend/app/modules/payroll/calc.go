@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"crayhr/app/core"
+	"crayhr/app/lib/bankacct"
 	"crayhr/app/lib/payengine"
 )
 
@@ -51,17 +52,18 @@ type member struct {
 	number      string
 	name        string
 	dept        string
+	deptID      string // department id as text, empty when none
 	country     string
 	start       time.Time
 	end         *time.Time
 	currency    string
 	structureID *uuid.UUID
 	payEnc      string
-	bankCode    string
-	bankName    string
-	accName     string
-	last4       string
-	bankEnc     *string
+	// bank is the account a payout may use on the run's reference day, from the shared bankacct source of truth
+	// (nil when none); pending is a changed account still on hold; bankState is the line's bank_state.
+	bank      *bankacct.Account
+	pending   *bankacct.Account
+	bankState string
 }
 
 type structure struct {
@@ -96,7 +98,7 @@ type issue struct {
 
 type lineRec struct {
 	empID                                                                     uuid.UUID
-	name, number, dept                                                        string
+	name, number, dept, deptID                                                string
 	basic, allow, bonus, gross, tax, penEE, penER, nhf, statOther, loans, oth int64
 	totalDed, net, cost                                                       int64
 	prevNet                                                                   *int64
@@ -104,11 +106,12 @@ type lineRec struct {
 	slip                                                                      []byte
 	bankEnc                                                                   *string
 	bankName, last4                                                           string
+	bank                                                                      bankLine
 }
 
 func loadMembers(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInfo, start, end time.Time) ([]member, error) {
-	rows, err := db.QueryContext(ctx, `SELECT e.id, e.employee_number, e.first_name || ' ' || e.last_name, coalesce(d.name,''), e.country, e.start_date, e.end_date,
-			p.currency, p.structure_id, p.pay_enc, p.bank_code, p.bank_name, p.account_name, p.account_last4, p.bank_enc
+	rows, err := db.QueryContext(ctx, `SELECT e.id, e.employee_number, e.first_name || ' ' || e.last_name, coalesce(d.name,''), coalesce(e.department_id::text,''), e.country, e.start_date, e.end_date,
+			p.currency, p.structure_id, p.pay_enc
 		FROM payroll_pay_profiles p
 		JOIN employees e ON e.tenant_id=p.tenant_id AND e.id=p.employee_id
 		LEFT JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
@@ -123,12 +126,16 @@ func loadMembers(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInfo
 	var out []member
 	for rows.Next() {
 		var m member
-		if err := rows.Scan(&m.empID, &m.number, &m.name, &m.dept, &m.country, &m.start, &m.end, &m.currency, &m.structureID, &m.payEnc, &m.bankCode, &m.bankName, &m.accName, &m.last4, &m.bankEnc); err != nil {
+		if err := rows.Scan(&m.empID, &m.number, &m.name, &m.dept, &m.deptID, &m.country, &m.start, &m.end, &m.currency, &m.structureID, &m.payEnc); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return attachBanks(ctx, db, tenant, r, out)
 }
 
 func loadStructures(ctx context.Context, db core.DBTX, tenant uuid.UUID) (map[uuid.UUID]structure, error) {
@@ -295,7 +302,7 @@ func sanitizeSlip(s *payengine.Payslip, last4 string) *payengine.Payslip {
 }
 
 func lineFromSlip(m member, s *payengine.Payslip) lineRec {
-	l := lineRec{empID: m.empID, name: m.name, number: m.number, dept: m.dept}
+	l := lineRec{empID: m.empID, name: m.name, number: m.number, dept: m.dept, deptID: m.deptID}
 	for _, ln := range s.Lines {
 		a := ln.Amount.Minor
 		switch {
@@ -399,7 +406,7 @@ func calculateRun(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInf
 		}
 		in := payengine.PayInput{
 			Employee: payengine.EmployeeRef{ID: m.empID.String(), Name: m.name, TaxID: sec.TaxID, PensionID: sec.PensionID, PFA: sec.PFA, NHFNumber: sec.NHFNumber,
-				Bank: payengine.BankAccount{BankCode: m.bankCode, BankName: m.bankName, AccountName: m.accName}},
+				Bank: slipBank(m.bank)},
 			Country: m.country, Currency: cur, PayGroup: r.GroupCode,
 			PeriodStart: pStart, PeriodEnd: pEnd, PeriodsPerYear: 12,
 			JoinDate: m.start, Basic: basic, Allowances: allowances,
@@ -483,24 +490,15 @@ func calculateRun(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInf
 		rulesSeen[s.RulesVersion] = true
 		mock = mock || s.Mock
 		rec := lineFromSlip(m, s)
-		stored := sanitizeSlip(s, m.last4)
+		stored := sanitizeSlip(s, bankLast4(m.bank))
 		b, err := json.Marshal(stored)
 		if err != nil {
 			return nil, err
 		}
 		rec.slip = b
-		rec.bankEnc, rec.bankName, rec.last4 = m.bankEnc, m.bankName, m.last4
-		if m.bankEnc != nil {
-			// re-encrypt under the line label: a copied ciphertext must not decrypt in another column
-			plain, err := core.Svc().Crypto.DecryptString(tenant, labelBank, *m.bankEnc)
-			if err != nil {
-				return nil, fmt.Errorf("decrypt bank: %w", err)
-			}
-			enc, err := core.Svc().Crypto.EncryptString(tenant, labelLineBank, plain)
-			if err != nil {
-				return nil, err
-			}
-			rec.bankEnc = &enc
+		var berr error
+		if rec.bankEnc, rec.bankName, rec.last4, rec.bank, berr = lineBank(tenant, m); berr != nil {
+			return nil, berr
 		}
 		recs = append(recs, rec)
 		good = append(good, s)
@@ -685,6 +683,7 @@ func insertLines(ctx context.Context, db core.DBTX, tenant, runID uuid.UUID, cur
 		part := recs[off:end]
 		n := len(part)
 		emp, name, num, dept := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+		deptID := make([]string, n)
 		basic, allow, bonus, gross, tax := make([]int64, n), make([]int64, n), make([]int64, n), make([]int64, n), make([]int64, n)
 		penEE, penER, nhf, stat, loans, oth := make([]int64, n), make([]int64, n), make([]int64, n), make([]int64, n), make([]int64, n), make([]int64, n)
 		ded, net, cost := make([]int64, n), make([]int64, n), make([]int64, n)
@@ -692,24 +691,30 @@ func insertLines(ctx context.Context, db core.DBTX, tenant, runID uuid.UUID, cur
 		note, slip := make([]string, n), make([]string, n)
 		bankEnc := make([]*string, n)
 		bankName, last4 := make([]string, n), make([]string, n)
+		bAcct, bEff, bState, bPFrom, bPL4, bPName := make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 		for i, l := range part {
 			emp[i], name[i], num[i], dept[i] = l.empID.String(), l.name, l.number, l.dept
+			deptID[i] = l.deptID
 			basic[i], allow[i], bonus[i], gross[i], tax[i] = l.basic, l.allow, l.bonus, l.gross, l.tax
 			penEE[i], penER[i], nhf[i], stat[i], loans[i], oth[i] = l.penEE, l.penER, l.nhf, l.statOther, l.loans, l.oth
 			ded[i], net[i], cost[i] = l.totalDed, l.net, l.cost
 			prev[i], note[i], slip[i] = l.prevNet, l.note, string(l.slip)
 			bankEnc[i], bankName[i], last4[i] = l.bankEnc, l.bankName, l.last4
+			bAcct[i], bEff[i], bState[i], bPFrom[i], bPL4[i], bPName[i] = l.bank.accountID, l.bank.effective, l.bank.state, l.bank.pendingFrom, l.bank.pendingLast4, l.bank.pendingName
 		}
 		_, err := db.ExecContext(ctx, `INSERT INTO payroll_lines (tenant_id, run_id, employee_id, employee_name, employee_number, department, currency,
 				basic_minor, allowances_minor, bonus_minor, gross_minor, tax_minor, pension_employee_minor, pension_employer_minor, nhf_minor, statutory_other_minor,
-				loans_minor, other_deductions_minor, total_deductions_minor, net_minor, employer_cost_minor, prev_net_minor, change_note, slip, bank_enc, bank_name, bank_last4, pay_status)
+				loans_minor, other_deductions_minor, total_deductions_minor, net_minor, employer_cost_minor, prev_net_minor, change_note, slip, bank_enc, bank_name, bank_last4, pay_status, department_id,
+				bank_account_id, bank_effective_from, bank_state, bank_pending_from, bank_pending_last4, bank_pending_name)
 			SELECT $1, $2, t.emp::uuid, t.name, t.num, t.dept, $3, t.basic, t.allow, t.bonus, t.gross, t.tax, t.pee, t.per, t.nhf, t.stat, t.loans, t.oth, t.ded, t.net, t.cost,
-				t.prev, t.note, t.slip::jsonb, t.bank, t.bname, t.l4, CASE WHEN t.net = 0 THEN 'success' ELSE 'pending' END
+				t.prev, t.note, t.slip::jsonb, t.bank, t.bname, t.l4, CASE WHEN t.net = 0 THEN 'success' ELSE 'pending' END, nullif(t.did,'')::uuid,
+				nullif(t.bacct,'')::uuid, nullif(t.beff,'')::date, t.bstate, nullif(t.bpf,'')::date, t.bpl4, t.bpn
 			FROM unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::bigint[], $9::bigint[], $10::bigint[], $11::bigint[], $12::bigint[],
 				$13::bigint[], $14::bigint[], $15::bigint[], $16::bigint[], $17::bigint[], $18::bigint[], $19::bigint[], $20::bigint[], $21::bigint[],
-				$22::bigint[], $23::text[], $24::text[], $25::text[], $26::text[], $27::text[])
-			AS t(emp, name, num, dept, basic, allow, bonus, gross, tax, pee, per, nhf, stat, loans, oth, ded, net, cost, prev, note, slip, bank, bname, l4)`,
-			tenant, runID, cur, emp, name, num, dept, basic, allow, bonus, gross, tax, penEE, penER, nhf, stat, loans, oth, ded, net, cost, prev, note, slip, bankEnc, bankName, last4)
+				$22::bigint[], $23::text[], $24::text[], $25::text[], $26::text[], $27::text[], $28::text[],
+				$29::text[], $30::text[], $31::text[], $32::text[], $33::text[], $34::text[])
+			AS t(emp, name, num, dept, basic, allow, bonus, gross, tax, pee, per, nhf, stat, loans, oth, ded, net, cost, prev, note, slip, bank, bname, l4, did, bacct, beff, bstate, bpf, bpl4, bpn)`,
+			tenant, runID, cur, emp, name, num, dept, basic, allow, bonus, gross, tax, penEE, penER, nhf, stat, loans, oth, ded, net, cost, prev, note, slip, bankEnc, bankName, last4, deptID, bAcct, bEff, bState, bPFrom, bPL4, bPName)
 		if err != nil {
 			return err
 		}

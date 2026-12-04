@@ -20,13 +20,14 @@ import {
   Tr,
   useToast,
 } from '@/components/ui';
+import { deptLabel } from '@/features/common';
 import { useEntities } from '@/features/dashboard/hooks';
 import { useExportPeople, usePeople, type PeopleFilters } from '@/features/people/hooks';
 import { PEOPLE_STATUSES, personName } from '@/features/people/schemas';
 import { Can } from '@/lib/auth/context';
 import { errorMessage, isApiError } from '@/lib/errors';
 import { formatDate } from '@/lib/format';
-import { FilterSelect, SearchBox } from './form';
+import { FilterPicker, FilterSelect, SearchBox } from './form';
 import { ChangeRequestsPanel } from './ChangeRequestsPanel';
 import { ImportDialog } from './ImportDialog';
 import { PersonDialog } from './PersonDialog';
@@ -39,12 +40,6 @@ interface SavedFilter {
   country: string;
 }
 const SAVED_KEY = 'cray.people.savedFilters.v1';
-const COUNTRIES = [
-  { value: 'NG', label: 'Nigeria' },
-  { value: 'GH', label: 'Ghana' },
-  { value: 'KE', label: 'Kenya' },
-  { value: 'CA', label: 'Canada' },
-];
 
 /** Saved filters hold only entity, status and country: no search text or personal data in browser storage. */
 function loadSaved(): SavedFilter[] {
@@ -65,6 +60,8 @@ export function PeopleView() {
   const [entity, setEntity] = useState('');
   const [status, setStatus] = useState('');
   const [country, setCountry] = useState('');
+  const [department, setDepartment] = useState('');
+  const [includeSub, setIncludeSub] = useState(true);
   const [cursors, setCursors] = useState<string[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState(false);
@@ -78,7 +75,7 @@ export function PeopleView() {
     return () => clearTimeout(t);
   }, [q]);
   const cursor = cursors[cursors.length - 1];
-  const filters: PeopleFilters = { q: dq, entity, status, country, cursor };
+  const filters: PeopleFilters = { q: dq, entity, status, country, department, includeDescendants: includeSub, cursor };
   const resetPaging = () => {
     setCursors([]);
     setSelected(new Set());
@@ -91,7 +88,7 @@ export function PeopleView() {
   const total = list.data?.page.total ?? rows.length;
   const next = list.data?.page.next_cursor ?? undefined;
   const entityOptions = (entities.data ?? []).map((e) => ({ value: e.id, label: e.name }));
-  const anyFilter = Boolean(dq || entity || status || country);
+  const anyFilter = Boolean(dq || entity || status || country || department);
 
   const persistSaved = (s: SavedFilter[]) => {
     setSaved(s);
@@ -201,7 +198,8 @@ export function PeopleView() {
               }}
               placeholder="Search name, email or ID"
             />
-            <FilterSelect
+            <FilterPicker
+              kind="entity"
               name="entity"
               label="Entity"
               value={entity}
@@ -209,7 +207,6 @@ export function PeopleView() {
                 setEntity(v);
                 resetPaging();
               }}
-              options={entityOptions}
               allLabel="All entities"
             />
             <FilterSelect
@@ -223,7 +220,33 @@ export function PeopleView() {
               options={PEOPLE_STATUSES}
               allLabel="All statuses"
             />
-            <FilterSelect
+            <FilterPicker
+              kind="department"
+              name="department"
+              label="Department"
+              value={department}
+              onChange={(v) => {
+                setDepartment(v);
+                resetPaging();
+              }}
+              allLabel="All departments"
+            />
+            {department ? (
+              <label className="flex h-10 items-center gap-2 text-[13px] font-semibold">
+                <input
+                  type="checkbox"
+                  data-testid="toggle-include-sub"
+                  checked={includeSub}
+                  onChange={(e) => {
+                    setIncludeSub(e.target.checked);
+                    resetPaging();
+                  }}
+                />
+                Include sub departments
+              </label>
+            ) : null}
+            <FilterPicker
+              kind="country"
               name="country"
               label="Country"
               value={country}
@@ -231,7 +254,6 @@ export function PeopleView() {
                 setCountry(v);
                 resetPaging();
               }}
-              options={COUNTRIES}
               allLabel="All countries"
             />
           </div>
@@ -268,6 +290,8 @@ export function PeopleView() {
                   setEntity('');
                   setStatus('');
                   setCountry('');
+                  setDepartment('');
+                  setIncludeSub(true);
                   resetPaging();
                 }}
               >
@@ -328,7 +352,7 @@ export function PeopleView() {
                 }
               />
             ) : (
-              <Table caption="Employees" minWidth={860}>
+              <Table caption="Employees" minWidth={980}>
                 <THead>
                   <Tr>
                     <Th className="w-10">
@@ -341,6 +365,7 @@ export function PeopleView() {
                     </Th>
                     <Th>Employee</Th>
                     <Th>Job title</Th>
+                    <Th>Department</Th>
                     <Th>Entity</Th>
                     <Th>Location</Th>
                     <Th>Status</Th>
@@ -381,6 +406,7 @@ export function PeopleView() {
                           </span>
                         </Td>
                         <Td>{p.job_title ?? '-'}</Td>
+                        <Td>{deptLabel(p) || '-'}</Td>
                         <Td>{p.entity_name ?? '-'}</Td>
                         <Td>{p.location ?? '-'}</Td>
                         <Td>

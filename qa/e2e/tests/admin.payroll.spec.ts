@@ -1,6 +1,6 @@
 import { test, expect } from '../support/fixtures';
 import { DataList, Dialog, open } from '../support/pages';
-import { expectToast, fillForm } from '../support/helpers';
+import { expectToast, fillForm, pick } from '../support/helpers';
 import { PAYROLL_CHECKER, PAYROLL_MAKER } from '../support/env';
 
 // Pick an unused period so runs are independent of earlier runs (period format YYYY-MM).
@@ -21,6 +21,32 @@ test.describe('admin story: payroll run lifecycle (mock calc, mock payout)', () 
     await expect(page.getByTestId('mock-banner')).toContainText(/mock/i); // calc must be labelled mock
   });
 
+  test('payroll runs entity filter is a searchable dropdown that narrows the list @admin', async ({ as }) => {
+    const { page } = await as(PAYROLL_MAKER);
+    await open(page, '/admin/payroll');
+    const list = new DataList(page, 'payroll-runs');
+    await expect(list.rows.first()).toBeVisible();
+    const all = await list.rows.count();
+    const combo = page.getByTestId('filter-entity');
+    await expect(combo).toHaveValue('All entities');
+    await combo.click();
+    const options = page.getByRole('listbox').locator('[role="option"]:not([data-value=""])');
+    await expect(options.first()).toBeVisible();
+    const name = (await options.first().locator('span').first().innerText()).trim();
+    // Type part of the name in a different case: the list narrows to matching entities.
+    await combo.fill(name.slice(0, 3).toUpperCase());
+    await options.first().click();
+    await expect(combo).toHaveValue(name);
+    await expect(list.rows.first()).toBeVisible();
+    expect(await list.rows.count()).toBeLessThanOrEqual(all);
+    for (const row of await list.rows.all()) await expect(row).toContainText(name);
+    // Back to everything through the "All entities" choice.
+    await combo.click();
+    await page.getByRole('option', { name: 'All entities' }).click();
+    await expect(combo).toHaveValue('All entities');
+    await expect.poll(() => list.rows.count()).toBe(all);
+  });
+
   test('create, calculate, submit, approve by a different user, pay (mock), then files and history @smoke @admin', async ({ as }) => {
     test.setTimeout(150_000); // long multi-user story; slow on small CI boxes
     // Maker = tenant owner (payroll:run), checker = finance (payroll:approve + payroll:pay). See backend/app/core/rbac.go.
@@ -29,7 +55,7 @@ test.describe('admin story: payroll run lifecycle (mock calc, mock payout)', () 
     await maker.page.getByTestId('btn-new-run').click();
     const d = new Dialog(maker.page, 'payroll-run');
     await d.expectOpen();
-    await d.field('entity').selectOption({ index: 1 });
+    await pick(d.field('entity'), { index: 0 });
     await d.field('pay_group').selectOption({ index: 1 });
     await d.field('period').fill(period());
     await d.btn('submit').click();

@@ -9,7 +9,8 @@ import {
   useStartOpenEnrolment,
 } from '@/features/admin-benefits/hooks';
 import type { BenefitPlan } from '@/features/admin-benefits/schemas';
-import { CURRENCY_OPTIONS, fromMinor, splitApiError, toMinor } from '@/features/workflow/util';
+import { CurrencySelect } from '@/components/selects';
+import { fromMinor, splitApiError, toMinor } from '@/features/workflow/util';
 import { useDefaultCurrency } from '@/features/workflow/hooks';
 import { FormDialog, FormField } from '@/components/admin/workflow/dialogs';
 
@@ -166,15 +167,13 @@ export function PlanDialog({
         </FormField>
       </div>
       <FormField name="currency" label="Currency">
-        <Select
+        <CurrencySelect
+          name="currency"
           data-testid="field-currency"
           value={f.currency}
-          onChange={(e) => setF({ ...f, currency: e.target.value })}
-        >
-          {[...new Set([f.currency, ...CURRENCY_OPTIONS])].map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </Select>
+          required
+          onChange={(currency) => setF({ ...f, currency })}
+        />
       </FormField>
       <FormField name="description" label="Coverage notes">
         <Textarea

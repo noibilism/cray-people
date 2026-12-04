@@ -41,6 +41,7 @@ type AssetOut struct {
 	AssignedTo        *personRef `json:"assigned_to"`
 	AssigneeName      *string    `json:"assignee_name"`
 	Department        *string    `json:"department"`
+	DepartmentPath    *string    `json:"department_path"`
 	AssignedAt        *time.Time `json:"assigned_at"`
 	Acknowledged      bool       `json:"acknowledged"`
 	AcknowledgedAt    *time.Time `json:"acknowledged_at"`
@@ -54,11 +55,12 @@ type AssetOut struct {
 const assetSelect = `SELECT a.id, a.asset_tag, a.type, a.make, a.model, a.serial, a.status, a.condition, a.location, a.supplier,
 	to_char(a.purchase_date,'YYYY-MM-DD'), a.purchase_cost_minor, a.purchase_currency, to_char(a.warranty_end,'YYYY-MM-DD'),
 	CASE WHEN a.warranty_end IS NULL THEN NULL WHEN a.warranty_end < current_date THEN 'expired' WHEN a.warranty_end < current_date + 60 THEN 'expiring' ELSE 'active' END,
-	a.entity_id, en.name, a.assigned_employee_id, e.first_name || ' ' || e.last_name, d.name, a.assigned_at, a.ack_at, a.notes, a.version, a.created_at, a.updated_at
+	a.entity_id, en.name, a.assigned_employee_id, e.first_name || ' ' || e.last_name, d.name, dp.path, a.assigned_at, a.ack_at, a.notes, a.version, a.created_at, a.updated_at
 	FROM assets a
 	JOIN entities en ON en.tenant_id=a.tenant_id AND en.id=a.entity_id
 	LEFT JOIN employees e ON e.tenant_id=a.tenant_id AND e.id=a.assigned_employee_id
-	LEFT JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id`
+	LEFT JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
+	LEFT JOIN department_paths dp ON dp.tenant_id=e.tenant_id AND dp.id=e.department_id`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -68,7 +70,7 @@ func scanAsset(r rowScanner) (AssetOut, error) {
 	var empName *string
 	err := r.Scan(&a.ID, &a.AssetTag, &a.Type, &a.Make, &a.Model, &a.Serial, &a.Status, &a.Condition, &a.Location, &a.Supplier,
 		&a.PurchaseDate, &a.PurchaseCostMinor, &a.PurchaseCurrency, &a.WarrantyEnd, &a.WarrantyStatus,
-		&a.EntityID, &a.EntityName, &empID, &empName, &a.Department, &a.AssignedAt, &a.AcknowledgedAt, &a.Notes, &a.Version, &a.CreatedAt, &a.UpdatedAt)
+		&a.EntityID, &a.EntityName, &empID, &empName, &a.Department, &a.DepartmentPath, &a.AssignedAt, &a.AcknowledgedAt, &a.Notes, &a.Version, &a.CreatedAt, &a.UpdatedAt)
 	if err != nil {
 		return a, err
 	}
@@ -90,6 +92,8 @@ type ListParams struct {
 	Q, Status, Type string
 	Entity          *uuid.UUID
 	EmployeeID      *uuid.UUID
+	Department      *uuid.UUID // the assignee's department; matches sub departments too unless ExactDept
+	ExactDept       bool
 	Warranty        string // expiring|expired
 	Sort            string
 }
@@ -116,6 +120,9 @@ func applyFilters(b *sqlb.B, p ListParams) {
 	}
 	if p.EmployeeID != nil {
 		b.And(`a.assigned_employee_id = ?`, *p.EmployeeID)
+	}
+	if p.Department != nil {
+		b.And(core.DeptFilterSQL("e.department_id", "?", !p.ExactDept), *p.Department)
 	}
 	switch p.Warranty {
 	case "expired":

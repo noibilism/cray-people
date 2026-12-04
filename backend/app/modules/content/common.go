@@ -79,14 +79,14 @@ func (v viewer) needEmployee() (uuid.UUID, error) {
 // is visible to a viewer with entity $entPh and department $deptPh. table and key are static identifiers.
 func audienceSQL(table, key, alias, entPh, deptPh string) string {
 	base := `FROM ` + table + ` au WHERE au.tenant_id=` + alias + `.tenant_id AND au.` + key + `=` + alias + `.id`
-	return `(NOT EXISTS (SELECT 1 ` + base + `) OR EXISTS (SELECT 1 ` + base + ` AND (au.entity_id=` + entPh + `::uuid OR au.department_id=` + deptPh + `::uuid)))`
+	return `(NOT EXISTS (SELECT 1 ` + base + `) OR EXISTS (SELECT 1 ` + base + ` AND (au.entity_id=` + entPh + `::uuid OR au.department_id IN (SELECT department_ancestors(` + deptPh + `::uuid)))))`
 }
 
 // audienceUsers returns the login ids of the employees an item is addressed to.
 func audienceUsers(ctx context.Context, db core.DBTX, tenant, id uuid.UUID, table, key string) ([]uuid.UUID, error) {
 	rows, err := db.QueryContext(ctx, `SELECT e.user_id FROM employees e WHERE e.tenant_id=$1 AND e.user_id IS NOT NULL AND e.status IN ('active','on_leave','notice','onboarding')
 		AND (NOT EXISTS (SELECT 1 FROM `+table+` a WHERE a.tenant_id=$1 AND a.`+key+`=$2)
-		  OR EXISTS (SELECT 1 FROM `+table+` a WHERE a.tenant_id=$1 AND a.`+key+`=$2 AND (a.entity_id=e.entity_id OR a.department_id=e.department_id)))`, tenant, id)
+		  OR EXISTS (SELECT 1 FROM `+table+` a WHERE a.tenant_id=$1 AND a.`+key+`=$2 AND (a.entity_id=e.entity_id OR a.department_id IN (SELECT department_ancestors(e.department_id)))))`, tenant, id)
 	if err != nil {
 		return nil, err
 	}

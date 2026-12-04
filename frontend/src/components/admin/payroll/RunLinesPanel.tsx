@@ -8,8 +8,14 @@ import { LoadMore } from '@/components/ui/Pagination';
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table';
 import { formatMoney } from '@/lib/format';
 import { useRunLines } from '@/features/admin-payroll/hooks';
+import { bankStatusMeta, type RunLine } from '@/features/admin-payroll/schemas';
 import { useDebouncedValue } from '@/features/workflow/hooks';
 import { QueryState } from '@/components/admin/workflow/QueryState';
+
+function BankStatus({ line }: { line: RunLine }) {
+  const b = bankStatusMeta(line);
+  return <Chip kind={b.kind}>{b.label}</Chip>;
+}
 
 /** Review by employee: one row per payslip line, searchable, loaded 50 at a time. */
 export function RunLinesPanel({
@@ -50,7 +56,7 @@ export function RunLinesPanel({
         empty={{ title: dq ? 'No employee matches that search' : 'No lines in this run' }}
       >
         <div data-testid="list-run-lines">
-          <Table caption="Payroll lines by employee" minWidth={1180} maxHeight={560}>
+          <Table caption="Payroll lines by employee" minWidth={1460} maxHeight={560}>
             <THead>
               <tr>
                 <Th>Employee</Th>
@@ -65,14 +71,20 @@ export function RunLinesPanel({
                 <Th align="right">Net</Th>
                 <Th align="right">Employer cost</Th>
                 <Th>Against last month</Th>
+                <Th>Bank status</Th>
               </tr>
             </THead>
             <TBody>
               {rows.map((l) => (
-                <Tr key={l.id} data-testid="row-run-line">
+                <Tr
+                  key={l.id}
+                  data-testid="row-run-line"
+                  data-bank-status={l.bank_status ?? 'ok'}
+                  data-excluded={l.excluded_from_payment ? 'true' : undefined}
+                >
                   <Td>
                     <p className="font-bold">{l.employee_name}</p>
-                    {l.department ? <p className="text-xs text-muted">{l.department}</p> : null}
+                    {l.department_path || l.department ? <p className="text-xs text-muted">{l.department_path || l.department}</p> : null}
                   </Td>
                   <Td align="right">{m(l.basic_minor)}</Td>
                   <Td align="right">{m(l.allowances_minor)}</Td>
@@ -94,6 +106,9 @@ export function RunLinesPanel({
                     ) : (
                       <span className="text-muted">No change</span>
                     )}
+                  </Td>
+                  <Td data-testid="cell-bank-status">
+                    <BankStatus line={l} />
                   </Td>
                 </Tr>
               ))}

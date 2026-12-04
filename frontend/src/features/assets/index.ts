@@ -22,6 +22,7 @@ export const assetSchema = z.object({
   assigned_to: personish,
   assignee_name: z.string().nullish(),
   department: z.string().nullish(),
+  department_path: z.string().nullish(),
   note: z.string().nullish(),
 });
 export type Asset = z.infer<typeof assetSchema>;
@@ -89,6 +90,7 @@ export const unreturnedSchema = z.object({
   person: z.string().nullish(),
   name: z.string().nullish(),
   department: z.string().nullish(),
+  department_path: z.string().nullish(),
   devices: z.array(z.string()).nullish(),
   device_count: z.number().nullish(),
   left_on: z.string().nullish(),

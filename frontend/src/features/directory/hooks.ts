@@ -10,6 +10,8 @@ export interface DirectoryParams {
   entity: string;
   dept: string;
   location: string;
+  /** A department filter also matches its sub departments (the API default). */
+  includeDescendants?: boolean;
 }
 
 export function useDirectory(p: DirectoryParams, limit = 50) {
@@ -22,6 +24,7 @@ export function useDirectory(p: DirectoryParams, limit = 50) {
           q: p.q.trim() || undefined,
           entity: p.entity || undefined,
           dept: p.dept || undefined,
+          include_descendants: p.dept ? (p.includeDescendants ?? true) : undefined,
           location: p.location || undefined,
           limit,
           cursor: pageParam,

@@ -19,6 +19,7 @@ import (
 // place that imports more than one feature module for the purpose of integration, so the
 // modules themselves stay independent of each other.
 func wire() {
+	registerDepartmentUsages()
 	// Global search: people and courses contribute hits to /search (content owns the endpoint).
 	searchreg.Register(searchreg.GroupPeople, func(ctx context.Context, db searchreg.DB, _ string, q string, limit int) ([]searchreg.Hit, error) {
 		out := []searchreg.Hit{}

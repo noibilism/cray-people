@@ -514,7 +514,7 @@ func audienceSQL(s surveyRow) (string, []any) {
 	case "entity":
 		return `e.entity_id = ANY($2::uuid[])`, []any{uuidArray(s.TargetIDs)}
 	case "department":
-		return `e.department_id = ANY($2::uuid[])`, []any{uuidArray(s.TargetIDs)}
+		return `e.department_id IN (SELECT department_subtree(t) FROM unnest($2::uuid[]) AS t)`, []any{uuidArray(s.TargetIDs)}
 	}
 	return `TRUE`, nil
 }

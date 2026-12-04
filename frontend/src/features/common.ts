@@ -5,6 +5,13 @@ export const idem = (): string =>
     ? crypto.randomUUID()
     : `idem-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+/**
+ * What to show for a record's department: the full path ("Finance / Accounts") when the API sends one,
+ * else the plain name. Every API record keeps `department` as the name and adds `department_path`.
+ */
+export const deptLabel = (r: { department?: string | null | undefined; department_path?: string | null | undefined }): string =>
+  r.department_path || r.department || '';
+
 /** Lenient string-or-null helper used across the admin schemas. */
 export const str = z.string().nullish();
 export const num = z.number().nullish();

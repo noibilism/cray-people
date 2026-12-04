@@ -35,7 +35,7 @@ export function Heatmap({
       </div>
       {rows.map((r, ri) => (
         <div key={r} role="row" className="contents">
-          <div role="rowheader" className="text-[13px] font-bold">
+          <div role="rowheader" title={r} className="break-words text-[13px] font-bold">
             {r}
           </div>
           {cols.map((c, ci) => {

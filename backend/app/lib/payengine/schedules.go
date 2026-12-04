@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // PAYERow is one line of the income-tax remittance schedule.
@@ -190,6 +191,9 @@ func payable(slips []*Payslip, country string) ([]*Payslip, error) {
 			continue
 		}
 		b := s.Employee.Bank
+		if b.OnHold(time.Now()) {
+			return nil, fmt.Errorf("employee %s: %w", s.Employee.ID, ErrBankOnHold)
+		}
 		if err := validateBank(country, b); err != nil {
 			return nil, fmt.Errorf("employee %s: %w", s.Employee.ID, err)
 		}

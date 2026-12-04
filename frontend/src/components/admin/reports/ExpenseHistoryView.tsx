@@ -1,5 +1,6 @@
 'use client';
 
+import { EntitySelect } from '@/components/selects';
 import { useState } from 'react';
 import {
   Button,
@@ -19,7 +20,6 @@ import { Can } from '@/lib/auth/context';
 import { formatDate, formatMoneyCompact } from '@/lib/format';
 import { downloadCsv } from '@/features/ops/http';
 import { moneyText, toAmount } from '@/features/ops/money';
-import { useEntities } from '@/features/ops/lookups';
 import { QueryBoundary } from '@/components/admin/ops/QueryBoundary';
 import { StatusChip } from '@/components/admin/ops/StatusChip';
 import { DataGrid, type GridColumn } from '@/components/admin/ops/DataGrid';
@@ -107,7 +107,6 @@ function Stats({ entity, months }: { entity: string; months: string }) {
 }
 
 export function ExpenseHistoryView() {
-  const ents = useEntities();
   const [search, setSearch] = useState('');
   const [entity, setEntity] = useState('');
   const [category, setCategory] = useState('');
@@ -217,23 +216,17 @@ export function ExpenseHistoryView() {
           }}
           placeholder="Search claim, employee or merchant"
         />
-        <Select
-          data-testid="filter-entity"
+        <EntitySelect
           aria-label="Entity"
-          className="w-52"
+          data-testid="filter-entity"
+          className="w-full sm:w-52"
+          emptyLabel="All entities"
           value={entity}
-          onChange={(e) => {
-            setEntity(e.target.value);
+          onChange={(v) => {
+            setEntity(v);
             reset();
           }}
-        >
-          <option value="">All entities</option>
-          {(ents.data ?? []).map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.name}
-            </option>
-          ))}
-        </Select>
+        />
         <Select
           data-testid="filter-period"
           aria-label="Period"

@@ -62,6 +62,7 @@ type adminDetail struct {
 	Grade                 string           `json:"grade"`
 	GradeID               *string          `json:"grade_id"`
 	CostCentre            string           `json:"cost_centre"`
+	CostCentreID          *string          `json:"cost_centre_id"`
 	LocationID            *string          `json:"location_id"`
 	Overview              map[string]any   `json:"overview"`
 	Job                   map[string]any   `json:"job"`
@@ -86,7 +87,7 @@ func buildDetail(ctx context.Context, db core.DBTX, p *core.Principal, e *empRec
 		return nil, err
 	}
 	d := &adminDetail{PersonRow: e.personRow(), DepartmentName: e.Dept, ProbationEnd: dateStrPtr(e.Probation), Grade: e.Grade, GradeID: uuidStrPtr(e.GradeID),
-		CostCentre: e.CC, LocationID: uuidStrPtr(e.LocID)}
+		CostCentre: e.CC, CostCentreID: uuidStrPtr(e.CCID), LocationID: uuidStrPtr(e.LocID)}
 	legal := pr.LegalName
 	if legal == "" {
 		legal = e.name()
@@ -101,7 +102,7 @@ func buildDetail(ctx context.Context, db core.DBTX, p *core.Principal, e *empRec
 		"emergency_contact_relationship": pr.ECRelation, "national_id_masked": maskLast4(pr.NationalIDL4), "tax_id_masked": maskLast4(pr.TaxIDL4),
 	}
 	d.Job = map[string]any{
-		"job_title": e.Title, "department": e.Dept, "grade": e.Grade, "cost_centre": e.CC, "location": e.Loc, "entity": e.EntityName, "manager_name": e.ManagerName,
+		"job_title": e.Title, "department": e.Dept, "department_path": e.DeptPath, "grade": e.Grade, "cost_centre": e.CC, "location": e.Loc, "entity": e.EntityName, "manager_name": e.ManagerName,
 		"manager_id": uuidStrPtr(e.ManagerID), "employment_type": e.EmpType, "start_date": dateStr(e.Start), "probation_end": dateStrPtr(e.Probation), "country": e.Country,
 	}
 	if d.Documents, err = listDocuments(ctx, db, tenant, e.ID, "/api/v1/admin/people/"+e.ID.String()+"/documents/"); err != nil {
@@ -122,6 +123,11 @@ func buildDetail(ctx context.Context, db core.DBTX, p *core.Principal, e *empRec
 		}
 		if b != nil {
 			pay["bank_name"], pay["account_name"], pay["bank_account_masked"] = b.BankName, b.AccountName, maskLast4(b.Last4)
+			eff, hold := bankHold(b.EffectiveFrom)
+			pay["bank_effective_from"], pay["bank_on_hold"] = eff, hold
+		}
+		if pay["bank_history"], err = bankHistory(ctx, db, tenant, e.ID); err != nil {
+			return nil, err
 		}
 		provMu.RLock()
 		pp := payProvider

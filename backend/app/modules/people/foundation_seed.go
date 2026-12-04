@@ -238,10 +238,65 @@ func (*Module) Seed(ctx context.Context, db core.DBTX, sc core.SeedCtx) error {
 			}
 		}
 	}
+	if err := spreadAcrossSubDepartments(ctx, db, sc); err != nil {
+		return err
+	}
 	// demo reporting line: Tunde reports to Kwame
 	if _, err := db.ExecContext(ctx, `UPDATE employees e SET manager_id=m.id FROM employees m WHERE e.tenant_id=$1 AND m.tenant_id=$1 AND lower(e.work_email)='tunde.bello@cray.test' AND lower(m.work_email)='kwame.mensah@cray.test'`, sc.TenantID); err != nil {
 		return err
 	}
 	// people module extras: profiles, encrypted bank details, documents, employment history, change requests
 	return seedPeopleExtras(ctx, db, sc)
+}
+
+// spreadAcrossSubDepartments moves most of the generated (non-login) staff of each root department into its sub
+// departments, deterministically, so the demo tenant has real hierarchy: Finance people sit in Accounts, Settlements
+// and Recon (and Accounts has its own sub teams) while about one in five stays on the parent. Demo personas with a
+// login never move, and headcounts are unchanged.
+func spreadAcrossSubDepartments(ctx context.Context, db core.DBTX, sc core.SeedCtx) error {
+	for _, root := range deptOrder {
+		kids := core.SeedSubDepartmentCodes(root)
+		if len(kids) == 0 {
+			continue
+		}
+		// a third level exists under some children (Accounts, Platform Engineering)
+		var all []string
+		for _, k := range kids {
+			all = append(all, k)
+			all = append(all, core.SeedSubDepartmentCodes(k)...)
+		}
+		var already int
+		if err := db.QueryRowContext(ctx, `SELECT count(*)::int FROM employees e JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
+			WHERE e.tenant_id=$1 AND d.code = ANY($2::text[])`, sc.TenantID, "{"+strings.Join(all, ",")+"}").Scan(&already); err != nil {
+			return err
+		}
+		if already > 0 {
+			continue // seeded before: keep the demo data stable across re-runs
+		}
+		rows, err := db.QueryContext(ctx, `SELECT e.id::text FROM employees e JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
+			WHERE e.tenant_id=$1 AND d.code=$2 AND e.user_id IS NULL ORDER BY e.employee_number`, sc.TenantID, root)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		for k, id := range ids {
+			if k%5 == 4 {
+				continue
+			}
+			if _, err := db.ExecContext(ctx, `UPDATE employees SET department_id=(SELECT id FROM departments WHERE tenant_id=$1 AND code=$3) WHERE tenant_id=$1 AND id=$2`,
+				sc.TenantID, id, all[k%len(all)]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

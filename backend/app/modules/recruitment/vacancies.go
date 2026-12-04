@@ -16,6 +16,7 @@ import (
 type vacancyReq struct {
 	Title          string     `json:"title" validate:"required,min=2,max=160"`
 	Department     string     `json:"department" validate:"max=80"`
+	DepartmentID   *uuid.UUID `json:"department_id"`
 	Location       string     `json:"location" validate:"max=120"`
 	EntityID       *uuid.UUID `json:"entity_id"`
 	EmploymentType string     `json:"employment_type" validate:"omitempty,oneof=full_time part_time contract internship"`
@@ -33,6 +34,7 @@ type vacancyReq struct {
 type vacancyPatch struct {
 	Title          *string        `json:"title" validate:"omitempty,min=2,max=160"`
 	Department     *string        `json:"department" validate:"omitempty,max=80"`
+	DepartmentID   opt[uuid.UUID] `json:"department_id"`
 	Location       *string        `json:"location" validate:"omitempty,max=120"`
 	EntityID       opt[uuid.UUID] `json:"entity_id"`
 	EmploymentType *string        `json:"employment_type" validate:"omitempty,oneof=full_time part_time contract internship"`
@@ -47,27 +49,32 @@ type vacancyPatch struct {
 	SalaryVisible  *bool          `json:"salary_visible"`
 }
 
-const vacancyCols = `v.id, v.title, v.department, v.location, v.entity_id, coalesce(en.name,''), v.employment_type, v.work_mode, v.description, v.requirements,
+const vacancyCols = `v.id, v.title, v.department, v.department_id, coalesce(dp.path,''), v.location, v.entity_id, coalesce(en.name,''), v.employment_type, v.work_mode, v.description, v.requirements,
 	v.status, v.openings, (SELECT count(*) FROM applications a WHERE a.tenant_id=v.tenant_id AND a.vacancy_id=v.id), v.posted_at, v.closes_at,
 	v.salary_min_minor, v.salary_max_minor, v.salary_currency, v.salary_visible, v.created_at, v.version`
 
-const vacancyFrom = ` FROM vacancies v LEFT JOIN entities en ON en.tenant_id=v.tenant_id AND en.id=v.entity_id`
+const vacancyFrom = ` FROM vacancies v LEFT JOIN entities en ON en.tenant_id=v.tenant_id AND en.id=v.entity_id
+	LEFT JOIN department_paths dp ON dp.tenant_id=v.tenant_id AND dp.id=v.department_id`
 
 func scanVacancy(row interface{ Scan(...any) error }) (vacancyOut, error) {
 	var v vacancyOut
-	var ent uuid.NullUUID
+	var ent, dept uuid.NullUUID
 	var posted sql.NullTime
 	var closes sql.NullTime
 	var mn, mx sql.NullInt64
 	var cur sql.NullString
 	var vis bool
-	if err := row.Scan(&v.ID, &v.Title, &v.Department, &v.Location, &ent, &v.EntityName, &v.EmploymentType, &v.WorkMode, &v.Description, &v.Requirements,
+	if err := row.Scan(&v.ID, &v.Title, &v.Department, &dept, &v.DepartmentPath, &v.Location, &ent, &v.EntityName, &v.EmploymentType, &v.WorkMode, &v.Description, &v.Requirements,
 		&v.Status, &v.Openings, &v.ApplicantsCount, &posted, &closes, &mn, &mx, &cur, &vis, &v.CreatedAt, &v.Version); err != nil {
 		return v, err
 	}
 	if ent.Valid {
 		id := ent.UUID
 		v.EntityID = &id
+	}
+	if dept.Valid {
+		id := dept.UUID
+		v.DepartmentID = &id
 	}
 	if posted.Valid {
 		t := posted.Time
@@ -170,6 +177,17 @@ func AdminVacancyList(ctx contractshttp.Context) contractshttp.Response {
 		}
 		sb.WriteString(" AND v.status=" + q.add(s))
 	}
+	if s := strings.TrimSpace(ctx.Request().Query("department")); s != "" {
+		did, e := uuid.Parse(s)
+		if e != nil {
+			return core.Fail(ctx, core.ErrValidation(map[string]string{"department": "must be a department id"}))
+		}
+		incl, e := core.IncludeDescendants(ctx)
+		if e != nil {
+			return core.Fail(ctx, e)
+		}
+		sb.WriteString(" AND " + core.DeptFilterSQL("v.department_id", q.add(did), incl))
+	}
 	if s := strings.TrimSpace(ctx.Request().Query("q")); s != "" {
 		if len(s) > 80 {
 			return core.Fail(ctx, core.ErrValidation(map[string]string{"q": "is too long"}))
@@ -269,12 +287,16 @@ func AdminVacancyCreate(ctx contractshttp.Context) contractshttp.Response {
 	if req.SalaryCurrency != "" {
 		cur = req.SalaryCurrency
 	}
+	deptText, deptID, err := resolveVacancyDept(ctx, db, p.TenantID, strings.TrimSpace(req.Department), req.DepartmentID, true)
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
 	var id uuid.UUID
-	err = db.QueryRowContext(ctx, `INSERT INTO vacancies (tenant_id, title, department, location, entity_id, employment_type, work_mode, description, requirements, openings,
+	err = db.QueryRowContext(ctx, `INSERT INTO vacancies (tenant_id, title, department, department_id, location, entity_id, employment_type, work_mode, description, requirements, openings,
 			salary_min_minor, salary_max_minor, salary_currency, salary_visible, closes_at, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
-		p.TenantID, strings.TrimSpace(req.Title), strings.TrimSpace(req.Department), strings.TrimSpace(req.Location), req.EntityID, et, wm,
-		req.Description, req.Requirements, openings, req.SalaryMin, req.SalaryMax, cur, vis, closes, p.UserID).Scan(&id)
+		VALUES ($1,$2,$3,$17,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+		p.TenantID, strings.TrimSpace(req.Title), deptText, strings.TrimSpace(req.Location), req.EntityID, et, wm,
+		req.Description, req.Requirements, openings, req.SalaryMin, req.SalaryMax, cur, vis, closes, p.UserID, deptID).Scan(&id)
 	if err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}
@@ -318,8 +340,30 @@ func AdminVacancyPatch(ctx contractshttp.Context) contractshttp.Response {
 	if req.Title != nil {
 		set("title", strings.TrimSpace(*req.Title))
 	}
-	if req.Department != nil {
-		set("department", strings.TrimSpace(*req.Department))
+	if req.Department != nil || req.DepartmentID.Set {
+		text, ptr := cur.Department, cur.DepartmentID
+		if req.Department != nil {
+			text = strings.TrimSpace(*req.Department)
+			if !req.DepartmentID.Set {
+				ptr = nil // new free text: match it to a department again below, or leave it as text only
+			}
+		}
+		var want *uuid.UUID
+		if req.DepartmentID.Set && !req.DepartmentID.Null {
+			v := req.DepartmentID.V
+			want = &v
+		} else if !req.DepartmentID.Set && ptr != nil {
+			want = ptr
+		}
+		if req.DepartmentID.Set && req.Department == nil {
+			text = "" // a new (or cleared) department id replaces the old text: the name is filled in from the department
+		}
+		text, ptr, err = resolveVacancyDept(ctx, db, p.TenantID, text, want, req.Department == nil || req.DepartmentID.Set)
+		if err != nil {
+			return core.Fail(ctx, err)
+		}
+		set("department", text)
+		set("department_id", ptr)
 	}
 	if req.Location != nil {
 		set("location", strings.TrimSpace(*req.Location))
@@ -477,4 +521,46 @@ func AdminVacancyPublish(ctx contractshttp.Context) contractshttp.Response {
 // AdminVacancyClose handles POST /admin/recruitment/vacancies/{id}/close.
 func AdminVacancyClose(ctx contractshttp.Context) contractshttp.Response {
 	return vacancyTransition(ctx, VacClosed)
+}
+
+// resolveVacancyDept settles the vacancy's department text and id. An explicit id must exist in the tenant (422
+// otherwise) and, when no text was given, fills the text with the department name (the careers page shows text).
+// Text with no id is matched to a department by code, full path or name when exactly one fits; otherwise it stays as
+// free text with no id. fillText=false keeps the text as given.
+func resolveVacancyDept(ctx context.Context, db core.DBTX, tenant uuid.UUID, text string, id *uuid.UUID, fillText bool) (string, *uuid.UUID, error) {
+	if id != nil {
+		var name string
+		err := db.QueryRowContext(ctx, `SELECT name FROM departments WHERE tenant_id=$1 AND id=$2`, tenant, *id).Scan(&name)
+		if err == sql.ErrNoRows {
+			return text, nil, core.ErrValidation(map[string]string{"department_id": "refers to a department that does not exist"})
+		}
+		if err != nil {
+			return text, nil, core.ErrInternal(err)
+		}
+		if text == "" && fillText {
+			text = name
+		}
+		return text, id, nil
+	}
+	if text == "" {
+		return text, nil, nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT d.id FROM departments d JOIN department_paths dp ON dp.tenant_id=d.tenant_id AND dp.id=d.id
+		WHERE d.tenant_id=$1 AND (upper(d.code)=upper($2) OR lower(dp.path)=lower($2) OR lower(d.name)=lower($2)) LIMIT 2`, tenant, text)
+	if err != nil {
+		return text, nil, core.ErrInternal(err)
+	}
+	defer rows.Close()
+	var found []uuid.UUID
+	for rows.Next() {
+		var d uuid.UUID
+		if err := rows.Scan(&d); err != nil {
+			return text, nil, core.ErrInternal(err)
+		}
+		found = append(found, d)
+	}
+	if len(found) == 1 {
+		return text, &found[0], nil
+	}
+	return text, nil, nil
 }

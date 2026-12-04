@@ -1,3 +1,4 @@
+import { pickOption } from '@/test/combobox';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -59,8 +60,8 @@ describe('SettingsView', () => {
     expect(within(d).getByTestId('error-code')).toBeInTheDocument();
     await user.type(within(d).getByTestId('field-code'), 'UVA');
     await user.type(within(d).getByTestId('field-name'), 'UVA Global');
-    await user.type(within(d).getByTestId('field-country'), 'CA');
-    await user.type(within(d).getByTestId('field-currency'), 'CAD');
+    await pickOption(user, within(d).getByTestId('field-country'), 'CA', { by: 'value', type: 'cana' });
+    await pickOption(user, within(d).getByTestId('field-currency'), 'CAD', { by: 'value', type: 'cad' });
     await user.click(within(d).getByTestId('btn-submit'));
     await waitFor(() => expect(screen.getAllByTestId('row-entities')).toHaveLength(4));
     await user.click(screen.getByRole('button', { name: 'Departments' }));

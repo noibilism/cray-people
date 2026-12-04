@@ -2,6 +2,7 @@ package payroll
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	contractshttp "github.com/goravel/framework/contracts/http"
 
 	"crayhr/app/core"
+	"crayhr/app/lib/bankacct"
 )
 
 // Encryption labels are bound to the ciphertext (a value copied to another column will not decrypt).
@@ -58,34 +60,40 @@ func encryptBank(tenant uuid.UUID, label, account string) (string, error) {
 }
 
 type profileOut struct {
-	ID              uuid.UUID  `json:"id"`
-	EmployeeID      uuid.UUID  `json:"employee_id"`
-	EmployeeName    string     `json:"employee_name"`
-	EmployeeNumber  string     `json:"employee_number"`
-	EntityID        uuid.UUID  `json:"entity_id"`
-	EntityName      string     `json:"entity_name"`
-	PayGroupID      uuid.UUID  `json:"pay_group"`
-	PayGroupName    string     `json:"pay_group_name"`
-	StructureID     *uuid.UUID `json:"structure"`
-	StructureName   *string    `json:"structure_name"`
-	Currency        string     `json:"currency"`
-	GrossMinor      int64      `json:"gross_minor"`
-	BankCode        string     `json:"bank_code"`
-	BankName        string     `json:"bank_name"`
-	AccountName     string     `json:"account_name"`
-	BankAccount     string     `json:"bank_account"` // masked
-	TaxID           string     `json:"tax_id"`       // masked
-	PensionID       string     `json:"pension_id"`   // masked
-	PFA             string     `json:"pfa"`
-	NHFNumber       string     `json:"nhf_number"` // masked
-	RentAnnualMinor int64      `json:"rent_annual_minor"`
-	Status          string     `json:"status"`
-	EffectiveFrom   string     `json:"effective_from"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID             uuid.UUID  `json:"id"`
+	EmployeeID     uuid.UUID  `json:"employee_id"`
+	EmployeeName   string     `json:"employee_name"`
+	EmployeeNumber string     `json:"employee_number"`
+	EntityID       uuid.UUID  `json:"entity_id"`
+	EntityName     string     `json:"entity_name"`
+	PayGroupID     uuid.UUID  `json:"pay_group"`
+	PayGroupName   string     `json:"pay_group_name"`
+	StructureID    *uuid.UUID `json:"structure"`
+	StructureName  *string    `json:"structure_name"`
+	Currency       string     `json:"currency"`
+	GrossMinor     int64      `json:"gross_minor"`
+	BankCode       string     `json:"bank_code"`
+	BankName       string     `json:"bank_name"`
+	AccountName    string     `json:"account_name"`
+	BankAccount    string     `json:"bank_account"` // masked; the account a payout may use today (single source of truth: people)
+	// BankOnHold is true when the employee's newest account is not effective yet. BankEffectiveFrom is its first
+	// usable day; PendingBank describes it. Until then payroll pays BankAccount (the previous account) or, when
+	// that is empty, nothing.
+	BankOnHold        bool       `json:"bank_on_hold"`
+	BankEffectiveFrom *string    `json:"bank_effective_from"`
+	PendingBank       *exAccount `json:"pending_bank"`
+	TaxID             string     `json:"tax_id"`     // masked
+	PensionID         string     `json:"pension_id"` // masked
+	PFA               string     `json:"pfa"`
+	NHFNumber         string     `json:"nhf_number"` // masked
+	RentAnnualMinor   int64      `json:"rent_annual_minor"`
+	Status            string     `json:"status"`
+	EffectiveFrom     string     `json:"effective_from"`
+	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
 const profileSelect = `SELECT p.id, p.employee_id, e.first_name || ' ' || e.last_name, e.employee_number, e.entity_id, en.name,
-	p.pay_group_id, g.name, p.structure_id, s.name, p.currency, p.pay_enc, p.bank_code, p.bank_name, p.account_name, p.account_last4,
+	p.pay_group_id, g.name, p.structure_id, s.name, p.currency, p.pay_enc,
 	p.status, p.effective_from, p.updated_at
 	FROM payroll_pay_profiles p
 	JOIN employees e ON e.tenant_id=p.tenant_id AND e.id=p.employee_id
@@ -95,10 +103,10 @@ const profileSelect = `SELECT p.id, p.employee_id, e.first_name || ' ' || e.last
 
 func scanProfile(tenant uuid.UUID, r interface{ Scan(...any) error }) (profileOut, error) {
 	var o profileOut
-	var enc, last4 string
+	var enc string
 	var eff time.Time
 	if err := r.Scan(&o.ID, &o.EmployeeID, &o.EmployeeName, &o.EmployeeNumber, &o.EntityID, &o.EntityName, &o.PayGroupID, &o.PayGroupName,
-		&o.StructureID, &o.StructureName, &o.Currency, &enc, &o.BankCode, &o.BankName, &o.AccountName, &last4, &o.Status, &eff, &o.UpdatedAt); err != nil {
+		&o.StructureID, &o.StructureName, &o.Currency, &enc, &o.Status, &eff, &o.UpdatedAt); err != nil {
 		return o, err
 	}
 	o.EffectiveFrom = eff.Format("2006-01-02")
@@ -112,10 +120,31 @@ func scanProfile(tenant uuid.UUID, r interface{ Scan(...any) error }) (profileOu
 	o.NHFNumber = core.MaskTail(sec.NHFNumber, 4)
 	o.PFA = sec.PFA
 	o.RentAnnualMinor = sec.RentAnnualMinor
-	if last4 != "" {
-		o.BankAccount = "****" + last4
-	}
 	return o, nil
+}
+
+// fillBanks sets the bank fields of profiles from the single source of truth (resolved for today).
+func fillBanks(ctx context.Context, db core.DBTX, tenant uuid.UUID, ps []profileOut) error {
+	ids := make([]uuid.UUID, len(ps))
+	for i := range ps {
+		ids[i] = ps[i].EmployeeID
+	}
+	res, err := bankacct.ResolveMany(ctx, db, tenant, ids, bankacct.Today())
+	if err != nil {
+		return err
+	}
+	for i := range ps {
+		x := res[ps[i].EmployeeID]
+		if a := x.Effective; a != nil {
+			ps[i].BankCode, ps[i].BankName, ps[i].AccountName, ps[i].BankAccount = a.BankCode, a.BankName, a.AccountName, bankacct.Mask(a.Last4)
+		}
+		if a := x.Pending; a != nil {
+			ps[i].BankOnHold = true
+			ps[i].BankEffectiveFrom = nullDate(sql.NullTime{Time: *a.EffectiveFrom, Valid: true})
+			ps[i].PendingBank = &exAccount{BankName: a.BankName, AccountMasked: bankacct.Mask(a.Last4), EffectiveFrom: ps[i].BankEffectiveFrom}
+		}
+	}
+	return nil
 }
 
 // ListProfiles handles GET /admin/payroll/profiles.
@@ -167,6 +196,10 @@ func ListProfiles(ctx contractshttp.Context) contractshttp.Response {
 	if err := rows.Err(); err != nil {
 		return core.Fail(ctx, internal(err))
 	}
+	rows.Close()
+	if err := fillBanks(ctx, db, tenant, out); err != nil {
+		return core.Fail(ctx, internal(err))
+	}
 	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.profile.list", ObjectType: "payroll_pay_profile", Sensitive: true, Meta: map[string]any{"count": len(out)}})
 	return core.PageReply(ctx, out, pg.info(total))
 }
@@ -185,7 +218,11 @@ func loadProfile(ctx contractshttp.Context, employeeID uuid.UUID) (profileOut, e
 		}
 		return o, internal(err)
 	}
-	return o, nil
+	ps := []profileOut{o}
+	if err := fillBanks(ctx, dbFor(ctx), tenant, ps); err != nil {
+		return o, internal(err)
+	}
+	return ps[0], nil
 }
 
 // GetProfile handles GET /admin/payroll/profiles/{employee_id}.
@@ -207,6 +244,52 @@ type bankReq struct {
 	BankName      string `json:"bank_name" validate:"max=120"`
 	AccountName   string `json:"account_name" validate:"max=160"`
 	AccountNumber string `json:"account_number" validate:"max=34"`
+}
+
+// putBank applies a bank block of a pay profile request. The account is not stored in the pay profile: it goes
+// through the same bankacct.Set as an HR change (account name check, 3 working day hold, audit), merged with the
+// employee's newest account so that omitted fields keep their value. Nothing is written when nothing changed.
+func putBank(ctx context.Context, db core.DBTX, tenant, empID uuid.UUID, cur string, b *bankReq, by uuid.UUID) error {
+	latest, err := bankacct.Latest(ctx, db, tenant, empID)
+	if err != nil {
+		return err
+	}
+	in := bankacct.Input{Currency: cur, Source: "hr"}
+	number := ""
+	if latest != nil {
+		in.BankCode, in.BankName, in.AccountName = latest.BankCode, latest.BankName, latest.AccountName
+		if number, err = bankacct.Decrypt(tenant, latest); err != nil {
+			return err
+		}
+	}
+	changed := false
+	if v := strings.TrimSpace(b.BankName); v != "" && v != in.BankName {
+		in.BankName, in.BankCode, changed = v, "", true // a different bank: the old code no longer applies
+	}
+	if v := strings.TrimSpace(b.BankCode); v != "" && v != in.BankCode {
+		in.BankCode, changed = v, true
+	}
+	if v := strings.TrimSpace(b.AccountName); v != "" && v != in.AccountName {
+		in.AccountName, changed = v, true
+	}
+	if v := strings.TrimSpace(b.AccountNumber); v != "" {
+		n, err := bankacct.Normalise(v)
+		if err != nil {
+			return validation("bank.account_number", "must be 6-34 letters or digits")
+		}
+		if n != number {
+			number, changed = n, true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if number == "" {
+		return validation("bank.account_number", "is required for a new bank account")
+	}
+	in.AccountNumber = number
+	_, err = bankacct.Set(ctx, db, tenant, empID, in, &by)
+	return err
 }
 
 type profileReq struct {
@@ -299,19 +382,16 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 		}
 	}
 	// merge with existing secrets so omitted optional fields keep their value
-	var oldBank *string
-	var oldCode, oldName, oldAccName, oldLast4 string
 	existing := paySecrets{}
 	var existingID *uuid.UUID
 	{
 		var id uuid.UUID
 		var enc string
-		var be *string
-		err := db.QueryRowContext(ctx, `SELECT id, pay_enc, bank_enc, bank_code, bank_name, account_name, account_last4 FROM payroll_pay_profiles WHERE tenant_id=$1 AND employee_id=$2 FOR UPDATE`, tenant, empID).
-			Scan(&id, &enc, &be, &oldCode, &oldName, &oldAccName, &oldLast4)
+		err := db.QueryRowContext(ctx, `SELECT id, pay_enc FROM payroll_pay_profiles WHERE tenant_id=$1 AND employee_id=$2 FOR UPDATE`, tenant, empID).
+			Scan(&id, &enc)
 		switch {
 		case err == nil:
-			existingID, oldBank = &id, be
+			existingID = &id
 			if existing, err = decryptSecrets(tenant, enc); err != nil {
 				return core.Fail(ctx, internal(err))
 			}
@@ -336,28 +416,14 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 	if req.RentAnnualMinor != nil {
 		sec.RentAnnualMinor = *req.RentAnnualMinor
 	}
-	bankCode, bankName, accName, last4, bankEnc := oldCode, oldName, oldAccName, oldLast4, oldBank
+	// the bank account is validated and recorded first: a name that is not the employee's rejects the whole request
+	actorID := actor(ctx).UserID
 	if req.Bank != nil {
-		b := req.Bank
-		if strings.TrimSpace(b.BankCode) != "" {
-			bankCode = strings.TrimSpace(b.BankCode)
-		}
-		if strings.TrimSpace(b.BankName) != "" {
-			bankName = strings.TrimSpace(b.BankName)
-		}
-		if strings.TrimSpace(b.AccountName) != "" {
-			accName = strings.TrimSpace(b.AccountName)
-		}
-		if acct := strings.TrimSpace(b.AccountNumber); acct != "" {
-			if !alnumOnly(acct) || len(acct) < 4 {
-				return core.Fail(ctx, validation("bank.account_number", "must be 4-34 letters or digits"))
+		if err := putBank(ctx, db, tenant, empID, cur, req.Bank, actorID); err != nil {
+			if core.AsAppError(err) != nil {
+				return core.Fail(ctx, err)
 			}
-			enc, err := encryptBank(tenant, labelBank, acct)
-			if err != nil {
-				return core.Fail(ctx, internal(err))
-			}
-			bankEnc = &enc
-			last4 = acct[len(acct)-4:]
+			return core.Fail(ctx, internal(err))
 		}
 	}
 	payEnc, err := encryptSecrets(tenant, sec)
@@ -368,17 +434,15 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 	if status == "" {
 		status = "active"
 	}
-	actorID := actor(ctx).UserID
 	var id uuid.UUID
 	if existingID != nil {
 		id = *existingID
-		_, err = db.ExecContext(ctx, `UPDATE payroll_pay_profiles SET pay_group_id=$3, structure_id=$4, currency=$5, pay_enc=$6, bank_code=$7, bank_name=$8, account_name=$9,
-			account_last4=$10, bank_enc=$11, status=$12, effective_from=$13, updated_by=$14, updated_at=now() WHERE tenant_id=$1 AND id=$2`,
-			tenant, id, groupID, structureID, cur, payEnc, bankCode, bankName, accName, last4, bankEnc, status, eff, actorID)
+		_, err = db.ExecContext(ctx, `UPDATE payroll_pay_profiles SET pay_group_id=$3, structure_id=$4, currency=$5, pay_enc=$6, status=$7, effective_from=$8, updated_by=$9, updated_at=now() WHERE tenant_id=$1 AND id=$2`,
+			tenant, id, groupID, structureID, cur, payEnc, status, eff, actorID)
 	} else {
-		err = db.QueryRowContext(ctx, `INSERT INTO payroll_pay_profiles (tenant_id, employee_id, pay_group_id, structure_id, currency, pay_enc, bank_code, bank_name, account_name,
-			account_last4, bank_enc, status, effective_from, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
-			tenant, empID, groupID, structureID, cur, payEnc, bankCode, bankName, accName, last4, bankEnc, status, eff, actorID).Scan(&id)
+		err = db.QueryRowContext(ctx, `INSERT INTO payroll_pay_profiles (tenant_id, employee_id, pay_group_id, structure_id, currency, pay_enc, status, effective_from, updated_by)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+			tenant, empID, groupID, structureID, cur, payEnc, status, eff, actorID).Scan(&id)
 	}
 	if err != nil {
 		return core.Fail(ctx, internal(err))
@@ -394,18 +458,6 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 		return core.Created(ctx, o)
 	}
 	return core.OK(ctx, o)
-}
-
-func alnumOnly(s string) bool {
-	if len(s) > 34 {
-		return false
-	}
-	for _, r := range s {
-		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
-			return false
-		}
-	}
-	return true
 }
 
 type revealReq struct {
@@ -429,15 +481,19 @@ func RevealProfileField(ctx contractshttp.Context) contractshttp.Response {
 	tenant := core.TenantID(ctx)
 	db := dbFor(ctx)
 	var payEnc string
-	var bankEnc *string
-	if err := db.QueryRowContext(ctx, `SELECT pay_enc, bank_enc FROM payroll_pay_profiles WHERE tenant_id=$1 AND id=$2`, tenant, o.ID).Scan(&payEnc, &bankEnc); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT pay_enc FROM payroll_pay_profiles WHERE tenant_id=$1 AND id=$2`, tenant, o.ID).Scan(&payEnc); err != nil {
 		return core.Fail(ctx, internal(err))
 	}
 	value := ""
 	switch req.Field {
 	case "bank_account":
-		if bankEnc != nil {
-			v, err := core.Svc().Crypto.DecryptString(tenant, labelBank, *bankEnc)
+		// the account payroll would pay today (the effective one, not a held change)
+		x, err := bankacct.ResolveEmployee(ctx, db, tenant, o.EmployeeID, bankacct.Today())
+		if err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+		if x.Effective != nil {
+			v, err := bankacct.Decrypt(tenant, x.Effective)
 			if err != nil {
 				return core.Fail(ctx, internal(err))
 			}
@@ -478,14 +534,22 @@ type PayProfileSummary struct {
 // returns salary or full account numbers: callers needing those must hold payroll:read and use the admin API.
 func ProfileSummary(ctx context.Context, db core.DBTX, employeeID uuid.UUID) (*PayProfileSummary, error) {
 	var s PayProfileSummary
-	err := db.QueryRowContext(ctx, `SELECT p.employee_id, g.name, p.currency, p.status, p.bank_name, p.account_last4
+	err := db.QueryRowContext(ctx, `SELECT p.employee_id, g.name, p.currency, p.status
 		FROM payroll_pay_profiles p JOIN payroll_pay_groups g ON g.tenant_id=p.tenant_id AND g.id=p.pay_group_id
-		WHERE p.tenant_id=$1 AND p.employee_id=$2`, core.TenantID(ctx), employeeID).Scan(&s.EmployeeID, &s.PayGroupName, &s.Currency, &s.Status, &s.BankName, &s.BankLast4)
+		WHERE p.tenant_id=$1 AND p.employee_id=$2`, core.TenantID(ctx), employeeID).Scan(&s.EmployeeID, &s.PayGroupName, &s.Currency, &s.Status)
 	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	// the bank shown is the account payroll would pay today, from the same source of truth as people
+	x, err := bankacct.ResolveEmployee(ctx, db, core.TenantID(ctx), employeeID, bankacct.Today())
+	if err != nil {
+		return nil, err
+	}
+	if x.Effective != nil {
+		s.BankName, s.BankLast4 = x.Effective.BankName, x.Effective.Last4
 	}
 	return &s, nil
 }

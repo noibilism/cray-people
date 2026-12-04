@@ -136,6 +136,26 @@ describe('ProfileView tabs', () => {
     expect((await screen.findAllByTestId('status-change-request')).length).toBeGreaterThan(0);
   });
 
+  it('shows the pending state while a changed account is on hold', async () => {
+    server.use(
+      http.get('*/api/v1/me/bank', () =>
+        HttpResponse.json({
+          data: {
+            bank_name: 'Zenith Bank',
+            account_name: 'Tunde A Bello',
+            account_number_masked: '****5678',
+            on_hold: true,
+            effective_from: '2026-12-09',
+          },
+        }),
+      ),
+    );
+    resetNav('tab=bank');
+    renderWithProviders(<ProfileView />);
+    expect(await screen.findByTestId('bank-pending')).toHaveTextContent(/change pending until 09 Dec 2026/i);
+    expect(screen.getByTestId('bank-account')).toHaveTextContent('****5678');
+  });
+
   it('shows empty bank and error states', async () => {
     server.use(http.get('*/api/v1/me/bank', () => HttpResponse.json({ data: null })));
     resetNav('tab=bank');

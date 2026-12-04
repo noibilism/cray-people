@@ -39,13 +39,20 @@ func RegisterRoutes(api route.Router) {
 	settings.Get("/tenant", GetAdminTenant)
 	settings.Patch("/tenant", PatchAdminTenant)
 	for _, p := range []struct{ path, key string }{
-		{"entities", "entities"}, {"departments", "departments"}, {"grades", "grades"}, {"locations", "locations"}, {"cost-centres", "cost-centres"},
+		{"entities", "entities"}, {"grades", "grades"}, {"locations", "locations"}, {"cost-centres", "cost-centres"},
 	} {
 		// Reference data is readable by every admin (forms in other modules need it); writes need "settings".
 		admin.Get("/"+p.path, RefList(p.key))
 		settings.Post("/"+p.path, RefCreate(p.key))
 		settings.Patch("/"+p.path+"/{id}", RefUpdate(p.key))
 	}
+	// Departments are a hierarchy with their own handlers (cycle, depth and delete rules). /tree is registered before /{id}.
+	admin.Get("/departments", DeptList)
+	admin.Get("/departments/tree", DeptTree)
+	admin.Get("/departments/{id}", DeptGet)
+	settings.Post("/departments", DeptCreate)
+	settings.Patch("/departments/{id}", DeptUpdate)
+	settings.Delete("/departments/{id}", DeptDelete)
 	settings.Get("/roles", ListRoles)
 	settings.Post("/roles", CreateRole)
 	settings.Patch("/roles/{id}", UpdateRole)

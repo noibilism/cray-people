@@ -30,7 +30,8 @@ import {
   useTenantUsage,
   useUpdateTenant,
 } from '@/lib/platform/queries';
-import { COUNTRIES, PLATFORM_MODULES, limitsToApi, type PlatformTenant } from '@/lib/schemas';
+import { useCountries } from '@/features/refs/hooks';
+import { PLATFORM_MODULES, limitsToApi, type PlatformTenant } from '@/lib/schemas';
 
 const TABS = ['overview', 'branding', 'limits', 'modules', 'usage', 'activity'] as const;
 type Tab = (typeof TABS)[number];
@@ -99,7 +100,7 @@ export function TenantDetail({ id }: { id: string }) {
 }
 
 function Overview({ t }: { t: PlatformTenant }) {
-  const country = COUNTRIES.find((c) => c.code === t.country);
+  const country = useCountries()?.find((c) => c.code === t.country);
   const usage = useTenantUsage(t.id).data;
   return (
     <div className="grid gap-5 lg:grid-cols-3">

@@ -28,6 +28,7 @@ type calItem struct {
 	Name           string    `json:"name"`
 	Employee       string    `json:"employee"`
 	Department     *string   `json:"department"`
+	DepartmentPath *string   `json:"department_path"`
 	Manager        *string   `json:"manager"`
 	Rating         *string   `json:"rating"`
 	ProposedRating *string   `json:"proposed_rating"`
@@ -37,7 +38,8 @@ type calItem struct {
 	Calibrated     bool      `json:"calibrated"`
 }
 
-// AdminCalibration handles GET /admin/performance/calibration?cycle=&department=&entity=&limit=.
+// AdminCalibration handles GET /admin/performance/calibration?cycle=&department=&include_descendants=&entity=&limit=.
+// department matches that department and (include_descendants, default true) everything below it.
 // It returns every review of the cycle that has a manager rating, with the proposed (manager) and
 // the current (calibrated) bucket. The grid shows the whole population so the limit defaults to 500
 // (max 1000) instead of the usual 100; filter by department or entity to narrow it.
@@ -72,16 +74,21 @@ func AdminCalibration(ctx contractshttp.Context) contractshttp.Response {
 	}
 	where, sargs := sc.SQL("r.employee_id", "r.entity_id", 3)
 	args := append([]any{core.TenantID(ctx), cid}, sargs...)
-	q := `SELECT r.id, e.first_name || ' ' || e.last_name, d.name, m.first_name || ' ' || m.last_name, r.mgr_rating, r.final_rating, r.status
+	q := `SELECT r.id, e.first_name || ' ' || e.last_name, d.name, dp.path, m.first_name || ' ' || m.last_name, r.mgr_rating, r.final_rating, r.status
 		FROM perf_reviews r JOIN employees e ON e.tenant_id=r.tenant_id AND e.id=r.employee_id
 		LEFT JOIN departments d ON d.tenant_id=r.tenant_id AND d.id=r.department_id
+		LEFT JOIN department_paths dp ON dp.tenant_id=r.tenant_id AND dp.id=r.department_id
 		LEFT JOIN employees m ON m.tenant_id=r.tenant_id AND m.id=r.manager_id
 		WHERE r.tenant_id=$1 AND r.cycle_id=$2 AND (r.mgr_rating IS NOT NULL OR r.final_rating IS NOT NULL) AND ` + where
 	if v, e := talent.QueryUUID(ctx, "department"); e != nil {
 		return core.Fail(ctx, e)
 	} else if v != nil {
+		incl, ie := core.IncludeDescendants(ctx)
+		if ie != nil {
+			return core.Fail(ctx, ie)
+		}
 		args = append(args, *v)
-		q += ` AND r.department_id=$` + strconv.Itoa(len(args))
+		q += ` AND ` + core.DeptFilterSQL("r.department_id", "$"+strconv.Itoa(len(args)), incl)
 	}
 	if v, e := talent.QueryUUID(ctx, "entity"); e != nil {
 		return core.Fail(ctx, e)
@@ -101,7 +108,7 @@ func AdminCalibration(ctx contractshttp.Context) contractshttp.Response {
 	for rows.Next() {
 		var it calItem
 		var mgr, fin *int
-		if err := rows.Scan(&it.ID, &it.Employee, &it.Department, &it.Manager, &mgr, &fin, &it.Status); err != nil {
+		if err := rows.Scan(&it.ID, &it.Employee, &it.Department, &it.DepartmentPath, &it.Manager, &mgr, &fin, &it.Status); err != nil {
 			return core.Fail(ctx, core.ErrInternal(err))
 		}
 		it.Name = it.Employee
@@ -285,7 +292,8 @@ type deptCompletion struct {
 	Pct        int    `json:"pct"`
 }
 
-// AdminCompletion handles GET /admin/performance/completion?cycle=. Percentages count reviews of the
+// AdminCompletion handles GET /admin/performance/completion?cycle=&dept_level=. Departments are named by their full path;
+// dept_level=n rolls them up to the first n levels (1 = top level departments). Percentages count reviews of the
 // cycle (within the admin's entity scope); a department's pct is the mean of its self and manager completion.
 func AdminCompletion(ctx contractshttp.Context) contractshttp.Response {
 	sc, err := adminScope(ctx)
@@ -323,9 +331,20 @@ func AdminCompletion(ctx contractshttp.Context) contractshttp.Response {
 		append([]any{core.TenantID(ctx), cid, start, end}, gargs...)...).Scan(&goalsCount, &feedbackCount); err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}
-	rows, err := db.QueryContext(ctx, `SELECT coalesce(d.name,'Unassigned'), count(*), count(*) FILTER (WHERE r.self_submitted_at IS NOT NULL), count(*) FILTER (WHERE r.mgr_submitted_at IS NOT NULL)
-		FROM perf_reviews r LEFT JOIN departments d ON d.tenant_id=r.tenant_id AND d.id=r.department_id
-		WHERE r.tenant_id=$1 AND r.cycle_id=$2 AND `+where+` GROUP BY d.name ORDER BY d.name NULLS LAST`, args...)
+	label := `d.path`
+	if v := ctx.Request().Query("dept_level"); v != "" {
+		n, e := strconv.Atoi(v)
+		if e != nil || n < 0 || n > core.MaxDepartmentDepth {
+			return core.Fail(ctx, core.ErrValidation(map[string]string{"dept_level": "must be 0 (full path) to 8"}))
+		}
+		if n > 0 {
+			label = `array_to_string((d.names)[1:` + strconv.Itoa(n) + `], ' / ')`
+		}
+	}
+	// label is built from constants and a validated integer, never from the request text.
+	rows, err := db.QueryContext(ctx, `SELECT coalesce(`+label+`,'Unassigned'), count(*), count(*) FILTER (WHERE r.self_submitted_at IS NOT NULL), count(*) FILTER (WHERE r.mgr_submitted_at IS NOT NULL)
+		FROM perf_reviews r LEFT JOIN department_paths d ON d.tenant_id=r.tenant_id AND d.id=r.department_id
+		WHERE r.tenant_id=$1 AND r.cycle_id=$2 AND `+where+` GROUP BY 1 ORDER BY 1`, args...)
 	if err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}

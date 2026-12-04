@@ -43,7 +43,7 @@ export function EmployeePicker({
         {rows.map((p) => (
           <option key={p.id} value={p.id}>
             {fullName(p)}
-            {p.department ? ` · ${p.department}` : ''}
+            {p.department_path || p.department ? ` · ${p.department_path || p.department}` : ''}
           </option>
         ))}
       </Select>

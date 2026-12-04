@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"crayhr/app/core"
+	"crayhr/app/lib/bankacct"
 )
 
 // Encryption labels bind a ciphertext to its column, so a value copied elsewhere cannot be decrypted.
@@ -17,7 +18,7 @@ const (
 	lblNationalID = "people.profile.national_id"
 	lblTaxID      = "people.profile.tax_id"
 	lblPensionPIN = "people.profile.pension_pin"
-	lblBank       = "people.bank.account"
+	lblBank       = bankacct.Label
 	lblCRValue    = "people.change_request.value"
 )
 
@@ -140,64 +141,63 @@ func emergencyContact(pr *profileRec) string {
 
 type bankRec struct {
 	ID          uuid.UUID
+	BankCode    string
 	BankName    string
 	AccountName string
 	Enc         string
 	Last4       string
 	Currency    string
 	UpdatedAt   time.Time
+	// EffectiveFrom is the first day payroll may use the account; nil means no hold (seeded or imported accounts).
+	EffectiveFrom *time.Time
+}
+
+// BankHoldWorkingDays is how many working days a new or changed bank account waits before a pay run may use it.
+// The rule lives in app/lib/bankacct, shared with payroll.
+const BankHoldWorkingDays = bankacct.HoldWorkingDays
+
+// addWorkingDays returns the date n working days (Monday to Friday) after from (no holidays; setBank uses the
+// tenant's public holidays through bankacct.EffectiveDateFor).
+func addWorkingDays(from time.Time, n int) time.Time { return bankacct.AddWorkingDays(from, n, nil) }
+
+// accountNameMatches is the account name check (shared with payroll): at least two of the employee's name parts
+// must appear in the account name, or the only part they have.
+func accountNameMatches(accountName string, employeeNames ...string) bool {
+	return bankacct.NameMatches(accountName, employeeNames...)
+}
+
+// bankHold reports the hold date and whether the account is still held.
+func bankHold(eff *time.Time) (*string, bool) {
+	if eff == nil {
+		return nil, false
+	}
+	s := dateStr(*eff)
+	return &s, bankacct.OnHold(eff, today())
 }
 
 func activeBank(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID) (*bankRec, error) {
 	var b bankRec
-	err := db.QueryRowContext(ctx, `SELECT id, bank_name, account_name, account_number_enc, account_last4, currency, updated_at
+	err := db.QueryRowContext(ctx, `SELECT id, bank_code, bank_name, account_name, account_number_enc, account_last4, currency, updated_at, effective_from
 		FROM employee_bank_accounts WHERE tenant_id = $1 AND employee_id = $2 AND status = 'active'`, tenant, emp).
-		Scan(&b.ID, &b.BankName, &b.AccountName, &b.Enc, &b.Last4, &b.Currency, &b.UpdatedAt)
+		Scan(&b.ID, &b.BankCode, &b.BankName, &b.AccountName, &b.Enc, &b.Last4, &b.Currency, &b.UpdatedAt, &b.EffectiveFrom)
 	if isNoRows(err) {
 		return nil, nil
 	}
 	return &b, err
 }
 
-func normaliseAccountNumber(s string) (string, error) {
-	s = strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(s))
-	if len(s) < 6 || len(s) > 34 {
-		return "", core.ErrValidation(map[string]string{"account_number": "must be 6 to 34 letters or digits"})
-	}
-	for _, r := range s {
-		if !(r >= '0' && r <= '9' || r >= 'A' && r <= 'Z') {
-			return "", core.ErrValidation(map[string]string{"account_number": "must contain only letters and digits"})
-		}
-	}
-	return s, nil
-}
+func normaliseAccountNumber(s string) (string, error) { return bankacct.Normalise(s) }
 
-// setBank replaces the active account (the old row is kept as superseded, so there is a trail).
-func setBank(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID, bankName, accountName, number, currency, source string, by actorInfo) error {
-	number, err := normaliseAccountNumber(number)
-	if err != nil {
-		return err
+// setBank records a new account through the shared bankacct.Set: the account name must match the employee, the old
+// row is kept as superseded (still used by payroll until the new account takes effect), and the new account is held
+// for BankHoldWorkingDays working days. Every path that changes an account (HR, approved change request) comes here.
+func setBank(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID, bankCode, bankName, accountName, number, currency, source string, by actorInfo) error {
+	var who *uuid.UUID
+	if by.ID != uuid.Nil {
+		id := by.ID
+		who = &id
 	}
-	bankName, accountName = cleanText(bankName, 120), cleanText(accountName, 120)
-	if bankName == "" {
-		return core.ErrValidation(map[string]string{"bank_name": "is required"})
-	}
-	if accountName == "" {
-		return core.ErrValidation(map[string]string{"account_name": "is required"})
-	}
-	currency = strings.ToUpper(strings.TrimSpace(currency))
-	if len(currency) != 3 {
-		return core.ErrValidation(map[string]string{"currency": "must be a 3 letter currency code"})
-	}
-	enc, err := core.Svc().Crypto.EncryptString(tenant, lblBank, number)
-	if err != nil {
-		return err
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE employee_bank_accounts SET status = 'superseded', superseded_at = now(), updated_at = now() WHERE tenant_id = $1 AND employee_id = $2 AND status = 'active'`, tenant, emp); err != nil {
-		return err
-	}
-	_, err = db.ExecContext(ctx, `INSERT INTO employee_bank_accounts (tenant_id, employee_id, bank_name, account_name, account_number_enc, account_last4, currency, source, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, tenant, emp, bankName, accountName, enc, last4(number), currency, source, by.idArg())
+	_, err := bankacct.Set(ctx, db, tenant, emp, bankacct.Input{BankCode: bankCode, BankName: bankName, AccountName: accountName, AccountNumber: number, Currency: currency, Source: source}, who)
 	return err
 }
 
@@ -237,6 +237,36 @@ func listHistory(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID, limit
 		if h.By == "" {
 			h.By = "System"
 		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+type bankHistoryOut struct {
+	BankName            string     `json:"bank_name"`
+	AccountNumberMasked string     `json:"account_number_masked"`
+	Status              string     `json:"status"`
+	Source              string     `json:"source"`
+	From                time.Time  `json:"from"`
+	To                  *time.Time `json:"to"`
+}
+
+// bankHistory lists the employee's accounts, newest first (masked: the number is never returned).
+func bankHistory(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID) ([]bankHistoryOut, error) {
+	rows, err := db.QueryContext(ctx, `SELECT bank_name, account_last4, status, source, created_at, superseded_at
+		FROM employee_bank_accounts WHERE tenant_id = $1 AND employee_id = $2 ORDER BY created_at DESC, id LIMIT 20`, tenant, emp)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []bankHistoryOut{}
+	for rows.Next() {
+		var h bankHistoryOut
+		var l4 string
+		if err := rows.Scan(&h.BankName, &l4, &h.Status, &h.Source, &h.From, &h.To); err != nil {
+			return nil, err
+		}
+		h.AccountNumberMasked = maskLast4(l4)
 		out = append(out, h)
 	}
 	return out, rows.Err()

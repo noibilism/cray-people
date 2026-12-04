@@ -7,6 +7,7 @@ export interface MockPerson {
   name: string;
   title: string;
   department: string;
+  department_path: string;
   location: string;
   entity: string;
   email: string;
@@ -18,7 +19,7 @@ const P = (
   id: string,
   name: string,
   title: string,
-  department: string,
+  path: string,
   location: string,
   entity: string,
   manager: [string, string] | null,
@@ -26,7 +27,8 @@ const P = (
   id,
   name,
   title,
-  department,
+  department: path.split(' / ').pop()!,
+  department_path: path,
   location,
   entity,
   email: `${name.toLowerCase().replace(/[^a-z]+/g, '.')}@cray.test`,
@@ -37,7 +39,7 @@ const P = (
 const CEO: [string, string] = ['p-oa', 'Olusayo Adeyemi'];
 export const PEOPLE: MockPerson[] = [
   P('p-oa', 'Olusayo Adeyemi', 'Chief Executive Officer', 'Executive', 'Lagos', 'Cray Group', null),
-  P('p-km', 'Kwame Mensah', 'Senior Payments Engineer', 'Engineering', 'Lagos', 'GPay Instant', CEO),
+  P('p-km', 'Kwame Mensah', 'Senior Payments Engineer', 'Engineering / Platform', 'Lagos', 'GPay Instant', CEO),
   P('p-ea', 'Esi Adjei', 'Compliance Manager', 'Compliance', 'Accra', 'Bloc MFB', CEO),
   P('p-ao', 'Amina Okafor', 'Head of People', 'People', 'Lagos', 'Cray Group', CEO),
   P('p-wk', 'Wanjiru Kamau', 'Customer Care Lead', 'Operations', 'Nairobi', 'Mamlaka', CEO),
@@ -45,7 +47,7 @@ export const PEOPLE: MockPerson[] = [
     'p-wk',
     'Wanjiru Kamau',
   ]),
-  P('p-ce', 'Chidi Eze', 'Backend Engineer', 'Engineering', 'Lagos', 'GPay Instant', [
+  P('p-ce', 'Chidi Eze', 'Backend Engineer', 'Engineering / Platform', 'Lagos', 'GPay Instant', [
     'p-km',
     'Kwame Mensah',
   ]),
@@ -54,13 +56,39 @@ export const PEOPLE: MockPerson[] = [
     'p-ea',
     'Esi Adjei',
   ]),
-  P('p-da', 'Daniel Asante', 'Backend Engineer', 'Engineering', 'Lagos', 'GPay Instant', [
+  P('p-da', 'Daniel Asante', 'Backend Engineer', 'Engineering / Mobile', 'Lagos', 'GPay Instant', [
     'p-km',
     'Kwame Mensah',
   ]),
   P('p-md', 'Musa Danjuma', 'Payments Ops', 'Operations', 'Abuja', 'ERL Payments', ['p-wk', 'Wanjiru Kamau']),
   P('p-fn', 'Fatima Nwosu', 'Product Manager', 'Product', 'Toronto', 'UVA Global', CEO),
 ];
+
+/** Active departments as the API reports them in `facets.departments`, sorted by path. */
+const DEPT_FACETS = [
+  ['dir-comp', 'COMP', 'Compliance'],
+  ['dir-eng', 'ENG', 'Engineering'],
+  ['dir-mob', 'ENG-MOB', 'Engineering / Mobile', 'dir-eng'],
+  ['dir-plt', 'ENG-PLT', 'Engineering / Platform', 'dir-eng'],
+  ['dir-exec', 'EXEC', 'Executive'],
+  ['dir-ops', 'OPS', 'Operations'],
+  ['dir-ppl', 'PPL', 'People'],
+  ['dir-prod', 'PROD', 'Product'],
+].map(([id, code, path, parent]) => ({
+  id,
+  name: path!.split(' / ').pop(),
+  code,
+  path,
+  depth: path!.split(' / ').length,
+  parent_id: parent ?? null,
+}));
+
+/** `dept` takes an id, code, path or name and, unless include_descendants=false, matches everything below it too. */
+function inDepartment(p: MockPerson, dept: string, include: boolean): boolean {
+  const hit = DEPT_FACETS.find((d) => [d.id, d.code, d.path, d.name].includes(dept));
+  if (!hit) return false;
+  return include ? p.department_path === hit.path || p.department_path.startsWith(`${hit.path} / `) : p.department_path === hit.path;
+}
 
 const toPublic = (p: MockPerson) => ({ ...p });
 
@@ -82,12 +110,13 @@ export const directoryHandlers = [
     const q = (u.searchParams.get('q') ?? '').toLowerCase();
     const entity = u.searchParams.get('entity');
     const dept = u.searchParams.get('dept');
+    const include = u.searchParams.get('include_descendants') !== 'false';
     const location = u.searchParams.get('location');
     const rows = PEOPLE.filter(
       (p) =>
         (!q || `${p.name} ${p.title} ${p.department} ${p.email}`.toLowerCase().includes(q)) &&
         (!entity || p.entity === entity) &&
-        (!dept || p.department === dept) &&
+        (!dept || inDepartment(p, dept, include)) &&
         (!location || p.location === location),
     ).map(toPublic);
     const uniq = (f: (p: MockPerson) => string) => [...new Set(PEOPLE.map(f))].sort();
@@ -96,7 +125,7 @@ export const directoryHandlers = [
       page: { total: rows.length, next_cursor: null },
       facets: {
         entities: uniq((p) => p.entity),
-        departments: uniq((p) => p.department),
+        departments: DEPT_FACETS,
         locations: uniq((p) => p.location),
       },
     });

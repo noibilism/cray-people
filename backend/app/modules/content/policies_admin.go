@@ -17,7 +17,7 @@ import (
 
 // audCond is true for an employee row e inside the audience of policy row p.
 const audCond = `(NOT EXISTS (SELECT 1 FROM policy_audience a WHERE a.tenant_id=p.tenant_id AND a.policy_id=p.id)
-	OR EXISTS (SELECT 1 FROM policy_audience a WHERE a.tenant_id=p.tenant_id AND a.policy_id=p.id AND (a.entity_id=e.entity_id OR a.department_id=e.department_id)))`
+	OR EXISTS (SELECT 1 FROM policy_audience a WHERE a.tenant_id=p.tenant_id AND a.policy_id=p.id AND (a.entity_id=e.entity_id OR a.department_id IN (SELECT department_ancestors(e.department_id)))))`
 
 type adminPolicyOut struct {
 	ID                      uuid.UUID  `json:"id"`

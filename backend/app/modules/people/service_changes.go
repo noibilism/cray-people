@@ -3,6 +3,7 @@ package people
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -81,6 +82,7 @@ func normaliseCR(field, value string, details *changeRequestDetails) (crSpec, st
 		}
 		det["bank_name"] = cleanText(details.BankName, 120)
 		det["account_name"] = cleanText(details.AccountName, 120)
+		det["bank_code"] = cleanText(details.BankCode, 12)
 	}
 	return spec, v, det, nil
 }
@@ -138,6 +140,10 @@ func createChangeRequest(ctx context.Context, db core.DBTX, p *core.Principal, e
 	pr, err := loadProfile(ctx, db, tenant, e.ID)
 	if err != nil {
 		return nil, err
+	}
+	if spec.kind == crBank && !accountNameMatches(fmt.Sprint(det["account_name"]), e.First, e.Last, e.Preferred, pr.LegalName) {
+		// reject a request for an account that is not the employee's own up front (the same check runs again at approval)
+		return nil, core.ErrValidation(map[string]string{"account_name": "does not match the employee's name (" + e.name() + ")"})
 	}
 	cur, err := currentDisplay(ctx, db, tenant, e, pr, field)
 	if err != nil {
@@ -395,7 +401,7 @@ func applyChange(ctx context.Context, db core.DBTX, p *core.Principal, e *empRec
 		if ccy == "" {
 			ccy = e.Currency
 		}
-		if err := setBank(ctx, db, tenant, e.ID, det["bank_name"], det["account_name"], value, ccy, "self_request", a); err != nil {
+		if err := setBank(ctx, db, tenant, e.ID, det["bank_code"], det["bank_name"], det["account_name"], value, ccy, "self_request", a); err != nil {
 			return err
 		}
 	default:

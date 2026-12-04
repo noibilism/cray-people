@@ -14,6 +14,7 @@ export const directoryPersonSchema = z
     title: z.string().nullish(),
     job_title: z.string().nullish(),
     department: label.nullish(),
+    department_path: z.string().nullish(),
     location: label.nullish(),
     entity: label.nullish(),
     email: z.string().nullish(),
@@ -29,6 +30,8 @@ export const directoryPersonSchema = z
     name: p.name ?? [p.first_name, p.last_name].filter(Boolean).join(' ') ?? 'Unknown',
     title: p.title ?? p.job_title ?? null,
     department: p.department ?? null,
+    /** Full path ("Finance / Accounts"); the name when the API sends no path. */
+    department_path: p.department_path ?? p.department ?? null,
     location: p.location ?? null,
     entity: p.entity ?? null,
     email: p.email ?? null,
@@ -52,12 +55,31 @@ const facetList = z
   )
   .default([]);
 
+/** Department facet: the value is the id (what `dept` accepts), the label the full path, sorted by path by the API. */
+const departmentFacetList = z
+  .array(
+    z.union([
+      z.string().transform((s) => ({ value: s, label: s, hint: undefined as string | undefined })),
+      z
+        .object({
+          id: id.nullish(),
+          name: z.string(),
+          code: z.string().nullish(),
+          path: z.string().nullish(),
+          depth: z.number().nullish(),
+          parent_id: id.nullish(),
+        })
+        .transform((o) => ({ value: o.id ?? o.name, label: o.path || o.name, hint: o.code ?? undefined })),
+    ]),
+  )
+  .default([]);
+
 export const directoryPageSchema = z.object({
   data: z.array(directoryPersonSchema),
   page: pageMetaSchema.default({}),
-  facets: z.object({ entities: facetList, departments: facetList, locations: facetList }).partial().nullish(),
+  facets: z.object({ entities: facetList, departments: departmentFacetList, locations: facetList }).partial().nullish(),
 });
-export type DirectoryFacetOption = { value: string; label: string };
+export type DirectoryFacetOption = { value: string; label: string; hint?: string | undefined };
 
 export interface OrgNode {
   id: string;

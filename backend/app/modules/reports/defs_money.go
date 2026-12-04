@@ -53,7 +53,7 @@ func init() {
 	register(&Report{
 		Key: "payroll-cost-by-department", Title: "Payroll cost by department", Category: "Payroll", Module: "payroll", Perm: payPerm, Pay: true,
 		Description: "Gross pay, net pay and employer cost of approved and paid runs, by department, per month or over the whole range.",
-		Params: []Param{parFromMonth("-11m"), parToMonth("this_month"), parEntity, parDepartment, parCurrency,
+		Params: []Param{parFromMonth("-11m"), parToMonth("this_month"), parEntity, parDepartment, parInclDesc, parDeptLevel, parCurrency,
 			{Key: "by", Label: "Group by", Type: pEnum, Enum: []string{"month", "department"}, Default: "month"}},
 		Cols: []Column{
 			{Key: "period", Label: "Period", Type: tText}, {Key: "entity", Label: "Entity", Type: tText}, {Key: "department", Label: "Department", Type: tText},
@@ -64,20 +64,18 @@ func init() {
 		Sort: "-employer_cost", Tie: []string{"period", "entity", "department", "currency"},
 		Build: func(q *qb) string {
 			from, to := period(q, "from_month"), period(q, "to_month")
-			dept := ""
-			if q.has("department") {
-				dept = ` AND l.department = (SELECT dd.name FROM departments dd WHERE dd.tenant_id = $1 AND dd.id = ` + q.arg(q.str("department")) + `)`
-			}
+			dept := q.deptSnapshot("l.department_id", "l.department")
 			label, group := `r.period::text`, `1, 2, 3, 4`
 			if q.str("by") == "department" {
 				label, group = q.arg(from+" to "+to)+`::text`, `2, 3, 4`
 			}
-			return `SELECT ` + label + ` AS period, en.name AS entity, coalesce(nullif(l.department, ''), 'No department') AS department, l.currency::text AS currency,
+			return `SELECT ` + label + ` AS period, en.name AS entity, ` + q.deptLabelOr("dp", "l.department") + ` AS department, l.currency::text AS currency,
 				count(DISTINCT l.employee_id)::int AS headcount, sum(l.gross_minor)::bigint AS gross, sum(l.net_minor)::bigint AS net,
 				sum(l.employer_cost_minor)::bigint AS employer_cost, sum(l.pension_employer_minor)::bigint AS pension_employer
 			FROM payroll_lines l
 			JOIN payroll_runs r ON r.tenant_id = l.tenant_id AND r.id = l.run_id
 			JOIN entities en ON en.tenant_id = r.tenant_id AND en.id = r.entity_id
+			LEFT JOIN department_paths dp ON dp.tenant_id = l.tenant_id AND dp.id = l.department_id
 			WHERE l.tenant_id = $1 AND ` + q.entityScope("r.entity_id") + ` AND r.status IN ('approved', 'paid')
 				AND r.period >= ` + q.arg(from) + ` AND r.period <= ` + q.arg(to) + q.eq("r.entity_id", "entity") + q.eq("l.currency", "currency") + dept + `
 			GROUP BY ` + group
@@ -121,7 +119,7 @@ func init() {
 	register(&Report{
 		Key: "expense-history", Title: "Expense history", Category: "Expenses", Module: "expenses", Perm: "expenses:read",
 		Description: "Every submitted expense claim with category, amount, status, flags and time to pay.",
-		Params: []Param{parFrom("-90d"), parTo("today"), parEntity, parDepartment,
+		Params: []Param{parFrom("-90d"), parTo("today"), parEntity, parDepartment, parInclDesc,
 			{Key: "status", Label: "Status", Type: pEnum, Enum: claimStatuses},
 			{Key: "category", Label: "Category", Type: pUUID, Ref: "expense_category"},
 			{Key: "flag", Label: "Flag", Type: pEnum, Enum: []string{"over_limit", "no_receipt", "duplicate", "duplicate_receipt", "weekend"}},
@@ -139,17 +137,17 @@ func init() {
 			if q.has("flag") {
 				flag = ` AND ` + q.arg(q.str("flag")) + ` = ANY(c.flags)`
 			}
-			return `SELECT c.claim_number AS number, c.expense_date, ` + empName + ` AS employee, en.name AS entity, coalesce(d.name, '') AS department,
+			return `SELECT c.claim_number AS number, c.expense_date, ` + empName + ` AS employee, en.name AS entity, coalesce(dp.path, '') AS department,
 				coalesce(cat.name, '') AS category, c.merchant, c.amount_minor AS amount, c.currency::text AS currency, c.status,
 				array_to_string(c.flags, ', ') AS flags, c.receipts_count AS receipts, c.submitted_at, c.paid_at,
 				CASE WHEN c.paid_at IS NOT NULL AND c.submitted_at IS NOT NULL THEN round((extract(epoch FROM c.paid_at - c.submitted_at) / 86400)::numeric, 1) END AS days_to_pay
 			FROM expense_claims c
 			JOIN employees e ON e.tenant_id = c.tenant_id AND e.id = c.employee_id
 			JOIN entities en ON en.tenant_id = c.tenant_id AND en.id = c.entity_id
-			LEFT JOIN departments d ON d.tenant_id = c.tenant_id AND d.id = c.department_id
+			LEFT JOIN department_paths dp ON dp.tenant_id = c.tenant_id AND dp.id = c.department_id
 			LEFT JOIN expense_categories cat ON cat.tenant_id = c.tenant_id AND cat.id = c.category_id
 			WHERE c.tenant_id = $1 AND c.status <> 'draft' AND ` + q.entityScope("c.entity_id") + q.dateRange("c.expense_date", "from", "to") +
-				q.eq("c.entity_id", "entity") + q.eq("c.department_id", "department") + q.eq("c.status", "status") + q.eq("c.category_id", "category") +
+				q.eq("c.entity_id", "entity") + q.dept("c.department_id") + q.eq("c.status", "status") + q.eq("c.category_id", "category") +
 				q.eq("c.employee_id", "employee") + q.eq("c.currency", "currency") + flag
 		},
 	})
@@ -157,7 +155,7 @@ func init() {
 	register(&Report{
 		Key: "expense-summary", Title: "Expense summary", Category: "Expenses", Module: "expenses", Perm: "expenses:read",
 		Description: "Claims and spend grouped by month, category, employee, department or entity, with flagged and rejected counts.",
-		Params: []Param{parFrom("-12m"), parTo("today"), parEntity, parDepartment, parCurrency,
+		Params: []Param{parFrom("-12m"), parTo("today"), parEntity, parDepartment, parInclDesc, parDeptLevel, parCurrency,
 			{Key: "by", Label: "Group by", Type: pEnum, Enum: []string{"month", "category", "employee", "department", "entity"}, Default: "month"}},
 		Cols: []Column{
 			{Key: "group_label", Label: "Group", Type: tText}, {Key: "currency", Label: "Currency", Type: tText}, {Key: "claims", Label: "Claims", Type: tInt, Sum: true},
@@ -169,7 +167,7 @@ func init() {
 		Build: func(q *qb) string {
 			label := map[string]string{
 				"month": `to_char(c.expense_date, 'YYYY-MM')`, "category": `coalesce(cat.name, 'Uncategorised')`, "employee": empName,
-				"department": `coalesce(d.name, 'No department')`, "entity": `en.name`,
+				"department": q.deptLabel("dp"), "entity": `en.name`,
 			}[q.str("by")]
 			return `SELECT ` + label + ` AS group_label, c.currency::text AS currency, count(*)::int AS claims,
 				coalesce(sum(c.amount_minor) FILTER (WHERE c.status NOT IN ('rejected', 'withdrawn')), 0)::bigint AS amount,
@@ -179,10 +177,10 @@ func init() {
 			FROM expense_claims c
 			JOIN employees e ON e.tenant_id = c.tenant_id AND e.id = c.employee_id
 			JOIN entities en ON en.tenant_id = c.tenant_id AND en.id = c.entity_id
-			LEFT JOIN departments d ON d.tenant_id = c.tenant_id AND d.id = c.department_id
+			LEFT JOIN department_paths dp ON dp.tenant_id = c.tenant_id AND dp.id = c.department_id
 			LEFT JOIN expense_categories cat ON cat.tenant_id = c.tenant_id AND cat.id = c.category_id
 			WHERE c.tenant_id = $1 AND c.status <> 'draft' AND ` + q.entityScope("c.entity_id") + q.dateRange("c.expense_date", "from", "to") +
-				q.eq("c.entity_id", "entity") + q.eq("c.department_id", "department") + q.eq("c.currency", "currency") + `
+				q.eq("c.entity_id", "entity") + q.dept("c.department_id") + q.eq("c.currency", "currency") + `
 			GROUP BY 1, 2`
 		},
 	})

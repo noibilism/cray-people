@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { FilterChip, PageHeader } from '@/components/ui';
 import { TabList, TabPanel } from '../people/form';
+import { DepartmentsPanel } from './DepartmentsPanel';
 import { REF_CONFIG, RefSection } from './RefTab';
 import { RolesTab } from './RolesTab';
 import { TenantTab } from './TenantTab';
@@ -34,7 +35,7 @@ export function SettingsView() {
                 </FilterChip>
               ))}
             </div>
-            <RefSection key={cfg.kind} cfg={cfg} />
+            {cfg.kind === 'departments' ? <DepartmentsPanel key={cfg.kind} /> : <RefSection key={cfg.kind} cfg={cfg} />}
           </div>
         ) : null}
         {tab === 'roles' ? <RolesTab /> : null}

@@ -1,3 +1,4 @@
+import { pickOption } from '@/test/combobox';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -25,8 +26,25 @@ describe('DirectoryView', () => {
     expect(within(screen.getByTestId('row-directory')).getByText('Amina Okafor')).toBeInTheDocument();
 
     await user.clear(screen.getByTestId('search-directory'));
-    await user.selectOptions(screen.getByTestId('filter-dept'), 'Compliance');
+    await pickOption(user, screen.getByTestId('filter-dept'), 'Compliance');
     await waitFor(() => expect(screen.getAllByTestId('row-directory')).toHaveLength(2));
+  });
+
+  it('shows department paths, filters including sub departments and can switch to the exact match', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<DirectoryView />);
+    await screen.findAllByTestId('row-directory');
+    expect(screen.getAllByText('Engineering / Platform', { selector: 'td' }).length).toBe(2);
+    expect(screen.queryByTestId('toggle-include-sub')).toBeNull();
+    await pickOption(user, screen.getByTestId('filter-dept'), 'Engineering', { type: 'engineering' });
+    // Kwame and Chidi (Platform), Daniel (Mobile): nobody sits in Engineering itself.
+    await waitFor(() => expect(screen.getAllByTestId('row-directory')).toHaveLength(3));
+    await user.click(screen.getByTestId('toggle-include-sub'));
+    expect(await screen.findByText('No one matches those filters')).toBeInTheDocument();
+    await user.click(screen.getByTestId('toggle-include-sub'));
+    await waitFor(() => expect(screen.getAllByTestId('row-directory')).toHaveLength(3));
+    await pickOption(user, screen.getByTestId('filter-dept'), 'Engineering / Mobile', { by: 'label', type: '{Control>}a{/Control}mobile' });
+    await waitFor(() => expect(screen.getAllByTestId('row-directory')).toHaveLength(1));
   });
 
   it('shows an empty state and clears filters', async () => {

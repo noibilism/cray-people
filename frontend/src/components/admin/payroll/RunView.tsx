@@ -13,17 +13,26 @@ import { ApiError, errorMessage } from '@/lib/errors';
 import { formatDate, formatMoney, formatNumber } from '@/lib/format';
 import { useSession } from '@/lib/auth/context';
 import { useRun, useRunStep } from '@/features/admin-payroll/hooks';
-import { periodLabel, RUN_STEPS, runStatus, type PayrollRun } from '@/features/admin-payroll/schemas';
+import {
+  hasHeldLines,
+  periodLabel,
+  RUN_STEPS,
+  runStatus,
+  type PayrollRun,
+} from '@/features/admin-payroll/schemas';
 import { splitApiError } from '@/features/workflow/util';
 import { useDefaultCurrency } from '@/features/workflow/hooks';
 import { ConfirmDialog, FormDialog, FormField } from '@/components/admin/workflow/dialogs';
 import { StatusChip } from '@/components/admin/workflow/StatusChip';
 import { TabBar, TabPanel } from '@/components/admin/workflow/TabBar';
 import { ApprovalChain } from './ApprovalChain';
+import { ApproveExceptionsDialog } from './ApproveExceptionsDialog';
+import { BankExceptionsPanel } from './BankExceptionsPanel';
 import { MockBanner } from './MockBanner';
 import { RunFiles } from './RunFiles';
 import { RunInputsPanel } from './RunInputsPanel';
 import { RunLinesPanel } from './RunLinesPanel';
+import { RunTimeline } from './RunTimeline';
 import { VariancePanel } from './VariancePanel';
 
 type Dialog = null | 'approve' | 'reject' | 'pay' | 'reverse';
@@ -37,6 +46,7 @@ export function RunView({ id }: { id: string }) {
   const [reasonError, setReasonError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const close = () => {
+    setAckConflict(null);
     setDialog(null);
     setReason('');
     setReasonError(null);
@@ -45,8 +55,9 @@ export function RunView({ id }: { id: string }) {
 
   const calculate = useRunStep(id, 'calculate');
   const submitStep = useRunStep(id, 'submit');
-  const approve = useRunStep(id, 'approve', { onDone: close });
-  const pay = useRunStep(id, 'pay', { onDone: close });
+  const approve = useRunStep(id, 'approve', { silentError: true, onDone: close });
+  const pay = useRunStep(id, 'pay', { silentError: true, onDone: close });
+  const [ackConflict, setAckConflict] = useState<{ unacknowledged?: number } | null>(null);
   const reject = useRunStep(id, 'reject', { silentError: true, onDone: close });
   const reverse = useRunStep(id, 'reverse', { silentError: true, onDone: close });
   const fallbackCurrency = useDefaultCurrency(q.data?.currency);
@@ -117,6 +128,42 @@ export function RunView({ id }: { id: string }) {
       const s = splitApiError(e);
       setReasonError(s.fields.reason ?? null);
       setFormError(s.form);
+    }
+  };
+
+  const summary = run.exception_summary;
+  const exceptions = run.exceptions ?? [];
+  const needsAck = Boolean(summary?.requires_acknowledgement) || ackConflict !== null;
+  const heldCount = summary?.excluded_count ?? 0;
+  const held = hasHeldLines(run);
+
+  const doApprove = async (body?: { acknowledge_exceptions: true; note?: string }) => {
+    setFormError(null);
+    try {
+      await approve.mutateAsync(body);
+    } catch (e) {
+      if (e instanceof ApiError && e.details.code === 'exceptions_unacknowledged') {
+        // The list changed under the approver: reload it and ask again with the exceptions in front of them.
+        setAckConflict({ unacknowledged: Number(e.details.unacknowledged) || undefined });
+        void q.refetch();
+        return;
+      }
+      setFormError(errorMessage(e));
+    }
+  };
+  const doPay = async () => {
+    setFormError(null);
+    try {
+      await pay.mutateAsync(undefined);
+    } catch (e) {
+      if (e instanceof ApiError && e.details.code === 'bank_on_hold') {
+        setFormError(
+          `Nothing can be paid yet: ${Number(e.details.held_count) || heldCount || 'every'} ${(Number(e.details.held_count) || heldCount) === 1 ? 'line has' : 'lines have'} a bank account on hold or missing. Pay again once an account is effective.`,
+        );
+        void q.refetch();
+        return;
+      }
+      setFormError(errorMessage(e));
     }
   };
 
@@ -208,6 +255,24 @@ export function RunView({ id }: { id: string }) {
         </div>
       ) : null}
 
+      {held ? (
+        <div
+          role="status"
+          data-testid="held-lines-notice"
+          className="flex items-start gap-3 rounded-xl border border-[#F2DFA2] bg-warn-bg px-4 py-3 text-sm text-warn"
+        >
+          <Icon name="clock" size={18} className="mt-0.5 flex-none" />
+          <p>
+            <strong className="font-extrabold">
+              {heldCount || 'Some'} {heldCount === 1 ? 'line' : 'lines'} held; pay again when the account is
+              effective.
+            </strong>{' '}
+            The rest of the run has been paid. Held lines stay pending and are paid on the next payment once
+            their account is effective.
+          </p>
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center gap-2.5" aria-label="Run actions">
         {canRun && meta.key === 'calculated' ? (
           <Button
@@ -242,7 +307,7 @@ export function RunView({ id }: { id: string }) {
         ) : null}
         {meta.key === 'approved' && canPay ? (
           <Button data-testid="btn-pay" icon="money" onClick={() => setDialog('pay')}>
-            Pay {formatMoney(run.total_net_minor, cur)}
+            {held ? 'Pay again' : `Pay ${formatMoney(run.total_net_minor, cur)}`}
           </Button>
         ) : null}
         {meta.key === 'paid' && canRun ? (
@@ -254,6 +319,7 @@ export function RunView({ id }: { id: string }) {
 
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-4">
+          <BankExceptionsPanel exceptions={exceptions} summary={summary} currency={cur} />
           <TabBar
             label="Run details"
             active={tab}
@@ -276,6 +342,7 @@ export function RunView({ id }: { id: string }) {
         </div>
         <aside className="space-y-4" aria-label="Approval, payment and files">
           <ApprovalChain run={run} />
+          <RunTimeline events={run.events ?? []} />
           <Panel title="Payment" headingLevel={3}>
             {showProvider ? (
               <p className="text-sm">
@@ -297,22 +364,54 @@ export function RunView({ id }: { id: string }) {
       </div>
 
       <ConfirmDialog
-        open={dialog === 'approve'}
-        onClose={close}
+        open={dialog === 'approve' && !needsAck}
+        // Swapping to the acknowledgement dialog closes this one; that close event must not reset the flow.
+        onClose={() => {
+          if (!needsAck) close();
+        }}
         title="Approve this run?"
         message={`Approving locks ${periodLabel(run.period)} for ${formatNumber(run.employee_count)} employees with a net total of ${formatMoney(run.total_net_minor, cur)}.`}
         confirmLabel="Approve run"
         loading={approve.isPending}
-        onConfirm={() => approve.mutate(undefined, { onSettled: close })}
+        error={formError}
+        onConfirm={() => void doApprove()}
       />
+      {dialog === 'approve' && needsAck ? (
+        <ApproveExceptionsDialog
+          open
+          onClose={close}
+          exceptions={exceptions}
+          summary={summary}
+          currency={cur}
+          fallbackCount={ackConflict?.unacknowledged}
+          loading={approve.isPending}
+          error={formError}
+          onSubmit={(v) => void doApprove(v)}
+        />
+      ) : null}
       <ConfirmDialog
         open={dialog === 'pay'}
         onClose={close}
-        title="Pay this run?"
-        message={`This sends ${formatMoney(run.total_net_minor, cur)} to ${formatNumber(run.employee_count)} employees through the ${providerLabel.toLowerCase()}. A paid run can only be undone by reversing it.`}
-        confirmLabel="Pay now"
+        title={held ? 'Pay the held lines?' : 'Pay this run?'}
+        message={
+          <>
+            <p>
+              {held
+                ? `This pays the lines whose bank account is now effective through the ${providerLabel.toLowerCase()}. Lines still on hold stay pending.`
+                : `This sends ${formatMoney(run.total_net_minor, cur)} to ${formatNumber(run.employee_count)} employees through the ${providerLabel.toLowerCase()}. A paid run can only be undone by reversing it.`}
+            </p>
+            {heldCount > 0 && !held ? (
+              <p data-testid="pay-held-warning" className="mt-2 font-bold text-warn">
+                {heldCount} {heldCount === 1 ? 'line' : 'lines'} with a bank account on hold or missing will
+                not be paid now. Pay again when the account is effective.
+              </p>
+            ) : null}
+          </>
+        }
+        confirmLabel={held ? 'Pay again' : 'Pay now'}
         loading={pay.isPending}
-        onConfirm={() => pay.mutate(undefined, { onSettled: close })}
+        error={formError}
+        onConfirm={() => void doPay()}
       />
       <FormDialog
         open={dialog === 'reject'}

@@ -342,13 +342,3 @@ export const PLATFORM_MODULES = [
   { key: 'content', label: 'News and policies' },
   { key: 'reports', label: 'Reports' },
 ] as const;
-
-export const COUNTRIES = [
-  { code: 'NG', name: 'Nigeria', currency: 'NGN' },
-  { code: 'GH', name: 'Ghana', currency: 'GHS' },
-  { code: 'KE', name: 'Kenya', currency: 'KES' },
-  { code: 'CA', name: 'Canada', currency: 'CAD' },
-  { code: 'ZA', name: 'South Africa', currency: 'ZAR' },
-  { code: 'GB', name: 'United Kingdom', currency: 'GBP' },
-  { code: 'US', name: 'United States', currency: 'USD' },
-] as const;

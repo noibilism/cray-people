@@ -150,6 +150,8 @@ func engineErr(err error) error {
 		return core.ErrForbidden("a payroll run cannot be approved by the people who prepared it (maker-checker)")
 	case errors.Is(err, payengine.ErrIdempotencyConflict):
 		return core.ErrConflict("idempotency key was already used for a different payout")
+	case errors.Is(err, payengine.ErrBankOnHold):
+		return core.ErrConflict("a bank account on hold cannot be paid yet").WithDetail("code", "bank_on_hold")
 	case errors.Is(err, payengine.ErrInvalidInput), errors.Is(err, payengine.ErrCurrencyMismatch), errors.Is(err, payengine.ErrNoRules), errors.Is(err, payengine.ErrNotEmployedInPeriod):
 		return core.ErrValidation(map[string]string{"run": core.Truncate(err.Error(), 300)})
 	}

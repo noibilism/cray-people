@@ -10,6 +10,9 @@ var (
 	ErrInvalidInput        = errors.New("payengine: invalid input")
 	ErrNegativeNet         = errors.New("payengine: net pay would be negative")
 	ErrNotEmployedInPeriod = errors.New("payengine: employee not employed during period")
+	// ErrBankOnHold is returned for a payment to an account that is not effective yet (payment-fraud control: a
+	// changed account waits for its hold to lapse). Bank files and PayoutBatch.Validate (so every provider) enforce it.
+	ErrBankOnHold = errors.New("payengine: bank account is on hold and cannot be paid yet")
 )
 
 // Line kinds.
@@ -26,6 +29,13 @@ type BankAccount struct {
 	BankName      string `json:"bank_name"`
 	AccountNumber string `json:"account_number"`
 	AccountName   string `json:"account_name"`
+	// EffectiveFrom is the first day the account may be paid (zero: no hold). It is not stored on slips.
+	EffectiveFrom time.Time `json:"-"`
+}
+
+// OnHold reports whether the account may not be paid at t yet.
+func (b BankAccount) OnHold(t time.Time) bool {
+	return !b.EffectiveFrom.IsZero() && b.EffectiveFrom.After(t)
 }
 
 // EmployeeRef identifies the employee on slips and statutory schedules.

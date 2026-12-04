@@ -25,12 +25,13 @@ type employeeInfo struct {
 	EntityCode, EntityName    string
 	Timezone                  string
 	DeptName, DeptCode        string
+	DeptAncestors             []string
 	GradeName, GradeCode      string
 	UserID                    *uuid.UUID
 }
 
 func (e employeeInfo) attrs() attrs {
-	return attrs{DeptName: e.DeptName, DeptCode: e.DeptCode, EntityName: e.EntityName, EntityCode: e.EntityCode, GradeName: e.GradeName, GradeCode: e.GradeCode, Title: e.Title}
+	return attrs{DeptName: e.DeptName, DeptCode: e.DeptCode, EntityName: e.EntityName, EntityCode: e.EntityCode, GradeName: e.GradeName, GradeCode: e.GradeCode, Title: e.Title, DeptAncestors: e.DeptAncestors}
 }
 
 func (e employeeInfo) fullName() string { return strings.TrimSpace(e.First + " " + e.Last) }
@@ -39,14 +40,17 @@ func (e employeeInfo) fullName() string { return strings.TrimSpace(e.First + " "
 func loadEmployee(ctx context.Context, db core.DBTX, tenantID, employeeID uuid.UUID) (*employeeInfo, error) {
 	var e employeeInfo
 	var uid uuid.NullUUID
+	var ancJSON []byte
 	err := db.QueryRowContext(ctx, `SELECT e.id, e.first_name, e.last_name, e.work_email, e.job_title, e.status, e.start_date, e.entity_id,
-			en.code, en.name, en.timezone, coalesce(d.name,''), coalesce(d.code,''), coalesce(g.name,''), coalesce(g.code,''), e.user_id
+			en.code, en.name, en.timezone, coalesce(d.name,''), coalesce(d.code,''), coalesce(g.name,''), coalesce(g.code,''), e.user_id,
+			coalesce((SELECT json_agg(v) FROM (SELECT a.name AS v FROM departments a WHERE a.tenant_id=e.tenant_id AND a.id IN (SELECT department_ancestors(e.department_id)) AND a.id IS DISTINCT FROM e.department_id
+				UNION ALL SELECT a.code FROM departments a WHERE a.tenant_id=e.tenant_id AND a.id IN (SELECT department_ancestors(e.department_id)) AND a.id IS DISTINCT FROM e.department_id) q), '[]'::json)
 		FROM employees e JOIN entities en ON en.tenant_id=e.tenant_id AND en.id=e.entity_id
 		LEFT JOIN departments d ON d.tenant_id=e.tenant_id AND d.id=e.department_id
 		LEFT JOIN grades g ON g.tenant_id=e.tenant_id AND g.id=e.grade_id
 		WHERE e.tenant_id=$1 AND e.id=$2`, tenantID, employeeID).
 		Scan(&e.ID, &e.First, &e.Last, &e.Email, &e.Title, &e.Status, &e.StartDate, &e.EntityID, &e.EntityCode, &e.EntityName, &e.Timezone,
-			&e.DeptName, &e.DeptCode, &e.GradeName, &e.GradeCode, &uid)
+			&e.DeptName, &e.DeptCode, &e.GradeName, &e.GradeCode, &uid, &ancJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -56,6 +60,7 @@ func loadEmployee(ctx context.Context, db core.DBTX, tenantID, employeeID uuid.U
 	if uid.Valid {
 		e.UserID = &uid.UUID
 	}
+	_ = json.Unmarshal(ancJSON, &e.DeptAncestors)
 	if _, lerr := time.LoadLocation(e.Timezone); lerr != nil || e.Timezone == "" {
 		e.Timezone = "UTC"
 	}

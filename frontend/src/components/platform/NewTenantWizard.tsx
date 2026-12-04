@@ -5,13 +5,15 @@ import { useMemo, useState } from 'react';
 import { Breadcrumb } from '@/components/ui/Breadcrumb';
 import { Button } from '@/components/ui/Button';
 import { Card, PageHeader, Panel } from '@/components/ui/Card';
+import { CountrySelect, CurrencySelect } from '@/components/selects';
 import { Checkbox, Field, Input, Select } from '@/components/ui/Form';
+import { useCountries } from '@/features/refs/hooks';
 import { useToast } from '@/components/ui/Toast';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { slugify } from '@/lib/format';
 import { usePlans } from '@/lib/platform/queries';
-import { COUNTRIES, PLATFORM_MODULES, limitsToApi, oneOf, platformTenantSchema } from '@/lib/schemas';
+import { PLATFORM_MODULES, limitsToApi, oneOf, platformTenantSchema } from '@/lib/schemas';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -29,6 +31,7 @@ export function NewTenantWizard() {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
+  const countries = useCountries();
   const [country, setCountry] = useState('NG');
   const [currency, setCurrency] = useState('NGN');
   const [plan, setPlan] = useState('');
@@ -155,27 +158,26 @@ export function NewTenantWizard() {
               />
             </Field>
             <Field name="country" label="Country">
-              <Select
+              <CountrySelect
+                name="country"
+                data-testid="field-country"
                 value={country}
-                onChange={(e) => {
-                  setCountry(e.target.value);
-                  const c = COUNTRIES.find((x) => x.code === e.target.value);
+                required
+                onChange={(code) => {
+                  setCountry(code);
+                  const c = countries?.find((x) => x.code === code);
                   if (c) setCurrency(c.currency);
                 }}
-              >
-                {COUNTRIES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
+              />
             </Field>
             <Field name="default_currency" label="Default currency">
-              <Select value={currency} onChange={(e) => setCurrency(e.target.value)}>
-                {[...new Set(COUNTRIES.map((c) => c.currency))].map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </Select>
+              <CurrencySelect
+                name="default_currency"
+                data-testid="field-default_currency"
+                value={currency}
+                required
+                onChange={setCurrency}
+              />
             </Field>
           </div>
         </Panel>

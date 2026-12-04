@@ -1,5 +1,6 @@
 'use client';
 
+import { EntitySelect } from '@/components/selects';
 import { useMemo, useState } from 'react';
 import {
   Button,
@@ -19,7 +20,6 @@ import {
 import { useDebounced } from '@/components/ui/FilterBar';
 import { errorMessage } from '@/lib/errors';
 import { formatDateTime } from '@/lib/format';
-import { useEntities } from '@/features/ops/lookups';
 import { QueryBoundary } from '@/components/admin/ops/QueryBoundary';
 import { DataGrid, type GridColumn } from '@/components/admin/ops/DataGrid';
 import { ConfirmDialog } from '@/components/admin/ops/forms';
@@ -112,7 +112,6 @@ function Detail({ row }: { row: AuditRow }) {
 
 export function AuditLogView() {
   const toast = useToast();
-  const ents = useEntities();
   const [actor, setActor] = useState('');
   const [action, setAction] = useState('');
   const [object, setObject] = useState('');
@@ -234,20 +233,14 @@ export function AuditLogView() {
             value={object}
             onChange={(e) => setObject(e.target.value)}
           />
-          <Select
-            data-testid="filter-entity"
+          <EntitySelect
             aria-label="Entity"
-            className="w-48"
+            data-testid="filter-entity"
+            className="w-full sm:w-48"
+            emptyLabel="All entities"
             value={entity}
-            onChange={(e) => setEntity(e.target.value)}
-          >
-            <option value="">All entities</option>
-            {(ents.data ?? []).map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.name}
-              </option>
-            ))}
-          </Select>
+            onChange={setEntity}
+          />
           <Select
             data-testid="filter-period"
             aria-label="Period"

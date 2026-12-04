@@ -1,5 +1,6 @@
 'use client';
 
+import { EntitySelect } from '@/components/selects';
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Chip } from '@/components/ui/Chip';
@@ -18,7 +19,6 @@ import {
   useRequestInfo,
 } from '@/features/admin-expenses/hooks';
 import { expenseStatus, flagLabel, type AdminExpense } from '@/features/admin-expenses/schemas';
-import { useEntities } from '@/features/admin-payroll/hooks';
 import { splitApiError } from '@/features/workflow/util';
 import { useDebouncedValue } from '@/features/workflow/hooks';
 import { ConfirmDialog, FormDialog, FormField } from '@/components/admin/workflow/dialogs';
@@ -45,7 +45,6 @@ export function QueuePanel() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const list = useAdminExpenses({ status, flag, entity, q: dq });
-  const entities = useEntities();
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
   const approve = useApproveExpense();
   const reject = useRejectExpense();
@@ -162,20 +161,14 @@ export function QueuePanel() {
             </option>
           ))}
         </Select>
-        <Select
+        <EntitySelect
           aria-label="Entity"
           data-testid="filter-entity"
-          className="w-52"
+          className="w-full sm:w-52"
+          emptyLabel="All entities"
           value={entity}
-          onChange={(e) => setEntity(e.target.value)}
-        >
-          <option value="">All entities</option>
-          {(entities.data?.data ?? []).map((en) => (
-            <option key={en.id} value={en.id}>
-              {en.name}
-            </option>
-          ))}
-        </Select>
+          onChange={setEntity}
+        />
       </FilterBar>
 
       <QueryState
@@ -222,7 +215,7 @@ export function QueuePanel() {
                     ) : null}
                     <Td>
                       <p className="font-bold">{r.employee_name}</p>
-                      {r.department ? <p className="text-xs text-muted">{r.department}</p> : null}
+                      {r.department_path || r.department ? <p className="text-xs text-muted">{r.department_path || r.department}</p> : null}
                     </Td>
                     <Td>
                       <p className="font-semibold">{r.merchant || r.description || '-'}</p>

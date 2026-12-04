@@ -1,14 +1,12 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Chip, PageHeader, useToast } from '@/components/ui';
 import { Can } from '@/lib/auth/context';
 import { cn } from '@/lib/cn';
 import { QueryBoundary } from '@/components/admin/ops/QueryBoundary';
 import { DataGrid, type GridColumn } from '@/components/admin/ops/DataGrid';
-import { CheckField, FormModal, TextField, apiErrors, type Errors } from '@/components/admin/ops/forms';
-import { LookupDatalist } from '@/components/admin/ops/pickers';
-import { useDepartments, useEntities } from '@/features/ops/lookups';
+import { CheckField, FormModal, PickField, TextField, apiErrors, type Errors } from '@/components/admin/ops/forms';
 import {
   PROVIDERS,
   isBaseline,
@@ -32,10 +30,6 @@ function NewPackDialog({
 }) {
   const { create } = usePackMutations();
   const toast = useToast();
-  const dept = useDepartments();
-  const ent = useEntities();
-  const dl = useId();
-  const el = useId();
   const [v, setV] = useState({ name: '', department: '', entity: '' });
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState('');
@@ -90,26 +84,8 @@ function NewPackDialog({
         onChange={(name) => setV({ ...v, name })}
         error={errors.name}
       />
-      <TextField
-        name="department"
-        label="Applies to department"
-        list={dl}
-        autoComplete="off"
-        value={v.department}
-        onChange={(department) => setV({ ...v, department })}
-        error={errors.department}
-      />
-      <LookupDatalist id={dl} items={dept.data} />
-      <TextField
-        name="entity"
-        label="Limit to entity (optional)"
-        list={el}
-        autoComplete="off"
-        value={v.entity}
-        onChange={(entity) => setV({ ...v, entity })}
-        error={errors.entity}
-      />
-      <LookupDatalist id={el} items={ent.data} />
+      <PickField kind="department" valueKey="code" name="department" label="Applies to department" emptyLabel="Any department" value={v.department} onChange={(department) => setV({ ...v, department })} error={errors.department} />
+      <PickField kind="entity" valueKey="name" name="entity" label="Limit to entity (optional)" emptyLabel="Any entity" value={v.entity} onChange={(entity) => setV({ ...v, entity })} error={errors.entity} />
     </FormModal>
   );
 }
@@ -117,10 +93,6 @@ function NewPackDialog({
 function Editor({ pack }: { pack: Pack }) {
   const { update } = usePackMutations();
   const toast = useToast();
-  const dept = useDepartments();
-  const ent = useEntities();
-  const dl = useId();
-  const el = useId();
   const init = (): PackInput => ({
     name: pack.name,
     department: pack.department ?? '',
@@ -182,31 +154,10 @@ function Editor({ pack }: { pack: Pack }) {
       />
       <fieldset className="grid gap-3 sm:grid-cols-3">
         <legend className="mb-1 text-[13px] font-bold">Applied when</legend>
-        <TextField
-          name="rule_department"
-          label="Department is"
-          list={dl}
-          autoComplete="off"
-          value={v.department}
-          onChange={(department) => setV({ ...v, department })}
-        />
-        <TextField
-          name="rule_entity"
-          label="Entity is"
-          list={el}
-          autoComplete="off"
-          value={v.entity}
-          onChange={(entity) => setV({ ...v, entity })}
-        />
-        <TextField
-          name="rule_grade"
-          label="Grade is"
-          value={v.grade}
-          onChange={(grade) => setV({ ...v, grade })}
-        />
+        <PickField kind="department" valueKey="code" name="rule_department" label="Department is" emptyLabel="Any" value={v.department} onChange={(department) => setV({ ...v, department })} />
+        <PickField kind="entity" valueKey="name" name="rule_entity" label="Entity is" emptyLabel="Any" value={v.entity} onChange={(entity) => setV({ ...v, entity })} />
+        <PickField kind="grade" valueKey="name" name="rule_grade" label="Grade is" emptyLabel="Any" value={v.grade} onChange={(grade) => setV({ ...v, grade })} />
       </fieldset>
-      <LookupDatalist id={dl} items={dept.data} />
-      <LookupDatalist id={el} items={ent.data} />
       <CheckField
         name="auto_assign"
         label="Auto-assigned"

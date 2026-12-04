@@ -6,7 +6,8 @@ import { Panel } from '@/components/ui/Card';
 import { Input, Select } from '@/components/ui/Form';
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table';
 import { useConfigList, useSaveConfig } from '@/features/admin-payroll/hooks';
-import { CURRENCY_OPTIONS, splitApiError, toMinor } from '@/features/workflow/util';
+import { CurrencySelect } from '@/components/selects';
+import { splitApiError, toMinor } from '@/features/workflow/util';
 import { useDefaultCurrency } from '@/features/workflow/hooks';
 import { useSession } from '@/lib/auth/context';
 import { EmployeePicker } from '@/components/admin/workflow/EmployeePicker';
@@ -181,17 +182,13 @@ export function ConfigPanel({ spec, canWrite }: { spec: ConfigSpec; canWrite: bo
         ))}
         {hasMoney ? (
           <FormField name="currency" label="Currency" error={errors.currency}>
-            <Select
+            <CurrencySelect
+              name="currency"
               data-testid="field-currency"
               value={v.currency ?? ''}
-              onChange={(e) => set('currency', e.target.value)}
-            >
-              {[...new Set([defaultCurrency, ...CURRENCY_OPTIONS])].map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </Select>
+              required
+              onChange={(c) => set('currency', c)}
+            />
           </FormField>
         ) : null}
       </FormDialog>

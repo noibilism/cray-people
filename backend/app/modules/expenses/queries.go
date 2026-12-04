@@ -48,13 +48,14 @@ func (s surface) cond(q *qb) string {
 
 const claimCols = `c.id, c.claim_number, c.employee_id, e.first_name || ' ' || e.last_name, coalesce(d.name,''), c.entity_id, en.name,
 	cat.code, cat.name, c.merchant, c.description, c.amount_minor, c.currency, c.expense_date, c.status, array_to_string(c.flags, ','),
-	c.policy_message, c.receipts_count, c.submitted_at, c.paid_at, c.created_at, c.info_message, c.reject_reason, coalesce(c.payout_ref,'')`
+	c.policy_message, c.receipts_count, c.submitted_at, c.paid_at, c.created_at, c.info_message, c.reject_reason, coalesce(c.payout_ref,''), coalesce(dp.path,'')`
 
 const claimFrom = ` FROM expense_claims c
 	JOIN employees e ON e.tenant_id=c.tenant_id AND e.id=c.employee_id
 	JOIN entities en ON en.tenant_id=c.tenant_id AND en.id=c.entity_id
 	JOIN expense_categories cat ON cat.tenant_id=c.tenant_id AND cat.id=c.category_id
-	LEFT JOIN departments d ON d.tenant_id=c.tenant_id AND d.id=e.department_id`
+	LEFT JOIN departments d ON d.tenant_id=c.tenant_id AND d.id=e.department_id
+	LEFT JOIN department_paths dp ON dp.tenant_id=c.tenant_id AND dp.id=e.department_id`
 
 func scanClaim(row interface{ Scan(...any) error }) (claimOut, error) {
 	var c claimOut
@@ -63,7 +64,7 @@ func scanClaim(row interface{ Scan(...any) error }) (claimOut, error) {
 	var submitted, paid sql.NullTime
 	err := row.Scan(&c.ID, &c.ClaimNumber, &c.EmployeeID, &c.EmployeeName, &c.Department, &c.EntityID, &c.EntityName,
 		&c.Category, &c.CategoryName, &c.Merchant, &c.Description, &c.AmountMinor, &c.Currency, &date, &c.Status, &flags,
-		&c.PolicyMessage, &c.ReceiptsCount, &submitted, &paid, &c.CreatedAt, &c.InfoMessage, &c.RejectReason, &c.PayoutRef)
+		&c.PolicyMessage, &c.ReceiptsCount, &submitted, &paid, &c.CreatedAt, &c.InfoMessage, &c.RejectReason, &c.PayoutRef, &c.DepartmentPath)
 	if err != nil {
 		return c, err
 	}
@@ -82,16 +83,20 @@ func scanClaim(row interface{ Scan(...any) error }) (claimOut, error) {
 
 // listFilter is the set of optional list filters (all values bound as parameters).
 type listFilter struct {
-	Statuses   []string
-	EntityID   *uuid.UUID
-	Category   string
-	EmployeeID *uuid.UUID
-	Flag       string
-	Q          string
-	Currency   string
-	From, To   string
-	MinMinor   *int64
-	MaxMinor   *int64
+	Statuses []string
+	EntityID *uuid.UUID
+	// DepartmentID filters on the department the claim was filed under; ExactDept (include_descendants=false) turns off
+	// the default roll-up to sub departments.
+	DepartmentID *uuid.UUID
+	ExactDept    bool
+	Category     string
+	EmployeeID   *uuid.UUID
+	Flag         string
+	Q            string
+	Currency     string
+	From, To     string
+	MinMinor     *int64
+	MaxMinor     *int64
 }
 
 func escapeLike(s string) string {
@@ -105,6 +110,9 @@ func (f listFilter) apply(q *qb, sb *strings.Builder) {
 	}
 	if f.EntityID != nil {
 		sb.WriteString(" AND c.entity_id = " + q.add(*f.EntityID))
+	}
+	if f.DepartmentID != nil {
+		sb.WriteString(" AND " + core.DeptFilterSQL("c.department_id", q.add(*f.DepartmentID), !f.ExactDept))
 	}
 	if f.Category != "" {
 		sb.WriteString(" AND cat.code = " + q.add(f.Category))
@@ -167,6 +175,19 @@ func parseFilter(ctx contractshttp.Context, defaultStatuses []string, allowDraft
 		} else {
 			f.EntityID = &id
 		}
+	}
+	if s := r.Query("department"); s != "" {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			bad["department"] = "must be an id"
+		} else {
+			f.DepartmentID = &id
+		}
+	}
+	if incl, err := core.IncludeDescendants(ctx); err != nil {
+		bad["include_descendants"] = "must be true or false"
+	} else {
+		f.ExactDept = !incl
 	}
 	if s := r.Query("employee_id"); s != "" {
 		id, err := uuid.Parse(s)
