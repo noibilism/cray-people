@@ -317,7 +317,10 @@ func (s *slack) FindAccount(ctx context.Context, email string) (string, bool, er
 	var out struct {
 		OK   bool `json:"ok"`
 		User struct {
-			ID string `json:"id"`
+			ID      string `json:"id"`
+			Profile struct {
+				Email string `json:"email"`
+			} `json:"profile"`
 		} `json:"user"`
 		Error string `json:"error"`
 	}
@@ -336,7 +339,8 @@ func (s *slack) FindAccount(ctx context.Context, email string) (string, bool, er
 		}
 		return "", false, &Error{Kind: k, Provider: "slack", Op: "find", HTTPStatus: resp.status, Msg: s.c.snippet([]byte(out.Error))}
 	}
-	if out.User.ID == "" {
+	// the answer must be about the address we asked for (profile.email), never just "a user"
+	if out.User.ID == "" || !strings.EqualFold(out.User.Profile.Email, email) {
 		return "", false, nil
 	}
 	return out.User.ID, true, nil

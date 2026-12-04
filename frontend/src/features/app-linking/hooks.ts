@@ -42,6 +42,8 @@ export interface LinkExistingInput {
   providers?: string[];
   employee_ids?: string[];
   dry_run: boolean;
+  /** Cursor from a run that ran out of time (`nextAfter`). */
+  after?: string;
 }
 
 export function useLinkExisting() {
@@ -84,15 +86,27 @@ export function useAccountMutations(personId?: string) {
   };
   return {
     disable: useMutation({
-      mutationFn: ({ personId: pid, provider }: { personId: string; provider: string }) =>
-        api.post(`/admin/people/${encodeURIComponent(pid)}/accounts/${encodeURIComponent(provider)}/disable`, {}, {
-          idempotencyKey: newKey(),
-        }),
+      mutationFn: ({
+        personId: pid,
+        provider,
+        reason,
+      }: {
+        personId: string;
+        provider: string;
+        /** Required by the server for someone who is not leaving. */
+        reason?: string;
+      }) =>
+        api.post(
+          `/admin/people/${encodeURIComponent(pid)}/accounts/${encodeURIComponent(provider)}/disable`,
+          reason ? { confirm: true, reason } : { confirm: true },
+          { idempotencyKey: newKey() },
+        ),
       onSuccess: done,
     }),
     decide: useMutation({
-      mutationFn: ({ id, decision }: { id: string; decision: 'confirm' | 'reject' }) =>
-        api.post(`/admin/integrations/accounts/${encodeURIComponent(id)}/${decision}`, {}, {
+      // Confirming sends back the username that was shown, so the server can tell it did not change meanwhile.
+      mutationFn: ({ id, decision, handle }: { id: string; decision: 'confirm' | 'reject'; handle?: string }) =>
+        api.post(`/admin/integrations/accounts/${encodeURIComponent(id)}/${decision}`, decision === 'confirm' ? { handle } : {}, {
           idempotencyKey: newKey(),
         }),
       onSuccess: done,

@@ -1,15 +1,25 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Button, Chip, EmptyState, ErrorState, Panel, Skeleton, useToast } from '@/components/ui';
-import { Can } from '@/lib/auth/context';
+import {
+  Button,
+  Chip,
+  EmptyState,
+  ErrorState,
+  Field,
+  Input,
+  Panel,
+  Skeleton,
+  useToast,
+} from '@/components/ui';
+import { useSession } from '@/lib/auth/context';
 import { errorMessage, isApiError } from '@/lib/errors';
 import { formatRelative } from '@/lib/format';
 import { useAccountMutations, usePersonAccounts } from '@/features/app-linking/hooks';
 import { STATE_CHIP, type PersonAccount } from '@/features/app-linking/schemas';
 import { ConfirmDialog } from './form';
 
-const MANAGE = ['people:write', 'integrations:manage'] as const;
+const MIN_REASON = 5;
 
 /**
  * Work app accounts for one person. `prominent` (offboarding or terminated people) puts the
@@ -30,7 +40,12 @@ export function PersonAccountsPanel({
   const { disable, decide } = useAccountMutations(personId);
   const toast = useToast();
   const [target, setTarget] = useState<PersonAccount | null>(null);
+  const [reviewing, setReviewing] = useState<PersonAccount | null>(null);
+  const [reason, setReason] = useState('');
   const [error, setError] = useState('');
+  // The server needs integrations:manage AND people:read on the person (a plain IT admin cannot disable here).
+  const { can } = useSession();
+  const canManage = can('integrations:manage') && can('people:read');
 
   const rows = q.data ?? [];
   const live = rows.filter((a) => a.state === 'active').length;
@@ -80,7 +95,12 @@ export function PersonAccountsPanel({
             {rows.map((a) => {
               const chip = STATE_CHIP[a.state];
               return (
-                <li key={a.id} data-testid="row-account" data-provider={a.provider} className="flex flex-wrap items-center gap-3 py-3 text-sm">
+                <li
+                  key={a.id}
+                  data-testid="row-account"
+                  data-provider={a.provider}
+                  className="flex flex-wrap items-center gap-3 py-3 text-sm"
+                >
                   <div className="min-w-0 flex-1">
                     <p className="font-bold">{a.name}</p>
                     <p className="text-xs text-muted">
@@ -89,63 +109,65 @@ export function PersonAccountsPanel({
                     </p>
                   </div>
                   <span data-testid="status-account">
-                    {isQueued(a) ? <Chip kind="warn">Disabling</Chip> : <Chip kind={chip.kind}>{chip.label}</Chip>}
+                    {isQueued(a) ? (
+                      <Chip kind="warn">Disabling</Chip>
+                    ) : (
+                      <Chip kind={chip.kind}>{chip.label}</Chip>
+                    )}
                   </span>
-                  <Can anyOf={MANAGE}>
-                    {a.state === 'pending' ? (
-                      <>
+                  {canManage ? (
+                    <>
+                      {a.state === 'pending' ? (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-testid="btn-reject-account"
+                            aria-label={`Reject ${a.name} username`}
+                            disabled={decide.isPending}
+                            onClick={() =>
+                              decide.mutate(
+                                { id: a.id, decision: 'reject' },
+                                {
+                                  onSuccess: () => toast.success(`${a.name} username rejected`),
+                                  onError: (e) => toast.error('Could not reject', errorMessage(e)),
+                                },
+                              )
+                            }
+                          >
+                            Reject
+                          </Button>
+                          <Button
+                            size="sm"
+                            data-testid="btn-confirm-account"
+                            aria-label={`Confirm ${a.name} username`}
+                            disabled={decide.isPending}
+                            onClick={() => {
+                              setError('');
+                              setReviewing(a);
+                            }}
+                          >
+                            Review and confirm
+                          </Button>
+                        </>
+                      ) : null}
+                      {a.state === 'active' && a.canDisable && !isQueued(a) ? (
                         <Button
                           size="sm"
-                          variant="outline"
-                          data-testid="btn-reject-account"
-                          aria-label={`Reject ${a.name} username`}
-                          disabled={decide.isPending}
-                          onClick={() =>
-                            decide.mutate(
-                              { id: a.id, decision: 'reject' },
-                              {
-                                onSuccess: () => toast.success(`${a.name} username rejected`),
-                                onError: (e) => toast.error('Could not reject', errorMessage(e)),
-                              },
-                            )
-                          }
+                          variant="danger"
+                          data-testid="btn-disable-account"
+                          aria-label={`Disable ${a.name} account`}
+                          onClick={() => {
+                            setError('');
+                            setReason('');
+                            setTarget(a);
+                          }}
                         >
-                          Reject
+                          Disable now
                         </Button>
-                        <Button
-                          size="sm"
-                          data-testid="btn-confirm-account"
-                          aria-label={`Confirm ${a.name} username`}
-                          disabled={decide.isPending}
-                          onClick={() =>
-                            decide.mutate(
-                              { id: a.id, decision: 'confirm' },
-                              {
-                                onSuccess: () => toast.success(`${a.name} username confirmed`),
-                                onError: (e) => toast.error('Could not confirm', errorMessage(e)),
-                              },
-                            )
-                          }
-                        >
-                          Confirm
-                        </Button>
-                      </>
-                    ) : null}
-                    {a.state === 'active' && a.canDisable && !isQueued(a) ? (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        data-testid="btn-disable-account"
-                        aria-label={`Disable ${a.name} account`}
-                        onClick={() => {
-                          setError('');
-                          setTarget(a);
-                        }}
-                      >
-                        Disable now
-                      </Button>
-                    ) : null}
-                  </Can>
+                      ) : null}
+                    </>
+                  ) : null}
                 </li>
               );
             })}
@@ -161,8 +183,13 @@ export function PersonAccountsPanel({
         loading={disable.isPending}
         onConfirm={() => {
           if (!target) return;
+          const why = reason.trim();
+          if (!prominent && why.length < MIN_REASON) {
+            setError(`Give a reason of at least ${MIN_REASON} characters. It is written to the audit log.`);
+            return;
+          }
           disable.mutate(
-            { personId, provider: target.provider },
+            { personId, provider: target.provider, ...(why ? { reason: why } : {}) },
             {
               onSuccess: () => {
                 toast.success(`Disable queued for ${target.name}`, 'It takes effect within about a minute.');
@@ -183,6 +210,64 @@ export function PersonAccountsPanel({
           it. Disabling does not delete the account. If the app has no API, a manual task is created for IT.
           The action is written to the activity log.
         </p>
+        <Field
+          label={prominent ? 'Reason (optional)' : 'Reason'}
+          hint={prominent ? undefined : 'This person is not leaving. The reason is written to the audit log.'}
+          required={!prominent}
+        >
+          <Input
+            data-testid="field-reason"
+            value={reason}
+            maxLength={300}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </Field>
+        {error ? (
+          <p role="alert" className="rounded-ctl bg-bad-bg px-3 py-2 text-sm font-semibold text-bad">
+            {error}
+          </p>
+        ) : null}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={reviewing !== null}
+        onClose={() => setReviewing(null)}
+        title={`Confirm ${reviewing?.name ?? 'app'} username?`}
+        confirmLabel="Confirm username"
+        loading={decide.isPending}
+        onConfirm={() => {
+          if (!reviewing) return;
+          decide.mutate(
+            { id: reviewing.id, decision: 'confirm', handle: reviewing.handle ?? '' },
+            {
+              onSuccess: () => {
+                toast.success(`${reviewing.name} username confirmed`);
+                setReviewing(null);
+              },
+              onError: (e) => setError(errorMessage(e)),
+            },
+          );
+        }}
+      >
+        <p className="text-sm text-muted">
+          {personName} entered this username. Check that it belongs to them before you confirm: once
+          confirmed, their access in {reviewing?.name} is managed and switched off when they leave.
+        </p>
+        <p data-testid="review-handle" className="break-all rounded-ctl bg-soft px-3 py-2 text-sm font-bold">
+          {reviewing?.handle ?? reviewing?.externalId ?? ''}
+        </p>
+        {reviewing?.profileUrl ? (
+          <p className="text-sm">
+            <a
+              data-testid="link-profile"
+              href={reviewing.profileUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-brand font-semibold underline"
+            >
+              Open the profile ({reviewing.profileUrl})
+            </a>
+          </p>
+        ) : null}
         {error ? (
           <p role="alert" className="rounded-ctl bg-bad-bg px-3 py-2 text-sm font-semibold text-bad">
             {error}

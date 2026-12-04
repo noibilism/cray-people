@@ -259,16 +259,19 @@ func emitDone(ctx context.Context, db core.DBTX, tenantID uuid.UUID, a actionRow
 // applyAccount keeps integration_accounts (the access a person currently holds) in step with a successful action.
 func applyAccount(ctx context.Context, db core.DBTX, tenantID uuid.UUID, a actionRow, res providers.Result, now time.Time) error {
 	var raw []byte
-	var state, ext string
-	err := db.QueryRowContext(ctx, `SELECT items, state, external_id FROM integration_accounts WHERE tenant_id=$1 AND employee_id=$2 AND provider=$3 FOR UPDATE`, tenantID, *a.EmployeeID, a.Provider).Scan(&raw, &state, &ext)
+	var state, ext, source, handle string
+	var verified bool
+	err := db.QueryRowContext(ctx, `SELECT items, state, external_id, link_source, handle, verified FROM integration_accounts WHERE tenant_id=$1 AND employee_id=$2 AND provider=$3 FOR UPDATE`, tenantID, *a.EmployeeID, a.Provider).
+		Scan(&raw, &state, &ext, &source, &handle, &verified)
 	exists := true
 	if errors.Is(err, sql.ErrNoRows) {
-		exists, state, ext = false, "pending", ""
+		exists, state, ext, source, handle, verified = false, "pending", "", "provisioned", "", true
 	} else if err != nil {
 		return err
 	}
 	var items []providers.AccessItem
 	_ = json.Unmarshal(raw, &items)
+	wasDeleted := exists && state == "deleted"
 	if res.ExternalID != "" && a.Kind != string(providers.ActionAddGroup) && a.Kind != string(providers.ActionRemoveGroup) {
 		ext = res.ExternalID
 	}
@@ -277,8 +280,10 @@ func applyAccount(ctx context.Context, db core.DBTX, tenantID uuid.UUID, a actio
 		if state == "deleted" || !exists {
 			state = "pending"
 		}
+		source, handle, verified = ownedBySystem(source, handle, verified, wasDeleted)
 	case providers.ActionActivate:
 		state = "active"
+		source, handle, verified = ownedBySystem(source, handle, verified, false)
 	case providers.ActionSuspend:
 		state = "suspended"
 	case providers.ActionDelete:
@@ -312,11 +317,23 @@ func applyAccount(ctx context.Context, db core.DBTX, tenantID uuid.UUID, a actio
 		items = []providers.AccessItem{}
 	}
 	ij, _ := json.Marshal(items)
-	_, err = db.ExecContext(ctx, `INSERT INTO integration_accounts (tenant_id, employee_id, provider, external_id, state, items, last_action_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$7)
-		ON CONFLICT (tenant_id, employee_id, provider) DO UPDATE SET external_id=EXCLUDED.external_id, state=EXCLUDED.state, items=EXCLUDED.items, last_action_at=EXCLUDED.last_action_at, updated_at=EXCLUDED.updated_at`,
-		tenantID, *a.EmployeeID, a.Provider, ext, state, ij, now)
+	_, err = db.ExecContext(ctx, `INSERT INTO integration_accounts (tenant_id, employee_id, provider, external_id, state, items, last_action_at, updated_at, link_source, handle, verified)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10)
+		ON CONFLICT (tenant_id, employee_id, provider) DO UPDATE SET external_id=EXCLUDED.external_id, state=EXCLUDED.state, items=EXCLUDED.items, last_action_at=EXCLUDED.last_action_at, updated_at=EXCLUDED.updated_at,
+			link_source=EXCLUDED.link_source, handle=EXCLUDED.handle, verified=EXCLUDED.verified`,
+		tenantID, *a.EmployeeID, a.Provider, ext, state, ij, now, source, handle, verified)
 	return err
+}
+
+// ownedBySystem decides the link metadata when the provisioner itself creates or activates access. A row that was only a
+// self reported, unconfirmed handle (or a deleted account that is created anew) now stands for access the platform
+// provisioned: it becomes verified and 'provisioned' so the leaver plan covers it, and the stale handle is dropped. A
+// confirmed link (linked_email or linked_handle) keeps its source: it is the same account the people already had.
+func ownedBySystem(source, handle string, verified, fresh bool) (string, string, bool) {
+	if fresh || !verified {
+		return "provisioned", "", true
+	}
+	return source, handle, verified
 }
 
 // RunDue executes the due actions of one tenant (claim, call the adapter outside any transaction,

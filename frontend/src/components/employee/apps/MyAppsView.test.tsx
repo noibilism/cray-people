@@ -34,7 +34,9 @@ describe('MyAppsView', () => {
     renderView(<MyAppsView />);
     await screen.findAllByTestId('row-apps');
     await user.click(within(row('slack')).getByTestId('btn-link'));
-    await waitFor(() => expect(within(row('slack')).getByTestId('status-app')).toHaveTextContent('Connected'));
+    await waitFor(() =>
+      expect(within(row('slack')).getByTestId('status-app')).toHaveTextContent('Connected'),
+    );
     expect(await screen.findByText('Slack linked')).toBeInTheDocument();
     expect(within(row('slack')).getByTestId('app-account')).toHaveTextContent('amara@cray.test');
     expect(screen.getByTestId('apps-progress')).toHaveTextContent('3 of 4 connected');
@@ -95,5 +97,30 @@ describe('MyAppsView', () => {
     );
     renderView(<MyAppsView />);
     expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+
+  it('shows the server text when a username is already taken by someone else', async () => {
+    server.use(
+      http.post('*/api/v1/me/apps/github/link', () =>
+        HttpResponse.json(
+          {
+            error: {
+              code: 'handle_in_use',
+              message:
+                'That username is already linked to another person. Check it, or ask HR to look into it',
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderView(<MyAppsView />);
+    await screen.findAllByTestId('row-apps');
+    await user.click(within(row('github')).getByTestId('btn-link'));
+    const dlg = await screen.findByTestId('dialog-link-handle');
+    await user.type(within(dlg).getByTestId('field-handle'), 'taken-name');
+    await user.click(within(dlg).getByRole('button', { name: /send for confirmation/i }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('already linked to another person');
   });
 });

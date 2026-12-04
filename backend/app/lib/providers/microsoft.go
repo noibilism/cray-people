@@ -85,8 +85,10 @@ func (m *microsoft) Test(ctx context.Context) error {
 }
 
 type msUser struct {
-	ID             string `json:"id"`
-	AccountEnabled bool   `json:"accountEnabled"`
+	ID                string `json:"id"`
+	AccountEnabled    bool   `json:"accountEnabled"`
+	UserPrincipalName string `json:"userPrincipalName"`
+	Mail              string `json:"mail"`
 }
 
 func (m *microsoft) key(u UserSpec) string {
@@ -98,7 +100,7 @@ func (m *microsoft) key(u UserSpec) string {
 
 func (m *microsoft) get(ctx context.Context, op string, u UserSpec) (*msUser, error) {
 	var out msUser
-	_, err := m.c.call(ctx, op, "GET", m.api+"/users/"+esc(m.key(u))+"?$select=id,accountEnabled", nil, &out)
+	_, err := m.c.call(ctx, op, "GET", m.api+"/users/"+esc(m.key(u))+"?$select=id,accountEnabled,userPrincipalName,mail", nil, &out)
 	return &out, err
 }
 
@@ -273,7 +275,7 @@ func (m *microsoft) FindAccount(ctx context.Context, email string) (string, bool
 		}
 		return "", false, err
 	}
-	if u == nil || u.ID == "" {
+	if u == nil || u.ID == "" || email == "" || !(strings.EqualFold(u.UserPrincipalName, email) || strings.EqualFold(u.Mail, email)) {
 		return "", false, nil
 	}
 	return u.ID, true, nil

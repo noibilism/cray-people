@@ -75,7 +75,7 @@ export const coverageSchema = z
   }));
 export type Coverage = z.infer<typeof coverageSchema>;
 
-export const LINK_RESULTS = ['linked', 'already', 'not_found', 'unsupported', 'error'] as const;
+export const LINK_RESULTS = ['linked', 'already', 'not_found', 'unsupported', 'skipped', 'error'] as const;
 export type LinkResult = (typeof LINK_RESULTS)[number];
 
 export const RESULT_CHIP: Record<LinkResult, { label: string; kind: 'good' | 'info' | 'warn' | 'neutral' | 'bad' }> = {
@@ -83,6 +83,7 @@ export const RESULT_CHIP: Record<LinkResult, { label: string; kind: 'good' | 'in
   already: { label: 'Already linked', kind: 'neutral' },
   not_found: { label: 'No account found', kind: 'warn' },
   unsupported: { label: 'Needs a username', kind: 'info' },
+  skipped: { label: 'Skipped', kind: 'neutral' },
   error: { label: 'App error, retry later', kind: 'bad' },
 };
 
@@ -95,7 +96,12 @@ const rowSchema = z.object({
   error: z.string().nullish(),
 });
 const summarySchema = z
-  .object({ truncated: z.boolean().nullish(), employees: z.number().nullish() })
+  .object({
+    truncated: z.boolean().nullish(),
+    employees: z.number().nullish(),
+    remaining: z.number().nullish(),
+    next_after: z.string().nullish(),
+  })
   .catchall(z.unknown())
   .nullish();
 
@@ -115,7 +121,15 @@ export const linkExistingSchema = z
     const summary = {} as Record<LinkResult, number>;
     for (const k of LINK_RESULTS)
       summary[k] = typeof raw[k] === 'number' ? (raw[k] as number) : rows.filter((x) => x.result === k).length;
-    return { rows, summary, truncated: r.summary?.truncated === true, employees: r.summary?.employees ?? null };
+    return {
+      rows,
+      summary,
+      truncated: r.summary?.truncated === true,
+      employees: r.summary?.employees ?? null,
+      /** Employee and app pairs not attempted because the time budget ran out: run again to continue. */
+      remaining: r.summary?.remaining ?? 0,
+      nextAfter: r.summary?.next_after ?? null,
+    };
   });
 export type LinkExisting = z.infer<typeof linkExistingSchema>;
 
@@ -136,6 +150,8 @@ export const personAccountSchema = z
     external_id: z.string().nullish(),
     last_action_at: z.string().nullish(),
     can_disable: z.boolean().nullish(),
+    handle: z.string().nullish(),
+    profile_url: z.string().nullish(),
   })
   .transform((a) => ({
     id: a.id,
@@ -145,5 +161,7 @@ export const personAccountSchema = z
     externalId: a.external_id ?? null,
     lastActionAt: a.last_action_at ?? null,
     canDisable: a.can_disable !== false,
+    handle: a.handle ?? null,
+    profileUrl: a.profile_url ?? null,
   }));
 export type PersonAccount = z.infer<typeof personAccountSchema>;

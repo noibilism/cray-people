@@ -162,7 +162,7 @@ export function PersonDetailView({ id }: { id: string }) {
         </Panel>
       ) : null}
 
-      {exiting && can('integrations:manage') ? <PersonAccountsPanel personId={p.id} personName={name} prominent /> : null}
+      {exiting && can('integrations:manage') && can('people:read') ? <PersonAccountsPanel personId={p.id} personName={name} prominent /> : null}
 
       <TabList tabs={tabs} active={tab} onChange={setTab} label="Employee record sections" />
       <TabPanel id={tab}>
@@ -177,7 +177,7 @@ export function PersonDetailView({ id }: { id: string }) {
         {tab === 'access' ? (
           <div className="flex flex-col gap-5">
             <AccessTab p={p} />
-            {exiting || !can('integrations:manage') ? null : <PersonAccountsPanel personId={p.id} personName={name} />}
+            {exiting || !can('integrations:manage') || !can('people:read') ? null : <PersonAccountsPanel personId={p.id} personName={name} />}
           </div>
         ) : null}
         {tab === 'history' ? <HistoryTab p={p} /> : null}

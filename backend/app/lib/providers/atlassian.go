@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"net/url"
+	"strings"
 )
 
 // AtlassianConfig configures Jira/Atlassian Cloud via SCIM and the org admin API.
@@ -83,10 +84,18 @@ func (a *atlassian) find(ctx context.Context, op string, u UserSpec) (string, er
 	if _, err := a.scim(ctx, op, "GET", "/Users?"+q.Encode(), nil, &l); err != nil {
 		return "", err
 	}
-	if len(l.Resources) == 0 {
+	switch len(l.Resources) {
+	case 0:
+		return "", newErr(ErrNotFound, "jira", op, "user not found")
+	case 1:
+	default: // userName is unique in a directory: several hits mean the answer cannot be trusted
+		return "", newErr(ErrConflict, "jira", op, "several users match the email")
+	}
+	r := l.Resources[0]
+	if r.ID == "" || !strings.EqualFold(r.UserName, u.Email) {
 		return "", newErr(ErrNotFound, "jira", op, "user not found")
 	}
-	return l.Resources[0].ID, nil
+	return r.ID, nil
 }
 
 func (a *atlassian) Test(ctx context.Context) error {

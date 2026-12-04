@@ -63,7 +63,8 @@ func (g *gitlab) find(ctx context.Context, op string, u UserSpec) (*glUser, erro
 		return nil, err
 	}
 	for i := range out {
-		if strings.EqualFold(out[i].Email, u.Email) || out[i].Email == "" {
+		// an empty email (hidden by the token's visibility) is never a match: it could be anybody the search term touched
+		if out[i].Email != "" && strings.EqualFold(out[i].Email, u.Email) {
 			return &out[i], nil
 		}
 	}

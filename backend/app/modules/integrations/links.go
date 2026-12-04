@@ -12,8 +12,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
+	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,9 +35,79 @@ const (
 	maxLinkEmployee = 2000
 	inviteCooldown  = 7 * 24 * time.Hour
 	lookupTimeout   = 15 * time.Second
-	linkBatchBudget = 90 * time.Second // total time one link-existing request may spend on provider calls
 	appsPagePath    = "/employee/apps"
+
+	// One link-existing request may spend at most min(linkBudgetMax, linkBudgetShare of REQUEST_TIMEOUT) on provider calls:
+	// the request transaction dies with the request, so the writes that follow the lookups need headroom.
+	linkBudgetMax   = 20 * time.Second
+	linkBudgetShare = 0.6
+
+	// Provider lookups of the employee self link run inside the request transaction (one pooled connection each), so a
+	// tenant gets a few at a time; the others wait briefly and then get a retryable 429.
+	lookupSlotsPerTenant = 4
+	lookupSlotWait       = 3 * time.Second
 )
+
+// Test hooks (set from export_test.go): zero means the production value.
+var (
+	linkBudgetOverride  atomic.Int64 // nanoseconds
+	lookupSlotsOverride atomic.Int64
+	lookupWaitOverride  atomic.Int64 // nanoseconds
+)
+
+// linkBudget is the time one link-existing request may spend on provider lookups.
+func linkBudget() time.Duration {
+	if o := linkBudgetOverride.Load(); o > 0 {
+		return time.Duration(o)
+	}
+	rt := 30 * time.Second
+	if cfg := core.AppConfig(); cfg != nil && cfg.RequestTimeout > 0 {
+		rt = cfg.RequestTimeout
+	}
+	b := time.Duration(float64(rt) * linkBudgetShare)
+	if b > linkBudgetMax {
+		b = linkBudgetMax
+	}
+	return b
+}
+
+var lookupSlots = struct {
+	mu  sync.Mutex
+	cap int
+	m   map[uuid.UUID]chan struct{}
+}{m: map[uuid.UUID]chan struct{}{}}
+
+// acquireLookupSlot reserves one of the tenant's provider lookup slots; release must be called exactly once.
+func acquireLookupSlot(ctx context.Context, tenantID uuid.UUID) (func(), error) {
+	n := lookupSlotsPerTenant
+	if o := int(lookupSlotsOverride.Load()); o > 0 {
+		n = o
+	}
+	lookupSlots.mu.Lock()
+	if lookupSlots.cap != n {
+		lookupSlots.cap, lookupSlots.m = n, map[uuid.UUID]chan struct{}{}
+	}
+	ch := lookupSlots.m[tenantID]
+	if ch == nil {
+		ch = make(chan struct{}, n)
+		lookupSlots.m[tenantID] = ch
+	}
+	lookupSlots.mu.Unlock()
+	wait := lookupSlotWait
+	if o := lookupWaitOverride.Load(); o > 0 {
+		wait = time.Duration(o)
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	case <-t.C:
+		return nil, core.ErrRateLimited(max(1, int(wait/time.Second)))
+	case <-ctx.Done():
+		return nil, core.ErrRateLimited(1)
+	}
+}
 
 // emailLinkProviders can be matched by work email; every other provider is a handle provider.
 var emailLinkProviders = map[string]bool{"google_workspace": true, "slack": true, "jira": true, "microsoft_365": true}
@@ -128,7 +202,8 @@ func errAppNotConnected(name string) *core.AppError {
 }
 
 // findAccount asks the connected directory for the account that owns email (read only, bounded, SSRF safe client).
-func findAccount(ctx context.Context, tenantID uuid.UUID, c *connector, email string) (string, bool, error) {
+// limit (when positive) caps the call below lookupTimeout so a batch never runs past its budget.
+func findAccount(ctx context.Context, tenantID uuid.UUID, c *connector, email string, limit time.Duration) (string, bool, error) {
 	p, err := providerFor(tenantID, c, loadPlatformConfig())
 	if err != nil {
 		return "", false, err
@@ -137,13 +212,19 @@ func findAccount(ctx context.Context, tenantID uuid.UUID, c *connector, email st
 	if !ok {
 		return "", false, providers.ErrUnsupported
 	}
-	cx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	to := lookupTimeout
+	if limit > 0 && limit < to {
+		to = limit
+	}
+	cx, cancel := context.WithTimeout(ctx, to)
 	defer cancel()
 	return l.FindAccount(cx, email)
 }
 
-func upstreamErr(err error) *core.AppError {
-	return &core.AppError{Status: 502, Code: "app_unavailable", Message: describeProviderError(err)}
+// selfUpstreamErr is the answer on employee (/me) paths: a fixed message, the provider's own text is only logged.
+func selfUpstreamErr(ctx contractshttp.Context, provider string, err error) *core.AppError {
+	core.LogFor(ctx).Warn("self link lookup failed", "provider", provider, "err", describeProviderError(err))
+	return &core.AppError{Status: 502, Code: "app_unavailable", Message: "The app could not be reached. Try again in a few minutes."}
 }
 
 // ---------- employee self service ----------
@@ -239,8 +320,26 @@ type linkReq struct {
 	Handle string `json:"handle" validate:"max=100"`
 }
 
+// errHandleInUse is the 409 for a handle another person already holds confirmed in the same app.
+func errHandleInUse() *core.AppError {
+	return &core.AppError{Status: 409, Code: "handle_in_use", Message: "That username is already linked to another person. Check it, or ask HR to look into it"}
+}
+
+func errHandleLocked() *core.AppError {
+	return &core.AppError{Status: 409, Code: "handle_locked", Message: "Your username is waiting for HR to confirm. If it is wrong, ask HR to reject it, then send the right one"}
+}
+
+// handleTaken reports whether a confirmed link of another employee already holds this handle (case insensitive).
+func handleTaken(ctx context.Context, db core.DBTX, tenantID uuid.UUID, provider, handle string, except uuid.UUID) (bool, error) {
+	var taken bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM integration_accounts WHERE tenant_id=$1 AND provider=$2 AND employee_id <> $3
+		AND verified AND link_source='linked_handle' AND state <> 'deleted' AND lower(handle) = lower($4))`, tenantID, provider, except, handle).Scan(&taken)
+	return taken, err
+}
+
 // MyLinkApp handles POST /me/apps/{provider}/link. Idempotent: a link that already exists is returned unchanged.
-// Email apps are matched on the work email held on the employee record only; handle apps record the handle as pending.
+// Email apps are matched on the work email held on the employee record only. Handle apps record the handle as pending;
+// once submitted the employee cannot replace it (HR rejects it first), so what HR confirms is what was shown to HR.
 func MyLinkApp(ctx contractshttp.Context) contractshttp.Response {
 	d, err := providerFromPath(ctx)
 	if err != nil {
@@ -266,10 +365,16 @@ func MyLinkApp(ctx contractshttp.Context) contractshttp.Response {
 	if c == nil {
 		return core.Fail(ctx, errAppNotConnected(d.Name))
 	}
+	byHandle := linkMode(d) == linkModeHandle
 
-	// Lock the existing row: a verified, suspended or deleted link is never rewritten by the employee.
+	// A verified, suspended or deleted link is never rewritten by the employee. Only the handle path holds a row lock
+	// (it has no provider call in between); the email path looks up first and writes with a guarded upsert.
+	lock := ""
+	if byHandle {
+		lock = " FOR UPDATE"
+	}
 	var cur *accountRow
-	row, err := scanAccount(db.QueryRowContext(ctx, `SELECT `+accountCols+` FROM integration_accounts WHERE tenant_id=$1 AND employee_id=$2 AND provider=$3 FOR UPDATE`, p.TenantID, emp.ID, d.ID))
+	row, err := scanAccount(db.QueryRowContext(ctx, `SELECT `+accountCols+` FROM integration_accounts WHERE tenant_id=$1 AND employee_id=$2 AND provider=$3`+lock, p.TenantID, emp.ID, d.ID))
 	switch {
 	case err == nil:
 		cur = &row
@@ -281,33 +386,54 @@ func MyLinkApp(ctx contractshttp.Context) contractshttp.Response {
 		return core.OK(ctx, meAppView(d, true, cur))
 	}
 
-	var ext, handle, state, source string
-	verified := true
-	if linkMode(d) == linkModeEmail {
-		id, found, ferr := findAccount(ctx, p.TenantID, c, emp.Email)
+	var n accountRow
+	if byHandle {
+		handle := strings.TrimSpace(req.Handle)
+		if !validHandle(handle) {
+			return core.Fail(ctx, core.ErrValidation(map[string]string{"handle": "must be 1 to 100 characters: letters, digits and . _ @ + -"}))
+		}
+		if cur != nil { // pending and unconfirmed: the same handle again is a no-op, a different one needs HR to reject first
+			if cur.Handle == handle {
+				return core.OK(ctx, meAppView(d, true, cur))
+			}
+			return core.Fail(ctx, errHandleLocked())
+		}
+		if taken, terr := handleTaken(ctx, db, p.TenantID, d.ID, handle, emp.ID); terr != nil {
+			return core.Fail(ctx, core.ErrInternal(terr))
+		} else if taken {
+			return core.Fail(ctx, errHandleInUse())
+		}
+		n, err = scanAccount(db.QueryRowContext(ctx, `INSERT INTO integration_accounts (tenant_id, employee_id, provider, external_id, state, items, updated_at, link_source, handle, verified, linked_at, linked_by)
+			VALUES ($1,$2,$3,'','pending','[]'::jsonb,now(),'linked_handle',$4,false,now(),$5)
+			ON CONFLICT (tenant_id, employee_id, provider) DO NOTHING RETURNING `+accountCols, p.TenantID, emp.ID, d.ID, handle, p.UserID))
+	} else {
+		release, aerr := acquireLookupSlot(ctx, p.TenantID)
+		if aerr != nil {
+			return core.Fail(ctx, aerr)
+		}
+		id, found, ferr := findAccount(ctx, p.TenantID, c, emp.Email, 0)
+		release()
 		if ferr != nil {
-			return core.Fail(ctx, upstreamErr(ferr))
+			return core.Fail(ctx, selfUpstreamErr(ctx, d.ID, ferr))
 		}
 		if !found {
 			return core.Fail(ctx, errAccountNotFound(d.Name))
 		}
-		ext, state, source = id, "active", "linked_email"
-	} else {
-		handle = strings.TrimSpace(req.Handle)
-		if !validHandle(handle) {
-			return core.Fail(ctx, core.ErrValidation(map[string]string{"handle": "must be 1 to 100 characters: letters, digits and . _ @ + -"}))
-		}
-		state, source, verified = "pending", "linked_handle", false
+		n, err = scanAccount(db.QueryRowContext(ctx, `INSERT INTO integration_accounts (tenant_id, employee_id, provider, external_id, state, items, updated_at, link_source, handle, verified, linked_at, linked_by)
+			VALUES ($1,$2,$3,$4,'active','[]'::jsonb,now(),'linked_email','',true,now(),$5)
+			ON CONFLICT (tenant_id, employee_id, provider) DO UPDATE SET external_id=EXCLUDED.external_id, state='active', link_source='linked_email', handle='', verified=true, linked_at=now(), updated_at=now(), linked_by=EXCLUDED.linked_by
+				WHERE integration_accounts.verified = false AND integration_accounts.state = 'pending'
+			RETURNING `+accountCols, p.TenantID, emp.ID, d.ID, id, p.UserID))
 	}
-	n, err := scanAccount(db.QueryRowContext(ctx, `INSERT INTO integration_accounts (tenant_id, employee_id, provider, external_id, state, items, updated_at, link_source, handle, verified, linked_at, linked_by)
-		VALUES ($1,$2,$3,$4,$5,'[]'::jsonb,now(),$6,$7,$8,now(),$9)
-		ON CONFLICT (tenant_id, employee_id, provider) DO UPDATE SET handle=EXCLUDED.handle, linked_at=now(), updated_at=now(), linked_by=EXCLUDED.linked_by
-			WHERE integration_accounts.verified = false AND integration_accounts.state = 'pending'
-		RETURNING `+accountCols, p.TenantID, emp.ID, d.ID, ext, state, source, handle, verified, p.UserID))
-	if errors.Is(err, sql.ErrNoRows) { // lost a race to a verified row: report what is there
-		if r, rerr := scanAccount(db.QueryRowContext(ctx, `SELECT `+accountCols+` FROM integration_accounts WHERE tenant_id=$1 AND employee_id=$2 AND provider=$3`, p.TenantID, emp.ID, d.ID)); rerr == nil {
-			return core.OK(ctx, meAppView(d, true, &r))
+	if errors.Is(err, sql.ErrNoRows) { // lost a race: report what is there (a different pending handle is still locked)
+		r, rerr := scanAccount(db.QueryRowContext(ctx, `SELECT `+accountCols+` FROM integration_accounts WHERE tenant_id=$1 AND employee_id=$2 AND provider=$3`, p.TenantID, emp.ID, d.ID))
+		if rerr != nil {
+			return core.Fail(ctx, core.ErrInternal(rerr))
 		}
+		if byHandle && !r.Verified && r.State == "pending" && r.Handle != strings.TrimSpace(req.Handle) {
+			return core.Fail(ctx, errHandleLocked())
+		}
+		return core.OK(ctx, meAppView(d, true, &r))
 	}
 	if err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
@@ -326,6 +452,7 @@ type linkEmp struct {
 	Email    string
 	UserID   *uuid.UUID
 	EntityID uuid.UUID
+	Status   string
 }
 
 func manageScope(ctx contractshttp.Context) (*core.Principal, core.Scope, error) {
@@ -352,15 +479,20 @@ func pgUUIDArray(ids []uuid.UUID) string {
 // unknown, in another tenant or outside the scope: existence is never revealed); without ids it returns the
 // non terminated employees of the scope, at most limit+1 rows so the caller can tell the list was cut.
 // order is an optional list of provider ids: employees missing the most of them come first.
-func scopedEmployees(ctx context.Context, db core.DBTX, tenantID uuid.UUID, sc core.Scope, ids []uuid.UUID, order []string, limit int) ([]linkEmp, error) {
+// after (when not Nil and no ids are given) resumes a default selection after that employee id.
+func scopedEmployees(ctx context.Context, db core.DBTX, tenantID uuid.UUID, sc core.Scope, ids []uuid.UUID, after uuid.UUID, order []string, limit int) ([]linkEmp, error) {
 	where, sargs := sc.SQL("e.user_id", "e.entity_id", 2)
 	args := append([]any{tenantID}, sargs...)
-	q := `SELECT e.id, trim(e.first_name || ' ' || e.last_name), e.work_email, e.user_id, e.entity_id FROM employees e WHERE e.tenant_id=$1 AND ` + where
+	q := `SELECT e.id, trim(e.first_name || ' ' || e.last_name), e.work_email, e.user_id, e.entity_id, e.status FROM employees e WHERE e.tenant_id=$1 AND ` + where
 	if len(ids) > 0 {
 		args = append(args, pgUUIDArray(ids))
 		q += fmt.Sprintf(` AND e.id = ANY($%d::uuid[])`, len(args))
 	} else {
 		q += ` AND e.status <> 'terminated'`
+		if after != uuid.Nil {
+			args = append(args, after)
+			q += fmt.Sprintf(` AND e.id > $%d`, len(args))
+		}
 	}
 	if len(order) > 0 {
 		args = append(args, "{"+strings.Join(order, ",")+"}")
@@ -379,7 +511,7 @@ func scopedEmployees(ctx context.Context, db core.DBTX, tenantID uuid.UUID, sc c
 	for rows.Next() {
 		var e linkEmp
 		var uid uuid.NullUUID
-		if err := rows.Scan(&e.ID, &e.Name, &e.Email, &uid, &e.EntityID); err != nil {
+		if err := rows.Scan(&e.ID, &e.Name, &e.Email, &uid, &e.EntityID, &e.Status); err != nil {
 			return nil, err
 		}
 		if uid.Valid {
@@ -411,25 +543,41 @@ func parseIDs(in []string, field string) ([]uuid.UUID, error) {
 }
 
 // selectEmployees resolves the request's employee_ids (or the default set) and reports whether the default set was cut.
-func selectEmployees(ctx context.Context, db core.DBTX, tenantID uuid.UUID, sc core.Scope, rawIDs []string, order []string) ([]linkEmp, bool, error) {
+// The result is ordered by employee id (stable, so a resumed run can continue after the last id it finished).
+func selectEmployees(ctx context.Context, db core.DBTX, tenantID uuid.UUID, sc core.Scope, rawIDs []string, rawAfter string, order []string) ([]linkEmp, bool, error) {
 	ids, err := parseIDs(rawIDs, "employee_ids")
 	if err != nil {
 		return nil, false, err
 	}
-	emps, err := scopedEmployees(ctx, db, tenantID, sc, ids, order, maxLinkEmployee)
+	after := uuid.Nil
+	if rawAfter != "" {
+		if after, err = uuid.Parse(strings.TrimSpace(rawAfter)); err != nil {
+			return nil, false, core.ErrValidation(map[string]string{"after": "must be a valid UUID"})
+		}
+	}
+	emps, err := scopedEmployees(ctx, db, tenantID, sc, ids, after, order, maxLinkEmployee)
 	if err != nil {
 		return nil, false, core.ErrInternal(err)
 	}
+	cut := false
 	if len(ids) > 0 {
 		if len(emps) != len(ids) {
 			return nil, false, core.ErrNotFound("Employee")
 		}
-		return emps, false, nil
+		if after != uuid.Nil { // resume: the ids stay validated as a whole, only the ones after the cursor are processed
+			kept := emps[:0]
+			for _, e := range emps {
+				if e.ID.String() > after.String() {
+					kept = append(kept, e)
+				}
+			}
+			emps = kept
+		}
+	} else if len(emps) > maxLinkEmployee {
+		emps, cut = emps[:maxLinkEmployee], true
 	}
-	if len(emps) > maxLinkEmployee {
-		return emps[:maxLinkEmployee], true, nil
-	}
-	return emps, false, nil
+	sort.Slice(emps, func(i, j int) bool { return emps[i].ID.String() < emps[j].ID.String() })
+	return emps, cut, nil
 }
 
 // ---------- admin: coverage ----------
@@ -508,18 +656,43 @@ type linkExistingReq struct {
 	EmployeeIDs []string `json:"employee_ids" validate:"max=2000"`
 	Providers   []string `json:"providers" validate:"max=11"`
 	DryRun      bool     `json:"dry_run"`
+	After       string   `json:"after" validate:"max=40"` // resume cursor: summary.next_after of an earlier, cut short run
 }
 
 type linkRowOut struct {
 	EmployeeID uuid.UUID `json:"employee_id"`
 	Name       string    `json:"name"`
 	Provider   string    `json:"provider"`
-	Result     string    `json:"result"` // linked | already | not_found | unsupported | error
+	Result     string    `json:"result"` // linked | already | not_found | unsupported | skipped | error
 	ExternalID string    `json:"external_id,omitempty"`
 	Error      string    `json:"error,omitempty"`
 }
 
+// pgTextArray renders values as a Postgres text[] literal with every element quoted.
+func pgTextArray(vals []string) string {
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, v := range vals {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('"')
+		b.WriteString(strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(v))
+		b.WriteByte('"')
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+const maxAuditLinks = 500
+
 // LinkExisting handles POST /admin/integrations/link-existing.
+//
+// Two phases: provider lookups first (read only, bounded by linkBudget so the request transaction has time left), then
+// every found link is stored in ONE statement. A row is reported "linked" only when that statement stored it. When the
+// budget runs out the rest is not attempted: summary.truncated is true, summary.remaining counts the employee and app
+// pairs left and summary.next_after is the cursor to send as "after" to continue (running it again without it works
+// too: rows that are already linked are skipped).
 func LinkExisting(ctx contractshttp.Context) contractshttp.Response {
 	var req linkExistingReq
 	if err := bindOptional(ctx, &req); err != nil {
@@ -561,7 +734,7 @@ func LinkExisting(ctx contractshttp.Context) contractshttp.Response {
 	for i, d := range targets {
 		ids[i] = d.ID
 	}
-	emps, truncated, err := selectEmployees(ctx, db, p.TenantID, sc, req.EmployeeIDs, ids)
+	emps, cut, err := selectEmployees(ctx, db, p.TenantID, sc, req.EmployeeIDs, req.After, ids)
 	if err != nil {
 		return core.Fail(ctx, err)
 	}
@@ -590,78 +763,123 @@ func LinkExisting(ctx contractshttp.Context) contractshttp.Response {
 		rows.Close()
 	}
 
+	// phase 1: lookups. Once the budget is spent nothing more is attempted (not listed, counted in remaining); an employee
+	// that was only partly done is redone by the next run, which skips what is already linked.
 	out := make([]linkRowOut, 0, len(emps)*len(targets))
-	sum := map[string]int{"linked": 0, "already": 0, "not_found": 0, "unsupported": 0, "error": 0}
-	deadline := time.Now().Add(linkBatchBudget)
+	var hits []int // indexes into out of the rows to store
+	sum := map[string]int{"linked": 0, "already": 0, "not_found": 0, "unsupported": 0, "skipped": 0, "error": 0}
+	deadline := time.Now().Add(linkBudget())
+	remaining, exhausted := 0, false
+	lastDone := req.After
 	for _, e := range emps {
 		for _, d := range targets {
+			if exhausted {
+				remaining++
+				continue
+			}
 			row := linkRowOut{EmployeeID: e.ID, Name: e.Name, Provider: d.ID}
 			switch {
+			case e.Status == "terminated":
+				row.Result, row.Error = "skipped", "Left the company"
 			case existing[e.ID.String()+"|"+d.ID]:
 				row.Result = "already"
 			case linkMode(d) != linkModeEmail:
 				row.Result = "unsupported" // a handle cannot be discovered: the person links it themselves
-			case time.Now().After(deadline):
-				row.Result, row.Error = "error", "Skipped: the time budget for this request ran out, run it again"
 			default:
-				row = linkOne(ctx, db, p, e, d, conns[d.ID], req.DryRun, row)
+				left := time.Until(deadline)
+				if left <= 0 {
+					exhausted = true
+					remaining++
+					continue
+				}
+				id, ok, ferr := findAccount(ctx, p.TenantID, conns[d.ID], e.Email, left)
+				switch {
+				case ferr != nil:
+					row.Result, row.Error = "error", describeProviderError(ferr)
+				case !ok:
+					row.Result = "not_found"
+				default:
+					row.Result, row.ExternalID = "linked", id // would link; stored below unless dry_run
+					hits = append(hits, len(out))
+				}
 			}
 			sum[row.Result]++
 			out = append(out, row)
 		}
+		if !exhausted {
+			lastDone = e.ID.String()
+		}
+	}
+	nextAfter := ""
+	if exhausted {
+		nextAfter = lastDone
+	}
+
+	// phase 2: store every found link in one statement; only rows it stored stay "linked"
+	if !req.DryRun && len(hits) > 0 {
+		emp, prov, ext := make([]string, len(hits)), make([]string, len(hits)), make([]string, len(hits))
+		for i, h := range hits {
+			emp[i], prov[i], ext[i] = out[h].EmployeeID.String(), out[h].Provider, out[h].ExternalID
+		}
+		stored := map[string]bool{}
+		rows, err := db.QueryContext(ctx, `INSERT INTO integration_accounts (tenant_id, employee_id, provider, external_id, state, items, updated_at, link_source, verified, linked_at, linked_by)
+			SELECT $1::uuid, x.emp, x.prov, x.ext, 'active', '[]'::jsonb, now(), 'linked_email', true, now(), $5::uuid FROM unnest($2::uuid[], $3::text[], $4::text[]) AS x(emp, prov, ext)
+			ON CONFLICT (tenant_id, employee_id, provider) DO NOTHING RETURNING employee_id, provider`, p.TenantID, pgUUIDArray(parseUUIDs(emp)), pgTextArray(prov), pgTextArray(ext), p.UserID)
+		if err != nil {
+			return core.Fail(ctx, core.ErrInternal(err))
+		}
+		for rows.Next() {
+			var e uuid.UUID
+			var pr string
+			if err := rows.Scan(&e, &pr); err != nil {
+				rows.Close()
+				return core.Fail(ctx, core.ErrInternal(err))
+			}
+			stored[e.String()+"|"+pr] = true
+		}
+		rerr := rows.Err()
+		rows.Close()
+		if rerr != nil {
+			return core.Fail(ctx, core.ErrInternal(rerr))
+		}
+		for _, h := range hits {
+			r := &out[h]
+			if !stored[r.EmployeeID.String()+"|"+r.Provider] { // a row appeared meanwhile: left untouched
+				sum["linked"]--
+				sum["already"]++
+				r.Result, r.ExternalID = "already", ""
+			}
+		}
 	}
 	if !req.DryRun {
+		var links []map[string]string
+		for _, h := range hits {
+			if r := out[h]; r.Result == "linked" && len(links) < maxAuditLinks {
+				links = append(links, map[string]string{"employee_id": r.EmployeeID.String(), "provider": r.Provider})
+			}
+		}
 		_ = core.Audit.Record(ctx, core.AuditEvent{Action: "integrations.account.link_existing", ObjectType: "integration", ObjectID: p.TenantID.String(),
-			After: map[string]any{"employees": len(emps), "providers": ids, "linked": sum["linked"], "already": sum["already"], "not_found": sum["not_found"], "errors": sum["error"]}})
+			After: map[string]any{"employees": len(emps), "providers": ids, "linked": sum["linked"], "already": sum["already"], "not_found": sum["not_found"], "skipped": sum["skipped"], "errors": sum["error"],
+				"remaining": remaining, "links": links}})
 	}
-	return core.Raw(ctx, 200, map[string]any{
-		"data": out,
-		"summary": map[string]any{
-			"dry_run": req.DryRun, "employees": len(emps), "truncated": truncated,
-			"linked": sum["linked"], "already": sum["already"], "not_found": sum["not_found"], "unsupported": sum["unsupported"], "error": sum["error"],
-		},
-	})
+	summary := map[string]any{
+		"dry_run": req.DryRun, "employees": len(emps), "truncated": cut || exhausted, "remaining": remaining,
+		"linked": sum["linked"], "already": sum["already"], "not_found": sum["not_found"], "unsupported": sum["unsupported"], "skipped": sum["skipped"], "error": sum["error"],
+	}
+	if exhausted {
+		summary["next_after"] = nextAfter
+	}
+	return core.Raw(ctx, 200, map[string]any{"data": out, "summary": summary})
 }
 
-// linkOne looks one employee up in one directory and, unless dry, stores the link inside a savepoint so a failure
-// here never aborts the rest of the batch.
-func linkOne(ctx context.Context, db core.DBTX, p *core.Principal, e linkEmp, d *providerDef, c *connector, dry bool, row linkRowOut) linkRowOut {
-	id, found, err := findAccount(ctx, p.TenantID, c, e.Email)
-	if err != nil {
-		row.Result, row.Error = "error", describeProviderError(err)
-		return row
+func parseUUIDs(in []string) []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(in))
+	for _, s := range in {
+		if id, err := uuid.Parse(s); err == nil {
+			out = append(out, id)
+		}
 	}
-	if !found {
-		row.Result = "not_found"
-		return row
-	}
-	row.ExternalID = id
-	if dry {
-		row.Result = "linked" // would link
-		return row
-	}
-	sp, err := core.BeginSavepoint(ctx, db, "link_row")
-	if err != nil {
-		row.Result, row.Error = "error", "Could not store the link"
-		return row
-	}
-	res, err := db.ExecContext(ctx, `INSERT INTO integration_accounts (tenant_id, employee_id, provider, external_id, state, items, updated_at, link_source, verified, linked_at, linked_by)
-		VALUES ($1,$2,$3,$4,'active','[]'::jsonb,now(),'linked_email',true,now(),$5) ON CONFLICT (tenant_id, employee_id, provider) DO NOTHING`, p.TenantID, e.ID, d.ID, id, p.UserID)
-	if err != nil {
-		_ = sp.Rollback(ctx, db)
-		row.Result, row.Error, row.ExternalID = "error", "Could not store the link", ""
-		return row
-	}
-	if err := sp.Release(ctx, db); err != nil {
-		row.Result, row.Error = "error", "Could not store the link"
-		return row
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		row.Result = "already"
-		return row
-	}
-	row.Result = "linked"
-	return row
+	return out
 }
 
 // ---------- admin: invites ----------
@@ -673,6 +891,10 @@ type inviteReq struct {
 // LinkInvites handles POST /admin/integrations/link-invites: asks employees who have connected-but-unlinked apps to
 // link them from /employee/apps. In app notification always, email through the configured mailer; nobody is invited
 // twice within seven days.
+//
+// Concurrent requests of one tenant are serialised by an advisory lock held until commit, so the cooldown check and the
+// invite rows cannot interleave (the loser sees the winner's rows). The invite rows are written first and the mails go out
+// only after the transaction committed: at most once, a rolled back request never mails and a mail is never re-sent.
 func LinkInvites(ctx contractshttp.Context) contractshttp.Response {
 	var req inviteReq
 	if err := bindOptional(ctx, &req); err != nil {
@@ -693,14 +915,17 @@ func LinkInvites(ctx contractshttp.Context) contractshttp.Response {
 			avail = append(avail, catalogue[i].ID)
 		}
 	}
-	emps, _, err := selectEmployees(ctx, db, p.TenantID, sc, req.EmployeeIDs, nil)
+	emps, _, err := selectEmployees(ctx, db, p.TenantID, sc, req.EmployeeIDs, "", nil)
 	if err != nil {
 		return core.Fail(ctx, err)
 	}
 	invited, skipped := 0, 0
-	reasons := map[string]int{"no_user": 0, "nothing_to_link": 0, "recently_invited": 0}
+	reasons := map[string]int{"no_user": 0, "nothing_to_link": 0, "recently_invited": 0, "terminated": 0}
 	if len(emps) == 0 || len(avail) == 0 {
-		return core.OK(ctx, map[string]any{"invited": 0, "skipped": len(emps), "reasons": map[string]int{"no_user": 0, "nothing_to_link": len(emps), "recently_invited": 0}})
+		return core.OK(ctx, map[string]any{"invited": 0, "skipped": len(emps), "reasons": map[string]int{"no_user": 0, "nothing_to_link": len(emps), "recently_invited": 0, "terminated": 0}})
+	}
+	if _, err := db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "link-invites:"+p.TenantID.String()); err != nil {
+		return core.Fail(ctx, core.ErrInternal(err))
 	}
 	eids := make([]uuid.UUID, len(emps))
 	for i, e := range emps {
@@ -743,6 +968,7 @@ func LinkInvites(ctx contractshttp.Context) contractshttp.Response {
 
 	webURL := strings.TrimRight(core.Svc().Cfg.WebURL, "/")
 	const title = "Connect your apps to Happy People"
+	var mails []core.Message
 	for _, e := range emps {
 		var names []string
 		for _, id := range avail {
@@ -751,6 +977,10 @@ func LinkInvites(ctx contractshttp.Context) contractshttp.Response {
 			}
 		}
 		switch {
+		case e.Status == "terminated":
+			skipped++
+			reasons["terminated"]++
+			continue
 		case e.UserID == nil:
 			skipped++
 			reasons["no_user"]++
@@ -765,10 +995,10 @@ func LinkInvites(ctx contractshttp.Context) contractshttp.Response {
 			continue
 		}
 		body := "Link your existing work accounts (" + strings.Join(names, ", ") + ") so access is managed in one place and switched off correctly when someone leaves."
-		if err := core.Notify(ctx, *e.UserID, "integrations.link_invite", title, body, appsPagePath); err != nil {
+		if _, err := db.ExecContext(ctx, `INSERT INTO integration_link_invites (tenant_id, employee_id, invited_by) VALUES ($1,$2,$3)`, p.TenantID, e.ID, p.UserID); err != nil {
 			return core.Fail(ctx, core.ErrInternal(err))
 		}
-		if _, err := db.ExecContext(ctx, `INSERT INTO integration_link_invites (tenant_id, employee_id, invited_by) VALUES ($1,$2,$3)`, p.TenantID, e.ID, p.UserID); err != nil {
+		if err := core.Notify(ctx, *e.UserID, "integrations.link_invite", title, body, appsPagePath); err != nil {
 			return core.Fail(ctx, core.ErrInternal(err))
 		}
 		first := strings.Fields(e.Name)
@@ -776,14 +1006,22 @@ func LinkInvites(ctx contractshttp.Context) contractshttp.Response {
 		if len(first) > 0 {
 			hello += " " + first[0]
 		}
-		mail := fmt.Sprintf("%s,\n\n%s\n\nOpen %s to link them. It takes a minute.\n", hello, body, webURL+appsPagePath)
-		if merr := core.Mail().Send(ctx, core.Message{To: e.Email, Subject: title, Body: mail}); merr != nil {
-			core.Log().Warn("link invite email failed", "employee", e.ID.String())
-		}
+		mails = append(mails, core.Message{To: e.Email, Subject: title, Body: fmt.Sprintf("%s,\n\n%s\n\nOpen %s to link them. It takes a minute.\n", hello, body, webURL+appsPagePath)})
 		invited++
 	}
 	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "integrations.account.link_invite", ObjectType: "integration", ObjectID: p.TenantID.String(),
 		After: map[string]any{"invited": invited, "skipped": skipped}})
+	if len(mails) > 0 {
+		core.AfterCommit(ctx, func() {
+			mc, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			for _, m := range mails {
+				if merr := core.Mail().Send(mc, m); merr != nil {
+					core.Log().Warn("link invite email failed")
+				}
+			}
+		})
+	}
 	return core.OK(ctx, map[string]any{"invited": invited, "skipped": skipped, "reasons": reasons})
 }
 
@@ -796,10 +1034,29 @@ type accountOut struct {
 	Name         string     `json:"name"`
 	State        string     `json:"state"`
 	ExternalID   string     `json:"external_id"`
+	Handle       string     `json:"handle"`      // the username the employee submitted (handle links only)
+	ProfileURL   string     `json:"profile_url"` // where an admin can look the username up (when the app has public profiles)
 	Verified     bool       `json:"verified"`
 	LinkSource   string     `json:"link_source"`
 	CanDisable   bool       `json:"can_disable"`
 	LastActionAt *time.Time `json:"last_action_at"`
+}
+
+var profileHandleRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+
+// profileURL is a public profile address for a submitted handle, so an admin can check who owns it before confirming.
+// Only apps with stable public profile URLs have one; anything else (or an unusual handle) gives "".
+func profileURL(provider, handle string) string {
+	if !profileHandleRe.MatchString(handle) {
+		return ""
+	}
+	switch provider {
+	case "github":
+		return "https://github.com/" + url.PathEscape(handle)
+	case "gitlab":
+		return "https://gitlab.com/" + url.PathEscape(handle)
+	}
+	return ""
 }
 
 func accountView(a accountRow) accountOut {
@@ -807,8 +1064,12 @@ func accountView(a accountRow) accountOut {
 	if d, ok := lookupProvider(a.Provider); ok {
 		name = d.Name
 	}
-	return accountOut{ID: a.ID, EmployeeID: a.EmployeeID, Provider: a.Provider, Name: name, State: a.State, ExternalID: a.display(), Verified: a.Verified,
+	o := accountOut{ID: a.ID, EmployeeID: a.EmployeeID, Provider: a.Provider, Name: name, State: a.State, ExternalID: a.display(), Verified: a.Verified,
 		LinkSource: a.Source, CanDisable: a.Verified && (a.State == "active" || a.State == "pending"), LastActionAt: a.LastActionAt}
+	if a.Source == "linked_handle" {
+		o.Handle, o.ProfileURL = a.Handle, profileURL(a.Provider, a.Handle)
+	}
+	return o
 }
 
 // lockAccount loads one account FOR UPDATE inside the caller's scope. Unknown, foreign tenant and out of scope are all 404.
@@ -835,29 +1096,69 @@ func lockAccount(ctx contractshttp.Context, sc core.Scope, tenantID uuid.UUID) (
 	return &a, ent, nil
 }
 
-// ConfirmAccount handles POST /admin/integrations/accounts/{id}/confirm: an admin verified the handle; pending -> active.
+type confirmReq struct {
+	Handle string `json:"handle" validate:"max=100"`
+}
+
+func errHandleChanged() *core.AppError {
+	return &core.AppError{Status: 409, Code: "handle_changed", Message: "The username is not the one you reviewed. Reload the person and check it again"}
+}
+
+// ConfirmAccount handles POST /admin/integrations/accounts/{id}/confirm {handle}: an admin checked the handle and says
+// so by sending it back; pending -> active. The handle in the body must equal the stored one, and the update is guarded on
+// it too, so what is confirmed is exactly what the admin looked at.
 func ConfirmAccount(ctx contractshttp.Context) contractshttp.Response {
+	var req confirmReq
+	if err := bindOptional(ctx, &req); err != nil {
+		return core.Fail(ctx, err)
+	}
 	p, sc, err := manageScope(ctx)
 	if err != nil {
 		return core.Fail(ctx, err)
 	}
 	a, ent, err := lockAccount(ctx, sc, p.TenantID)
-	if err != nil {
+	if err != nil { // unknown, other tenant, out of scope: 404 before anything about the body is said
 		return core.Fail(ctx, err)
 	}
+	handle := strings.TrimSpace(req.Handle)
+	if handle == "" {
+		return core.Fail(ctx, core.ErrValidation(map[string]string{"handle": "is required: send the username you reviewed"}))
+	}
 	if a.Verified && a.State != "pending" {
+		if a.Source == "linked_handle" && a.Handle != handle {
+			return core.Fail(ctx, errHandleChanged())
+		}
 		return core.OK(ctx, accountView(*a)) // idempotent
 	}
 	if a.Verified || a.State != "pending" {
 		return core.Fail(ctx, core.ErrConflict("This account is not a link waiting for confirmation"))
 	}
-	n, err := scanAccount(core.DBFor(ctx).QueryRowContext(ctx, `UPDATE integration_accounts SET state='active', verified=true, updated_at=now()
-		WHERE tenant_id=$1 AND id=$2 RETURNING `+accountCols, p.TenantID, a.ID))
+	if a.Handle != handle {
+		return core.Fail(ctx, errHandleChanged())
+	}
+	db := core.DBFor(ctx)
+	sp, err := core.BeginSavepoint(ctx, db, "confirm_link")
 	if err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}
+	n, err := scanAccount(db.QueryRowContext(ctx, `UPDATE integration_accounts SET state='active', verified=true, updated_at=now()
+		WHERE tenant_id=$1 AND id=$2 AND handle=$3 AND verified=false AND state='pending' RETURNING `+accountCols, p.TenantID, a.ID, handle))
+	switch {
+	case core.IsUniqueViolation(err): // another person already holds this username confirmed
+		_ = sp.Rollback(ctx, db)
+		return core.Fail(ctx, errHandleInUse())
+	case errors.Is(err, sql.ErrNoRows):
+		_ = sp.Rollback(ctx, db)
+		return core.Fail(ctx, errHandleChanged())
+	case err != nil:
+		_ = sp.Rollback(ctx, db)
+		return core.Fail(ctx, core.ErrInternal(err))
+	}
+	if err := sp.Release(ctx, db); err != nil {
+		return core.Fail(ctx, core.ErrInternal(err))
+	}
 	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "integrations.account.confirm", ObjectType: "integration_account", ObjectID: n.ID.String(), EntityID: &ent,
-		After: map[string]any{"provider": n.Provider, "employee_id": n.EmployeeID.String()}})
+		After: map[string]any{"provider": n.Provider, "employee_id": n.EmployeeID.String(), "handle": handle}})
 	return core.OK(ctx, accountView(n))
 }
 
@@ -932,13 +1233,40 @@ func PersonAccounts(ctx contractshttp.Context) contractshttp.Response {
 	return core.OK(ctx, out)
 }
 
-// DisableAccount handles POST /admin/people/{id}/accounts/{provider}/disable: plans the provider's suspend action for
-// this one account right now, through the same action table and worker as a leaver plan. The leaver plan never gates
-// suspensions behind approval, so neither does this; it runs on the next worker tick. Repeating it while the first
-// request is still open returns the same action.
+type disableReq struct {
+	Confirm bool   `json:"confirm"`
+	Reason  string `json:"reason" validate:"max=300"`
+}
+
+const minDisableReason = 5
+
+// leaverStatuses are the employment statuses for which switching an account off is the expected thing to do.
+var leaverStatuses = map[string]bool{"terminated": true, "notice": true}
+
+// adminIdentitySettings are connector settings that name the account the platform itself acts as.
+var adminIdentitySettings = []string{"admin_email"}
+
+func errDisableRefused(code, msg string) *core.AppError {
+	return &core.AppError{Status: 422, Code: code, Message: msg}
+}
+
+// DisableAccount handles POST /admin/people/{id}/accounts/{provider}/disable {confirm?, reason?}: plans the provider's
+// suspend action for this one account right now, through the same action table and worker as a leaver plan. The leaver
+// plan never gates suspensions behind approval, so neither does this; it runs on the next worker tick.
+//
+// Guards, because this cuts access at once: it needs BOTH integrations:manage and people:read on the person (a plain
+// IT admin gets 403); it refuses the acting admin's own record (cannot_disable_self) and the account the connector
+// itself runs as (cannot_disable_admin_identity, for apps whose connector config names one, like Google's admin_email);
+// and for a person who is not leaving (status other than notice or terminated) it needs {confirm:true, reason} with a
+// reason of at least 5 characters, which is written to the audit log. An open request for the account is returned as is;
+// after one failed or was cancelled a new one can be issued.
 func DisableAccount(ctx contractshttp.Context) contractshttp.Response {
 	d, err := providerFromPath(ctx)
 	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	var req disableReq
+	if err := bindOptional(ctx, &req); err != nil {
 		return core.Fail(ctx, err)
 	}
 	p, emp, err := personForAccounts(ctx)
@@ -959,30 +1287,81 @@ func DisableAccount(ctx contractshttp.Context) contractshttp.Response {
 	case a.State == "suspended" || a.State == "deleted":
 		return core.Fail(ctx, core.ErrConflict("This account is already "+a.State))
 	}
-	spec := providers.UserSpec{Email: emp.Email, FirstName: emp.First, LastName: emp.Last, DisplayName: emp.fullName(),
-		Entity: emp.EntityCode, Department: emp.DeptName, Role: emp.Title, Title: emp.Title}
-	if a.Source != "provisioned" {
-		spec = linkedRef{ExternalID: a.ExternalID, Handle: a.Handle, ByHandle: a.Source == "linked_handle"}.apply(spec)
+	if emp.UserID != nil && *emp.UserID == p.UserID {
+		return core.Fail(ctx, errDisableRefused("cannot_disable_self", "You cannot disable your own account. Ask another administrator"))
 	}
-	now := time.Now().UTC()
-	act := providers.Action{
-		Key:      fmt.Sprintf("manual-disable:%s:%s:%d", emp.ID, d.Registry, a.UpdatedAt.UnixNano()),
-		Provider: d.Registry, Kind: providers.ActionSuspend, User: spec, RunAt: now,
-		Manual: !providers.DefaultCapabilities[d.Registry].Supports(providers.ActionSuspend),
-		Reason: "Disabled by an administrator",
-	}
-	inserted, err := insertAction(ctx, db, p.TenantID, emp, d, act, "manual", nil, "pending", &p.UserID)
+	conns, err := connectedConnectors(ctx, db, p.TenantID)
 	if err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}
-	var id uuid.UUID
-	if err := db.QueryRowContext(ctx, `SELECT id FROM integration_actions WHERE tenant_id=$1 AND idempotency_key=$2`, p.TenantID, act.Key).Scan(&id); err != nil {
-		return core.Fail(ctx, core.ErrInternal(err))
+	if c := conns[d.ID]; c != nil {
+		for _, k := range adminIdentitySettings {
+			admin := strings.TrimSpace(c.Settings[k])
+			if admin != "" && (strings.EqualFold(admin, emp.Email) || strings.EqualFold(admin, a.ExternalID) || strings.EqualFold(admin, a.Handle)) {
+				return core.Fail(ctx, errDisableRefused("cannot_disable_admin_identity", "This is the account Happy People uses to manage "+d.Name+". Disabling it would stop all access changes in that app"))
+			}
+		}
 	}
-	if inserted {
-		ent := emp.EntityID
-		_ = core.Audit.Record(ctx, core.AuditEvent{Action: "integrations.account.disable", ObjectType: "integration_account", ObjectID: a.ID.String(), EntityID: &ent,
-			After: map[string]any{"provider": d.ID, "employee_id": emp.ID.String(), "action_id": id.String()}})
+	reason := strings.TrimSpace(req.Reason)
+	if !leaverStatuses[emp.Status] {
+		fields := map[string]string{}
+		if !req.Confirm {
+			fields["confirm"] = "must be true: this person is not leaving, so disabling their account needs an explicit confirmation"
+		}
+		if len([]rune(reason)) < minDisableReason {
+			fields["reason"] = fmt.Sprintf("is required for someone who is not leaving (at least %d characters)", minDisableReason)
+		}
+		if len(fields) > 0 {
+			return core.Fail(ctx, core.ErrValidation(fields))
+		}
+	}
+
+	// An open request for this account is returned as is (repeating a click is harmless).
+	var id uuid.UUID
+	err = db.QueryRowContext(ctx, `SELECT id FROM integration_actions WHERE tenant_id=$1 AND employee_id=$2 AND provider=$3 AND kind='suspend' AND event_kind='manual'
+		AND status IN ('awaiting_approval','pending','running','manual') ORDER BY created_at DESC LIMIT 1`, p.TenantID, emp.ID, d.ID).Scan(&id)
+	switch {
+	case err == nil:
+	case errors.Is(err, sql.ErrNoRows):
+		// New request. The key counts the earlier ones (the account row is locked, so the count is stable) instead of
+		// hashing a timestamp: a request that failed or was cancelled never blocks issuing the next one.
+		var prior int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM integration_actions WHERE tenant_id=$1 AND employee_id=$2 AND idempotency_key LIKE $3`,
+			p.TenantID, emp.ID, "manual-disable:"+emp.ID.String()+":"+d.Registry+":%").Scan(&prior); err != nil {
+			return core.Fail(ctx, core.ErrInternal(err))
+		}
+		spec := providers.UserSpec{Email: emp.Email, FirstName: emp.First, LastName: emp.Last, DisplayName: emp.fullName(),
+			Entity: emp.EntityCode, Department: emp.DeptName, Role: emp.Title, Title: emp.Title}
+		if a.Source != "provisioned" {
+			spec = linkedRef{ExternalID: a.ExternalID, Handle: a.Handle, ByHandle: a.Source == "linked_handle"}.apply(spec)
+		}
+		why := "Disabled by an administrator"
+		if reason != "" {
+			why += ": " + reason
+		}
+		act := providers.Action{
+			Key:      fmt.Sprintf("manual-disable:%s:%s:%d", emp.ID, d.Registry, prior+1),
+			Provider: d.Registry, Kind: providers.ActionSuspend, User: spec, RunAt: time.Now().UTC(),
+			Manual: !providers.DefaultCapabilities[d.Registry].Supports(providers.ActionSuspend),
+			Reason: why,
+		}
+		inserted, err := insertAction(ctx, db, p.TenantID, emp, d, act, "manual", nil, "pending", &p.UserID)
+		if err != nil {
+			return core.Fail(ctx, core.ErrInternal(err))
+		}
+		if err := db.QueryRowContext(ctx, `SELECT id FROM integration_actions WHERE tenant_id=$1 AND idempotency_key=$2`, p.TenantID, act.Key).Scan(&id); err != nil {
+			return core.Fail(ctx, core.ErrInternal(err))
+		}
+		if inserted {
+			ent := emp.EntityID
+			after := map[string]any{"provider": d.ID, "employee_id": emp.ID.String(), "action_id": id.String(), "leaver": leaverStatuses[emp.Status]}
+			if reason != "" {
+				after["reason"] = reason
+			}
+			_ = core.Audit.Record(ctx, core.AuditEvent{Action: "integrations.account.disable", ObjectType: "integration_account", ObjectID: a.ID.String(), EntityID: &ent, After: after})
+		}
+	default:
+		return core.Fail(ctx, core.ErrInternal(err))
 	}
 	act2, err := loadActivity(ctx, db, p.TenantID, id)
 	if err != nil {

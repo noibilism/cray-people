@@ -152,9 +152,13 @@ func TestHandleLinkIsPendingAndIgnoredByLeaverUntilConfirmed(t *testing.T) {
 	require.Equal(t, "pending", r.Data()["state"])
 	require.Equal(t, "octo-cat", r.Data()["external_id"])
 	require.Equal(t, "handle", r.Data()["link_mode"])
-	// the employee can correct a handle nobody confirmed yet
+	// the same handle again is a no-op; a different one cannot replace it while HR has not decided (F2)
+	r = call(t, "POST", "/me/apps/github/link", tok, map[string]any{"handle": "octo-cat"})
+	require.Equal(t, 200, r.Status, string(r.Body))
+	require.Equal(t, "octo-cat", r.Data()["external_id"])
 	r = call(t, "POST", "/me/apps/github/link", tok, map[string]any{"handle": "octocat"})
-	require.Equal(t, "octocat", r.Data()["external_id"])
+	require.Equal(t, 409, r.Status, string(r.Body))
+	require.Equal(t, "handle_locked", r.ErrCode())
 	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM integration_accounts WHERE tenant_id=$1 AND employee_id=$2 AND provider='github' AND NOT verified AND state='pending'`, e.id, id))
 
 	// the leaver plan does not act on an unconfirmed handle
@@ -171,16 +175,23 @@ func TestHandleLinkIsPendingAndIgnoredByLeaverUntilConfirmed(t *testing.T) {
 	require.Equal(t, 200, list.Status, string(list.Body))
 	require.Len(t, list.List(), 1)
 	require.Equal(t, "pending", list.List()[0].(map[string]any)["state"])
+	require.Equal(t, "octo-cat", list.List()[0].(map[string]any)["handle"], "the admin sees the submitted username")
+	require.Equal(t, "https://github.com/octo-cat", list.List()[0].(map[string]any)["profile_url"])
 
-	cf := call(t, "POST", "/admin/integrations/accounts/"+acct+"/confirm", u.acme, nil)
+	// confirming means sending back the username that was reviewed
+	require.Equal(t, 422, call(t, "POST", "/admin/integrations/accounts/"+acct+"/confirm", u.acme, nil).Status)
+	stale := call(t, "POST", "/admin/integrations/accounts/"+acct+"/confirm", u.acme, map[string]any{"handle": "octocat"})
+	require.Equal(t, 409, stale.Status, string(stale.Body))
+	require.Equal(t, "handle_changed", stale.ErrCode())
+	cf := call(t, "POST", "/admin/integrations/accounts/"+acct+"/confirm", u.acme, map[string]any{"handle": "octo-cat"})
 	require.Equal(t, 200, cf.Status, string(cf.Body))
 	require.Equal(t, "active", cf.Data()["state"])
-	require.Equal(t, 200, call(t, "POST", "/admin/integrations/accounts/"+acct+"/confirm", u.acme, nil).Status, "confirm is idempotent")
+	require.Equal(t, 200, call(t, "POST", "/admin/integrations/accounts/"+acct+"/confirm", u.acme, map[string]any{"handle": "octo-cat"}).Status, "confirm is idempotent")
 	require.Equal(t, 409, call(t, "POST", "/admin/integrations/accounts/"+acct+"/reject", u.acme, nil).Status, "a confirmed link cannot be rejected")
 
 	// a new leaver plan (the date moved) now includes it, addressed by the handle
 	e.emit(t, "provisioning.requested", map[string]any{"employee_id": id.String(), "kind": "leaver", "last_day": day(midnight(-2))})
-	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM integration_actions WHERE tenant_id=$1 AND employee_id=$2 AND provider='github' AND kind='suspend' AND status='pending' AND user_spec->>'username'='octocat'`, e.id, id))
+	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM integration_actions WHERE tenant_id=$1 AND employee_id=$2 AND provider='github' AND kind='suspend' AND status='pending' AND user_spec->>'username'='octo-cat'`, e.id, id))
 }
 
 func TestRejectRemovesPendingLink(t *testing.T) {
@@ -378,8 +389,9 @@ func TestLinkInvitesNoDuplicatesWithin7Days(t *testing.T) {
 	require.True(t, found)
 	lm := core.Mail().(*core.LogMailer)
 	email := e.scalar(t, `SELECT work_email FROM employees WHERE tenant_id=$1 AND id=$2`, e.id, id)
-	msg, ok := lm.LastTo(email)
-	require.True(t, ok)
+	// mail goes out after the transaction committed, off the request path
+	require.Eventually(t, func() bool { _, ok := lm.LastTo(email); return ok }, 5*time.Second, 20*time.Millisecond)
+	msg, _ := lm.LastTo(email)
 	require.Contains(t, msg.Subject, "Connect your apps")
 	require.Contains(t, msg.Body, "/employee/apps")
 
@@ -450,21 +462,26 @@ func TestDisableFromPersonPage(t *testing.T) {
 	require.NotEmpty(t, row["external_id"])
 	require.Contains(t, row, "last_action_at")
 
-	d := call(t, "POST", "/admin/people/"+id.String()+"/accounts/google_workspace/disable", u.acme, nil)
+	// someone who is not leaving needs an explicit confirmation and a reason
+	for _, body := range []any{nil, map[string]any{"confirm": true}, map[string]any{"reason": "contractor ended early"}, map[string]any{"confirm": true, "reason": "abcd"}} {
+		require.Equal(t, 422, call(t, "POST", "/admin/people/"+id.String()+"/accounts/google_workspace/disable", u.acme, body).Status, fmt.Sprint(body))
+	}
+	require.Equal(t, 0, e.count(t, `SELECT count(*) FROM integration_actions WHERE tenant_id=$1 AND employee_id=$2 AND kind='suspend'`, e.id, id))
+	d := call(t, "POST", "/admin/people/"+id.String()+"/accounts/google_workspace/disable", u.acme, map[string]any{"confirm": true, "reason": "Laptop reported stolen"})
 	require.Equal(t, 200, d.Status, string(d.Body))
 	require.Equal(t, "suspend", d.Data()["action"])
 	require.Equal(t, "google_workspace", d.Data()["provider"])
 	require.Equal(t, "queued", d.Data()["status"])
 	require.Equal(t, id.String(), d.Data()["employee_id"])
-	again := call(t, "POST", "/admin/people/"+id.String()+"/accounts/google_workspace/disable", u.acme, nil)
+	again := call(t, "POST", "/admin/people/"+id.String()+"/accounts/google_workspace/disable", u.acme, map[string]any{"confirm": true, "reason": "Laptop reported stolen"})
 	require.Equal(t, d.Data()["id"], again.Data()["id"], "repeating while open returns the same action")
 	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM integration_actions WHERE tenant_id=$1 AND employee_id=$2 AND kind='suspend'`, e.id, id))
-	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM audit_log WHERE tenant_id=$1 AND action='integrations.account.disable' AND payload LIKE '%'||$2||'%'`, e.id, id.String()))
+	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM audit_log WHERE tenant_id=$1 AND action='integrations.account.disable' AND payload LIKE '%'||$2||'%' AND payload LIKE '%Laptop reported stolen%'`, e.id, id.String()), "the reason is in the audit trail")
 
 	require.GreaterOrEqual(t, runDue(t, e, time.Now().UTC().Add(time.Minute)), 1)
 	require.Equal(t, "done", e.scalar(t, `SELECT status FROM integration_actions WHERE tenant_id=$1 AND id=$2`, e.id, d.Data()["id"]))
 	require.Equal(t, "suspended", e.scalar(t, `SELECT state FROM integration_accounts WHERE tenant_id=$1 AND employee_id=$2 AND provider='google_workspace'`, e.id, id))
-	require.Equal(t, 409, call(t, "POST", "/admin/people/"+id.String()+"/accounts/google_workspace/disable", u.acme, nil).Status, "already suspended")
+	require.Equal(t, 409, call(t, "POST", "/admin/people/"+id.String()+"/accounts/google_workspace/disable", u.acme, map[string]any{"confirm": true, "reason": "again please"}).Status, "already suspended")
 	require.Equal(t, 404, call(t, "POST", "/admin/people/"+id.String()+"/accounts/slack/disable", u.acme, nil).Status, "no account in that app")
 	require.Equal(t, 404, call(t, "POST", "/admin/people/"+id.String()+"/accounts/nope/disable", u.acme, nil).Status)
 	// a mandatory Idempotency-Key guards the action

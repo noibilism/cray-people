@@ -227,6 +227,22 @@ type txState struct {
 	// deferred run just before COMMIT, inside the same transaction. The audit chain uses this so its per-tenant
 	// advisory lock is held for the insert and the commit only, not for the rest of the handler.
 	deferred []func(ctx context.Context, db DBTX) error
+	// afterCommit run once, only when the transaction really committed. They must not touch the transaction.
+	afterCommit []func()
+}
+
+// AfterCommit queues fn to run after the request transaction committed (never on rollback), for side effects that
+// cannot be undone such as sending mail. Without a request transaction (nil state) fn is not run and false is returned.
+// fn runs in its own goroutine so a slow side effect never delays the response.
+func AfterCommit(ctx context.Context, fn func()) bool {
+	st := stateFrom(ctx)
+	if st == nil || st.tx == nil {
+		return false
+	}
+	st.tx.mu.Lock()
+	st.tx.afterCommit = append(st.tx.afterCommit, fn)
+	st.tx.mu.Unlock()
+	return true
 }
 
 // deferToCommit queues fn to run inside the transaction right before it commits. The caller must have begun the
@@ -303,9 +319,25 @@ func (t *txState) finish(commit bool) error {
 			}
 		}
 		t.deferred = nil
-		return t.tx.Commit()
+		if err := t.tx.Commit(); err != nil {
+			t.afterCommit = nil
+			return err
+		}
+		if hooks := t.afterCommit; len(hooks) > 0 {
+			t.afterCommit = nil
+			go func() {
+				for _, fn := range hooks {
+					func() {
+						defer func() { _ = recover() }()
+						fn()
+					}()
+				}
+			}()
+		}
+		return nil
 	}
 	t.deferred = nil
+	t.afterCommit = nil
 	return t.tx.Rollback()
 }
 

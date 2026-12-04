@@ -8,7 +8,13 @@ import { SField, errProps } from '@/components/employee/selfservice/SField';
 import { errorMessage, isApiError } from '@/lib/errors';
 import { formatDate } from '@/lib/format';
 import { useLinkMyApp, useMyApps } from '@/features/app-linking/hooks';
-import { STATE_CHIP, canLink, handleFormSchema, isConnected, type MyApp } from '@/features/app-linking/schemas';
+import {
+  STATE_CHIP,
+  canLink,
+  handleFormSchema,
+  isConnected,
+  type MyApp,
+} from '@/features/app-linking/schemas';
 
 export function appError(e: unknown, appName: string): string {
   if (isApiError(e) && e.code === 'account_not_found')
@@ -34,7 +40,8 @@ export function MyAppsView() {
     link.mutate(
       { provider: app.provider },
       {
-        onSuccess: (r) => toast.success(`${app.name} linked`, r.externalId ? `Account: ${r.externalId}` : undefined),
+        onSuccess: (r) =>
+          toast.success(`${app.name} linked`, r.externalId ? `Account: ${r.externalId}` : undefined),
         onError: (e) => setErrors((x) => ({ ...x, [app.provider]: appError(e, app.name) })),
         onSettled: () => setBusy(null),
       },
@@ -96,10 +103,15 @@ export function MyAppsView() {
                         </span>
                       </div>
                       {a.state === 'pending' ? (
-                        <p className="mt-3 text-[13px] text-muted">HR will confirm this username, usually within a day.</p>
+                        <p className="mt-3 text-[13px] text-muted">
+                          HR will confirm this username, usually within a day. If it is wrong, ask HR to
+                          reject it so you can send the right one.
+                        </p>
                       ) : null}
                       {a.state === 'suspended' ? (
-                        <p className="mt-3 text-[13px] text-muted">This account is suspended. Contact IT to restore it.</p>
+                        <p className="mt-3 text-[13px] text-muted">
+                          This account is suspended. Contact IT to restore it.
+                        </p>
                       ) : null}
                       {err ? (
                         <p
@@ -175,14 +187,21 @@ function HandleDialog({ app, onClose }: { app: MyApp | null; onClose: () => void
               onClose();
             },
             onError: (e) => {
-              if (isApiError(e) && e.isValidation && e.fieldErrors.handle) setErrors({ handle: e.fieldErrors.handle });
+              if (isApiError(e) && e.isValidation && e.fieldErrors.handle)
+                setErrors({ handle: e.fieldErrors.handle });
               else setFormError(appError(e, app.name));
             },
           },
         );
       }}
     >
-      <SField name="handle" label="Username" required error={errors.handle} hint="For example the name in your profile address.">
+      <SField
+        name="handle"
+        label="Username"
+        required
+        error={errors.handle}
+        hint="For example the name in your profile address."
+      >
         <Input
           data-testid="field-handle"
           value={handle}

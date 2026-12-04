@@ -28,7 +28,7 @@ func lookupServer(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/users.lookupByEmail": // slack
 		switch r.URL.Query().Get("email") {
 		case "ada.obi@acme.com":
-			jsonOut(w, 200, `{"ok":true,"user":{"id":"UADA00001"}}`)
+			jsonOut(w, 200, `{"ok":true,"user":{"id":"UADA00001","profile":{"email":"Ada.Obi@acme.com"}}}`)
 		case "boom@acme.com":
 			jsonOut(w, 200, `{"ok":false,"error":"invalid_auth"}`)
 		default:
@@ -48,7 +48,7 @@ func lookupServer(w http.ResponseWriter, r *http.Request) {
 		e, _ := url.PathUnescape(strings.TrimPrefix(p, "/v1.0/users/"))
 		switch e {
 		case "ada.obi@acme.com":
-			jsonOut(w, 200, `{"id":"ms-object-id","accountEnabled":true}`)
+			jsonOut(w, 200, `{"id":"ms-object-id","accountEnabled":true,"userPrincipalName":"ada.obi@acme.com","mail":"ada.obi@acme.com"}`)
 		case "boom@acme.com":
 			jsonOut(w, 401, `{}`)
 		default:
@@ -124,5 +124,129 @@ func TestSimulatedAccountLookupIsDeterministic(t *testing.T) {
 	}
 	if _, _, err := NewSimulated(SimConfig{Provider: "notion"}).FindAccount(ctx5(t), "x.y@acme.com"); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// strictServer answers lookups with data that is NOT about the address asked for (or is ambiguous): none of it may
+// be taken as the person's account.
+func strictServer(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	switch {
+	case strings.HasSuffix(p, "/token"):
+		jsonOut(w, 200, tokenJSON)
+	case strings.HasPrefix(p, "/admin/directory/v1/users/"): // google
+		e, _ := url.PathUnescape(strings.TrimPrefix(p, "/admin/directory/v1/users/"))
+		switch e {
+		case "alias.ada@acme.com":
+			jsonOut(w, 200, `{"id":"G-ALIAS","primaryEmail":"ada.primary@acme.com","aliases":["alias.ada@acme.com"]}`)
+		case "empty@acme.com":
+			jsonOut(w, 200, `{"id":"G-EMPTY"}`)
+		default:
+			jsonOut(w, 200, `{"id":"G-OTHER","primaryEmail":"someone.else@acme.com"}`)
+		}
+	case p == "/api/users.lookupByEmail": // slack
+		switch r.URL.Query().Get("email") {
+		case "noprofile@acme.com":
+			jsonOut(w, 200, `{"ok":true,"user":{"id":"U-NOEMAIL"}}`)
+		default:
+			jsonOut(w, 200, `{"ok":true,"user":{"id":"U-OTHER","profile":{"email":"someone.else@acme.com"}}}`)
+		}
+	case p == "/scim/directory/dir1/Users": // jira
+		f := r.URL.Query().Get("filter")
+		switch {
+		case strings.Contains(f, "dup@acme.com"):
+			jsonOut(w, 200, `{"Resources":[{"id":"a","userName":"dup@acme.com"},{"id":"b","userName":"dup@acme.com"}]}`)
+		default:
+			jsonOut(w, 200, `{"Resources":[{"id":"J-OTHER","userName":"someone.else@acme.com"}]}`)
+		}
+	case strings.HasPrefix(p, "/v1.0/users/"): // microsoft
+		e, _ := url.PathUnescape(strings.TrimPrefix(p, "/v1.0/users/"))
+		switch e {
+		case "mail.only@acme.com":
+			jsonOut(w, 200, `{"id":"MS-MAIL","userPrincipalName":"mail.only@corp.onmicrosoft.com","mail":"Mail.Only@acme.com"}`)
+		case "empty@acme.com":
+			jsonOut(w, 200, `{"id":"MS-EMPTY"}`)
+		default:
+			jsonOut(w, 200, `{"id":"MS-OTHER","userPrincipalName":"someone.else@acme.com","mail":"someone.else@acme.com"}`)
+		}
+	default:
+		jsonOut(w, 404, `{}`)
+	}
+}
+
+func TestAccountLookupRejectsAnswersAboutSomeoneElse(t *testing.T) {
+	srv := newSrv(t, http.HandlerFunc(strictServer))
+	build := func(name string) AccountLookup {
+		for _, h := range harnesses() {
+			if h.name == name {
+				return h.build(t, testOpts(srv)).(AccountLookup)
+			}
+		}
+		t.Fatalf("no harness %s", name)
+		return nil
+	}
+	find := func(l AccountLookup, email string) (string, bool, error) { return l.FindAccount(ctx5(t), email) }
+
+	t.Run("google", func(t *testing.T) {
+		l := build("google")
+		if id, ok, err := find(l, "ada.obi@acme.com"); err != nil || ok || id != "" {
+			t.Fatalf("other primary email must not match: %q %v %v", id, ok, err)
+		}
+		if _, ok, err := find(l, "empty@acme.com"); err != nil || ok {
+			t.Fatalf("a user without any email must not match: %v %v", ok, err)
+		}
+		if id, ok, err := find(l, "alias.ada@acme.com"); err != nil || !ok || id != "G-ALIAS" {
+			t.Fatalf("an alias of the user does match: %q %v %v", id, ok, err)
+		}
+	})
+	t.Run("slack", func(t *testing.T) {
+		l := build("slack")
+		for _, e := range []string{"ada.obi@acme.com", "noprofile@acme.com"} {
+			if id, ok, err := find(l, e); err != nil || ok || id != "" {
+				t.Fatalf("%s: profile.email must equal the address: %q %v %v", e, id, ok, err)
+			}
+		}
+	})
+	t.Run("jira", func(t *testing.T) {
+		l := build("jira")
+		if id, ok, err := find(l, "ada.obi@acme.com"); err != nil || ok || id != "" {
+			t.Fatalf("userName of another person must not match: %q %v %v", id, ok, err)
+		}
+		if _, ok, err := find(l, "dup@acme.com"); err == nil || ok || !errors.Is(err, ErrConflict) {
+			t.Fatalf("several results are an error, never the first one: %v %v", ok, err)
+		}
+	})
+	t.Run("microsoft", func(t *testing.T) {
+		l := build("microsoft")
+		if id, ok, err := find(l, "ada.obi@acme.com"); err != nil || ok || id != "" {
+			t.Fatalf("other principal must not match: %q %v %v", id, ok, err)
+		}
+		if _, ok, err := find(l, "empty@acme.com"); err != nil || ok {
+			t.Fatalf("a user without upn and mail must not match: %v %v", ok, err)
+		}
+		if id, ok, err := find(l, "mail.only@acme.com"); err != nil || !ok || id != "MS-MAIL" {
+			t.Fatalf("mail matches when the upn differs: %q %v %v", id, ok, err)
+		}
+	})
+}
+
+func TestGitLabNeverMatchesAnEmptyEmail(t *testing.T) {
+	srv := newSrv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v4/users" && r.Method == "GET":
+			jsonOut(w, 200, `[{"id":9,"email":"","state":"active"}]`) // a token that cannot see emails
+		default:
+			t.Errorf("unexpected call %s %s: nothing may act on a user matched by an empty email", r.Method, r.URL.Path)
+			jsonOut(w, 500, `{}`)
+		}
+	}))
+	for _, h := range harnesses() {
+		if h.name != "gitlab" {
+			continue
+		}
+		p := h.build(t, testOpts(srv))
+		if _, err := p.SuspendUser(ctx5(t), UserSpec{Email: "ada.obi@acme.com"}); err == nil || !errors.Is(err, ErrNotFound) {
+			t.Fatalf("a hidden email is not a match: %v", err)
+		}
 	}
 }

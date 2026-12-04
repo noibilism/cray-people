@@ -135,9 +135,26 @@ func (g *google) Test(ctx context.Context) error {
 }
 
 type gUser struct {
-	ID           string `json:"id"`
-	PrimaryEmail string `json:"primaryEmail"`
-	Suspended    bool   `json:"suspended"`
+	ID           string   `json:"id"`
+	PrimaryEmail string   `json:"primaryEmail"`
+	Aliases      []string `json:"aliases"`
+	Suspended    bool     `json:"suspended"`
+}
+
+// hasEmail reports whether email is the user's primary address or one of its aliases (never true for an empty email).
+func (u *gUser) hasEmail(email string) bool {
+	if email == "" {
+		return false
+	}
+	if strings.EqualFold(u.PrimaryEmail, email) {
+		return true
+	}
+	for _, a := range u.Aliases {
+		if strings.EqualFold(a, email) {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *google) get(ctx context.Context, op, email string) (*gUser, error) {
@@ -292,7 +309,7 @@ func (g *google) FindAccount(ctx context.Context, email string) (string, bool, e
 		}
 		return "", false, err
 	}
-	if u.ID == "" {
+	if u.ID == "" || !u.hasEmail(email) {
 		return "", false, nil
 	}
 	return u.ID, true, nil
