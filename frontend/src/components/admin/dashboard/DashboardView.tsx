@@ -10,7 +10,8 @@ import {
   ErrorState,
   EmptyState,
   Kpi,
-  KpiGrid,
+  KpiStrip,
+  KpiCell,
   PageHeader,
   Panel,
   Skeleton,
@@ -207,21 +208,23 @@ function DashboardBody({ d, tab }: { d: Dashboard; tab: string }) {
       </p>
 
       <Block show={all}>
-        <KpiGrid min={170}>
+        <KpiStrip>
           {k.headcount ? (
-            <div data-testid="kpi-headcount">
+            <KpiCell data-testid="kpi-headcount">
               <Kpi
+                flat
                 label="Headcount"
                 value={formatNumber(k.headcount.value)}
                 {...(k.headcount.delta != null ? { delta: k.headcount.delta } : {})}
                 sub={k.headcount.sub}
                 spark={k.headcount.spark ?? []}
               />
-            </div>
+            </KpiCell>
           ) : null}
           {k.payroll_cost ? (
-            <div data-testid="kpi-payroll-cost">
+            <KpiCell data-testid="kpi-payroll-cost">
               <Kpi
+                flat
                 label="Payroll cost"
                 value={money(k.payroll_cost.value)}
                 {...(k.payroll_cost.delta != null ? { delta: k.payroll_cost.delta, deltaInvert: true } : {})}
@@ -229,11 +232,12 @@ function DashboardBody({ d, tab }: { d: Dashboard; tab: string }) {
                 spark={k.payroll_cost.spark ?? []}
                 color={C.navy}
               />
-            </div>
+            </KpiCell>
           ) : null}
           {k.attrition ? (
-            <div data-testid="kpi-attrition">
+            <KpiCell data-testid="kpi-attrition">
               <Kpi
+                flat
                 label="Attrition"
                 value={`${k.attrition.value}%`}
                 {...(k.attrition.delta != null ? { delta: k.attrition.delta, deltaInvert: true } : {})}
@@ -241,11 +245,12 @@ function DashboardBody({ d, tab }: { d: Dashboard; tab: string }) {
                 spark={k.attrition.spark ?? []}
                 color={C.coral}
               />
-            </div>
+            </KpiCell>
           ) : null}
           {k.open_vacancies ? (
-            <div data-testid="kpi-open-vacancies">
+            <KpiCell data-testid="kpi-open-vacancies">
               <Kpi
+                flat
                 label="Open roles"
                 value={formatNumber(k.open_vacancies.value)}
                 {...(k.open_vacancies.delta != null ? { delta: k.open_vacancies.delta } : {})}
@@ -253,22 +258,24 @@ function DashboardBody({ d, tab }: { d: Dashboard; tab: string }) {
                 spark={k.open_vacancies.spark ?? []}
                 color={C.mid}
               />
-            </div>
+            </KpiCell>
           ) : null}
           {k.time_to_hire ? (
-            <div data-testid="kpi-time-to-hire">
+            <KpiCell data-testid="kpi-time-to-hire">
               <Kpi
+                flat
                 label="Time to hire"
                 value={`${k.time_to_hire.value} d`}
                 {...(k.time_to_hire.delta != null ? { delta: k.time_to_hire.delta, deltaInvert: true } : {})}
                 sub={k.time_to_hire.sub}
                 spark={k.time_to_hire.spark ?? []}
               />
-            </div>
+            </KpiCell>
           ) : null}
           {k.compliance ? (
-            <div data-testid="kpi-compliance">
+            <KpiCell data-testid="kpi-compliance">
               <Kpi
+                flat
                 label="Compliance"
                 value={`${k.compliance.value}%`}
                 {...(k.compliance.delta != null ? { delta: k.compliance.delta } : {})}
@@ -276,17 +283,18 @@ function DashboardBody({ d, tab }: { d: Dashboard; tab: string }) {
                 spark={k.compliance.spark ?? []}
                 color={C.yellow}
               />
-            </div>
+            </KpiCell>
           ) : null}
-          <div data-testid="kpi-pending-approvals">
+          <KpiCell data-testid="kpi-pending-approvals">
             <Kpi
+                flat
               label="Pending approvals"
               value={formatNumber(d.approvals?.total ?? 0)}
               sub={d.approvals?.breached ? `${d.approvals.breached} past SLA` : 'None past SLA'}
               color={C.coral}
             />
-          </div>
-        </KpiGrid>
+          </KpiCell>
+        </KpiStrip>
       </Block>
 
       {/* Charts and tables are below the first screen: render them after first paint (fixed-height placeholder, no shift). */}

@@ -38,15 +38,15 @@ export function Panel({
 }) {
   const H = `h${headingLevel}` as 'h2' | 'h3';
   return (
-    <Card className={className} padded={padded}>
-      <div className={cn('mb-4 flex flex-wrap items-center justify-between gap-3', !padded && 'px-6 pt-6')}>
+    <Card className={cn('overflow-hidden', className)} padded={false}>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-[#F3F7FD] px-5 py-3">
         <div className="min-w-0">
-          <H className="text-[17px] font-extrabold tracking-tight">{title}</H>
-          {description ? <p className="mt-0.5 text-[13px] text-muted">{description}</p> : null}
+          <H className="text-[15px] font-extrabold tracking-tight">{title}</H>
+          {description ? <p className="mt-0.5 text-xs text-muted">{description}</p> : null}
         </div>
         {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
       </div>
-      {children}
+      {padded ? <div className="p-5">{children}</div> : children}
     </Card>
   );
 }

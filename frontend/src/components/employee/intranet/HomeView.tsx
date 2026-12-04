@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { EmptyState, ErrorState } from '@/components/ui/EmptyState';
 import { Icon, type IconName } from '@/components/ui/Icon';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { Kpi, KpiCell, KpiStrip } from '@/components/ui/Kpi';
 import { useSession } from '@/lib/auth/context';
 import { errorMessage, isApiError } from '@/lib/errors';
 import { formatDate } from '@/lib/format';
@@ -12,6 +13,7 @@ import { useFeed, useWidgets } from '@/features/intranet/hooks';
 import { firstName, greeting, longDate } from '@/features/shared';
 import { Composer } from './Composer';
 import { FeedCard } from './FeedCard';
+import { progressOf, useOnboarding } from '@/features/onboarding/hooks';
 import { OnboardingCard, PeopleWidgets, QuickLinks, TasksPanel, useMyTasks } from './HomeWidgets';
 
 const ACTIONS: { label: string; short: string; href: string; icon: IconName; phoneOnly?: boolean }[] = [
@@ -39,6 +41,31 @@ function PayCard() {
         {typeof q.data?.leave_days_left === 'number' ? ` · ${q.data.leave_days_left} days of leave left` : ''}
       </p>
     </Link>
+  );
+}
+
+function MyNumbers({ tasks }: { tasks: number }) {
+  const w = useWidgets().data;
+  const ob = progressOf(useOnboarding().data);
+  const next = w?.next_pay_date;
+  const days = next ? Math.max(0, Math.ceil((new Date(next).getTime() - Date.now()) / 86_400_000)) : null;
+  return (
+    <KpiStrip min={150} className="hidden md:flex">
+      <KpiCell>
+        <Kpi flat label="Next pay day" value={next ? formatDate(next, { locale: 'en-GB' }).slice(0, 6) : '-'} sub={days == null ? 'Not scheduled' : `in ${days} ${days === 1 ? 'day' : 'days'}`} />
+      </KpiCell>
+      <KpiCell>
+        <Kpi flat label="Leave left" value={typeof w?.leave_days_left === 'number' ? `${w.leave_days_left} d` : '-'} sub="This year" />
+      </KpiCell>
+      <KpiCell>
+        <Kpi flat label="Needs you" value={tasks} sub={tasks === 1 ? 'task open' : 'tasks open'} color="#F76C6C" />
+      </KpiCell>
+      {ob.total > 0 && ob.done < ob.total ? (
+        <KpiCell>
+          <Kpi flat label="Onboarding" value={`${ob.pct}%`} sub={`${ob.done} of ${ob.total} done`} />
+        </KpiCell>
+      ) : null}
+    </KpiStrip>
   );
 }
 
@@ -140,21 +167,25 @@ export function HomeView() {
       </section>
 
       <PayCard />
+      <MyNumbers tasks={n} />
       <OnboardingCard />
 
-      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[auto_auto_1fr]">
-        <div className="order-1 lg:col-start-2 lg:row-start-2">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="order-2 min-w-0 space-y-5 lg:order-1">
           <TasksPanel />
+          <section aria-labelledby="updates-h" className="space-y-3">
+            <h2 id="updates-h" className="border-b border-line pb-2 text-[15px] font-extrabold tracking-tight">
+              Company updates
+            </h2>
+            <Feed viewerName={name} />
+          </section>
         </div>
-        <div className="order-2 min-w-0 lg:col-start-1 lg:row-span-3 lg:row-start-1">
-          <Feed viewerName={name} />
-        </div>
-        <div className="hidden lg:col-start-2 lg:row-start-1 lg:block">
-          <QuickLinks />
-        </div>
-        <div className="order-3 space-y-5 lg:col-start-2 lg:row-start-3">
+        <aside className="order-1 space-y-5 lg:order-2">
+          <div className="hidden lg:block">
+            <QuickLinks />
+          </div>
           <PeopleWidgets />
-        </div>
+        </aside>
       </div>
     </div>
   );
