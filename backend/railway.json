@@ -5,7 +5,7 @@
     "dockerfilePath": "Dockerfile"
   },
   "deploy": {
-    "startCommand": "/bin/sh -c '/app/crayhr migrate && exec /app/crayhr serve'",
+    "startCommand": "/bin/sh -c '/app/crayhr migrate && if [ \"$BOOTSTRAP_PLATFORM\" = \"true\" ]; then /app/crayhr bootstrap-platform; fi && exec /app/crayhr serve'",
     "healthcheckPath": "/healthz",
     "healthcheckTimeout": 60,
     "restartPolicyType": "ON_FAILURE",
