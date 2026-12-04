@@ -22,6 +22,7 @@ import {
   PerformanceTab,
   TimeOffTab,
 } from './PersonTabs';
+import { PersonAccountsPanel } from './PersonAccountsPanel';
 import { EmployeeStatus } from './status';
 
 const REVEAL_MS = 30_000;
@@ -161,6 +162,8 @@ export function PersonDetailView({ id }: { id: string }) {
         </Panel>
       ) : null}
 
+      {exiting && can('integrations:manage') ? <PersonAccountsPanel personId={p.id} personName={name} prominent /> : null}
+
       <TabList tabs={tabs} active={tab} onChange={setTab} label="Employee record sections" />
       <TabPanel id={tab}>
         {tab === 'overview' ? <OverviewTab p={p} revealed={revealed} onReveal={(field, label) => setRevealField({ field, label })} /> : null}
@@ -171,7 +174,12 @@ export function PersonDetailView({ id }: { id: string }) {
         {tab === 'devices' ? <DevicesTab p={p} /> : null}
         {tab === 'learning' ? <LearningTab p={p} /> : null}
         {tab === 'performance' ? <PerformanceTab p={p} /> : null}
-        {tab === 'access' ? <AccessTab p={p} /> : null}
+        {tab === 'access' ? (
+          <div className="flex flex-col gap-5">
+            <AccessTab p={p} />
+            {exiting || !can('integrations:manage') ? null : <PersonAccountsPanel personId={p.id} personName={name} />}
+          </div>
+        ) : null}
         {tab === 'history' ? <HistoryTab p={p} /> : null}
       </TabPanel>
 

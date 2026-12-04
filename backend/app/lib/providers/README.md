@@ -1,6 +1,6 @@
 # providers
 
-Pure Go library (no DB, no Goravel) for app provisioning in Cray People: real HTTP adapters, a deterministic simulator, webhook verification, a registry and the joiner/mover/leaver planner. The integrations module owns persistence, encryption of secrets and job scheduling; this package only talks to vendors and plans actions.
+Pure Go library (no DB, no Goravel) for app provisioning in Happy People: real HTTP adapters, a deterministic simulator, webhook verification, a registry and the joiner/mover/leaver planner. The integrations module owns persistence, encryption of secrets and job scheduling; this package only talks to vendors and plans actions.
 
 ```
 Provider            interface: Test, Create/Update/Suspend/Activate/DeleteUser, AddToGroup, RemoveFromGroup, ListGroups

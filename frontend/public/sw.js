@@ -1,6 +1,6 @@
-/* Cray People service worker: offline shell only. API responses and HTML are never cached,
+/* Happy People service worker: offline shell only. API responses and HTML are never cached,
    so no personal or tenant data is stored by the worker. */
-const CACHE = 'cray-people-shell-v1';
+const CACHE = 'happy-people-shell-v1';
 const SHELL = ['/offline', '/manifest.webmanifest', '/brand/logo-blue.png', '/icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {

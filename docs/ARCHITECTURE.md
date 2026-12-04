@@ -1,9 +1,9 @@
-# Cray People: architecture and engineering rules
+# Happy People: architecture and engineering rules
 
 Single source of truth for every agent. If code and this file disagree, fix the code or open a change to this file. Do not silently diverge.
 
 ## 1. Product
-Cray People is the HRIS and company intranet for Cray Group (6 entities: GPay Instant Solutions NG, Bloc MFB NG, ERL Payments NG, Mamlaka KE, Global Accelerex GH, UVA Global CA). Two products in one repo, never mixed:
+Happy People is the HRIS and company intranet for Cray Group (6 entities: GPay Instant Solutions NG, Bloc MFB NG, ERL Payments NG, Mamlaka KE, Global Accelerex GH, UVA Global CA). Two products in one repo, never mixed:
 - **Employee portal** (web routes `/…`, API `/api/v1/me/…` and shared read APIs). Mobile app is the same portal as a PWA with a phone layout.
 - **Admin console** (web routes `/admin/…`, API `/api/v1/admin/…`). Every admin API requires an admin permission. The employee portal never links into `/admin` except one "Admin console" link shown only to users who hold an admin role.
 - **Public careers** (`/careers`, API `/api/v1/public/…`), no auth.
@@ -118,7 +118,7 @@ Decision from the product owner: the platform becomes multi-currency, and each e
 - Payroll mock keeps per-country statutory tables but must not assume NGN: amounts and thresholds carry their currency.
 
 ### 11.1 Ledger backend is LedgerTrack (decided)
-All ledgers are managed by **LedgerTrack** (`github.com/noibilism/ledgertrack`, fork of Formance Ledger). Cray People never stores balances as truth; it posts journals and reads balances.
+All ledgers are managed by **LedgerTrack** (`github.com/noibilism/ledgertrack`, fork of Formance Ledger). Happy People never stores balances as truth; it posts journals and reads balances.
 - Implement `LedgerTrackProvider` behind `core.LedgerProvider` (HTTP client, base URL and API key from env `LEDGERTRACK_URL`, `LEDGERTRACK_TOKEN`, secrets encrypted per tenant if stored in DB). `NoopLedger` stays the default when unconfigured, so v1 runs without it.
 - Mapping: one LedgerTrack ledger per entity, named `t-{tenant_slug}-e-{entity_code}`; assets carry currency and precision (`NGN/2`, `USD/2`); each posting set is balanced; the outbox `idempotency_key` is sent as the ledger's idempotency key; journal and transaction ids are stored back on the payroll run, expense or payout.
 - Account naming (draft): `payroll:expense:{pay_group}`, `payroll:payable:net`, `payroll:payable:paye`, `payroll:payable:pension`, `employees:{employee_id}:wallet` (when wallet payouts exist), `expenses:reimbursable`, `entity:cash:{bank}`. Final chart agreed when the ledger work starts.

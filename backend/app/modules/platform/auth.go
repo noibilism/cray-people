@@ -370,7 +370,7 @@ func MFAEnrol(ctx contractshttp.Context) contractshttp.Response {
 	if already {
 		return core.Fail(ctx, core.ErrConflict("MFA is already enabled"))
 	}
-	return core.Raw(ctx, 200, map[string]any{"secret": secret, "otpauth_uri": core.TOTPURI("Cray People Platform", email, secret), "issuer": "Cray People Platform", "account": email})
+	return core.Raw(ctx, 200, map[string]any{"secret": secret, "otpauth_uri": core.TOTPURI("Happy People Platform", email, secret), "issuer": "Happy People Platform", "account": email})
 }
 
 // MFAConfirm handles POST /platform/auth/mfa/confirm: enables MFA and returns recovery codes once.
@@ -685,7 +685,7 @@ func sendAdminInvite(ctx context.Context, db core.DBTX, adminID uuid.UUID, email
 		return err
 	}
 	link := strings.TrimRight(core.Svc().Cfg.WebURL, "/") + "/platform/set-password?token=" + url.QueryEscape(tok)
-	return core.Mail().Send(ctx, core.Message{To: email, Subject: "Your Cray People platform account",
+	return core.Mail().Send(ctx, core.Message{To: email, Subject: "Your Happy People platform account",
 		Body: "Hello " + name + ",\n\nYou have been added as a platform administrator. Set your password (valid 72 hours, single use):\n" + link + "\n"})
 }
 

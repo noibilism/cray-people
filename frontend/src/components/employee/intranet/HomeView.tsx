@@ -14,7 +14,7 @@ import { firstName, greeting, longDate } from '@/features/shared';
 import { Composer } from './Composer';
 import { FeedCard } from './FeedCard';
 import { progressOf, useOnboarding } from '@/features/onboarding/hooks';
-import { OnboardingCard, PeopleWidgets, QuickLinks, TasksPanel, useMyTasks } from './HomeWidgets';
+import { ConnectAppsCard, OnboardingCard, PeopleWidgets, QuickLinks, TasksPanel, useMyTasks } from './HomeWidgets';
 
 const ACTIONS: { label: string; short: string; href: string; icon: IconName; phoneOnly?: boolean }[] = [
   { label: 'Request time off', short: 'Leave', href: '/time-off', icon: 'cal' },
@@ -169,6 +169,7 @@ export function HomeView() {
       <PayCard />
       <MyNumbers tasks={n} />
       <OnboardingCard />
+      <ConnectAppsCard />
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="order-2 min-w-0 space-y-5 lg:order-1">

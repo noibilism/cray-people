@@ -1,5 +1,5 @@
 // Package payengine is a pure (no DB, no HTTP, no framework) payroll library
-// for Cray People: money arithmetic, a rules-as-data calculation engine,
+// for Happy People: money arithmetic, a rules-as-data calculation engine,
 // run-level aggregation, statutory schedules, bank files, payout providers,
 // ledger journals and a payslip PDF renderer.
 //

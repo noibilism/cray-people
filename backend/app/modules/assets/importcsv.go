@@ -37,7 +37,7 @@ type ImportSummary struct {
 	Errors  []ImportError `json:"errors"`
 }
 
-// currencyExponent returns the number of minor unit digits. Cray People currencies all use 2.
+// currencyExponent returns the number of minor unit digits. Happy People currencies all use 2.
 func currencyExponent(cur string) int {
 	switch cur {
 	case "JPY", "KRW", "UGX", "RWF", "XOF", "XAF":

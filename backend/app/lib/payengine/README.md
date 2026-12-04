@@ -1,6 +1,6 @@
 # payengine
 
-Pure Go payroll library for Cray People. No DB, no HTTP, no Goravel imports. The only third-party dependency is `github.com/go-pdf/fpdf` (pinned `v0.9.0`, pure Go) for payslip PDFs.
+Pure Go payroll library for Happy People. No DB, no HTTP, no Goravel imports. The only third-party dependency is `github.com/go-pdf/fpdf` (pinned `v0.9.0`, pure Go) for payslip PDFs.
 
 > **All statutory tables are MOCK.** They are structurally correct (progressive bands, caps, reliefs, tiers, effective dates) but simplified. They are not tax or legal advice and must be replaced by reviewed tables before real payroll. Every rule set carries `"mock": true` and a label containing `MOCK`; every payslip carries `Mock`, `RulesVersion` and `RulesLabel`, and the PDF shows a "MOCK RULES" banner.
 

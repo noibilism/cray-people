@@ -7,7 +7,7 @@ export default function OfflinePage() {
       <EmptyState
         icon="wifiOff"
         title="You are offline"
-        description="Cray People needs a connection for live data. Reconnect and try again."
+        description="Happy People needs a connection for live data. Reconnect and try again."
       />
     </main>
   );

@@ -27,6 +27,8 @@ const config: NextConfig = {
     return [
       { source: '/policies/:id', destination: '/policies?doc=:id', permanent: false },
       { source: '/people/:id', destination: '/directory', permanent: false },
+      // The link-invite notification points at /employee/apps; the employee area lives at the root.
+      { source: '/employee/apps', destination: '/apps', permanent: false },
     ];
   },
   async headers() {

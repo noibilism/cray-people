@@ -260,3 +260,21 @@ func (m *microsoft) ListGroups(ctx context.Context) ([]GroupRef, error) {
 	}
 	return out, nil
 }
+
+// FindAccount returns the Entra object id for a user principal name (users/{upn}). Read-only.
+func (m *microsoft) FindAccount(ctx context.Context, email string) (string, bool, error) {
+	if err := (UserSpec{Email: email}).Validate(); err != nil {
+		return "", false, withOp(err, "microsoft", "find")
+	}
+	u, err := m.get(ctx, "find", UserSpec{Email: email})
+	if err != nil {
+		if isKind(err, ErrNotFound) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	if u == nil || u.ID == "" {
+		return "", false, nil
+	}
+	return u.ID, true, nil
+}

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# Cray People API. Multi-stage, static binary, non-root, no secrets baked in.
+# Happy People API. Multi-stage, static binary, non-root, no secrets baked in.
 FROM golang:1.26.11-alpine3.23 AS build
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 WORKDIR /src

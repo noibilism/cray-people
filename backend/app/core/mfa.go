@@ -228,7 +228,7 @@ func MFAEnrol(ctx contractshttp.Context) contractshttp.Response {
 	if already {
 		return Fail(ctx, ErrConflict("MFA is already enabled. Ask an administrator to reset it."))
 	}
-	return Raw(ctx, 200, map[string]any{"secret": secret, "otpauth_uri": TOTPURI("Cray People", email, secret), "issuer": "Cray People", "account": email})
+	return Raw(ctx, 200, map[string]any{"secret": secret, "otpauth_uri": TOTPURI("Happy People", email, secret), "issuer": "Happy People", "account": email})
 }
 
 // MFAConfirm handles POST /auth/mfa/confirm: proves possession, enables MFA and returns recovery codes once.

@@ -1,4 +1,4 @@
-// k6 load test for Cray People. Thresholds per ARCHITECTURE section 6.
+// k6 load test for Happy People. Thresholds per ARCHITECTURE section 6.
 //   reads:  p95 < 150 ms, p99 < 400 ms     writes: p95 < 300 ms   at 200 concurrent users (1 vCPU target)
 // Run: qa/perf/run-perf.sh   (or: k6 run -e PROFILE=full qa/perf/k6/load.js)
 import http from 'k6/http';

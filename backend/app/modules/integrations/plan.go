@@ -68,8 +68,9 @@ func loadEmployee(ctx context.Context, db core.DBTX, tenantID, employeeID uuid.U
 }
 
 // accountsPack is the access an employee currently holds according to the accounts table.
+// Unverified links (a self reported handle nobody has confirmed) are not access we can act on, so they are left out.
 func accountsPack(ctx context.Context, db core.DBTX, tenantID, employeeID uuid.UUID) (providers.Pack, error) {
-	rows, err := db.QueryContext(ctx, `SELECT provider, items FROM integration_accounts WHERE tenant_id=$1 AND employee_id=$2 AND state <> 'deleted' ORDER BY provider`, tenantID, employeeID)
+	rows, err := db.QueryContext(ctx, `SELECT provider, items FROM integration_accounts WHERE tenant_id=$1 AND employee_id=$2 AND state <> 'deleted' AND verified ORDER BY provider`, tenantID, employeeID)
 	if err != nil {
 		return providers.Pack{}, err
 	}
@@ -249,6 +250,12 @@ func Plan(ctx context.Context, db core.DBTX, tenantID uuid.UUID, req PlanRequest
 		res.Cancelled += int(n)
 	}
 
+	var linked map[string]linkedRef
+	if req.Kind == providers.EventLeaver {
+		if linked, err = linkedRefs(ctx, db, tenantID, emp.ID); err != nil {
+			return res, err
+		}
+	}
 	for _, a := range actions {
 		d, ok := catalogueByRegistry[a.Provider]
 		if !ok {
@@ -259,26 +266,14 @@ func Plan(ctx context.Context, db core.DBTX, tenantID uuid.UUID, req PlanRequest
 			(a.Kind == providers.ActionCreate || a.Kind == providers.ActionAddGroup || a.Kind == providers.ActionActivate) {
 			status = "awaiting_approval"
 		}
-		spec, _ := json.Marshal(a.User)
-		var gref any
-		if a.Group != nil {
-			gj, _ := json.Marshal(a.Group)
-			gref = gj
+		if lr, ok := linked[a.Provider]; ok {
+			a.User = lr.apply(a.User)
 		}
-		deps := a.DependsOn
-		if deps == nil {
-			deps = []string{}
-		}
-		r, err := db.ExecContext(ctx, `INSERT INTO integration_actions (tenant_id, idempotency_key, employee_id, person_name, person_email, provider, kind, event_kind, anchor_date,
-				title, status, manual, user_spec, group_ref, depends_on, run_at, next_attempt_at, reason, requested_by)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16,$17,$18)
-			ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
-			tenantID, a.Key, emp.ID, emp.fullName(), emp.Email, d.ID, string(a.Kind), kind, anchor, actionTitle(a.Kind, d, a.Group), status, a.Manual,
-			spec, gref, deps, a.RunAt, truncate(a.Reason, 300), req.RequestedBy)
+		inserted, err := insertAction(ctx, db, tenantID, emp, d, a, kind, &anchor, status, req.RequestedBy)
 		if err != nil {
 			return res, err
 		}
-		if n, _ := r.RowsAffected(); n > 0 {
+		if inserted {
 			res.Planned++
 		} else {
 			res.Existing++
@@ -305,4 +300,75 @@ func accelerate(ctx context.Context, db core.DBTX, tenantID, employeeID uuid.UUI
 	}
 	n, _ := r.RowsAffected()
 	return int(n), nil
+}
+
+// insertAction stores one planned action (idempotent by key). It reports whether a new row was written.
+func insertAction(ctx context.Context, db core.DBTX, tenantID uuid.UUID, emp *employeeInfo, d *providerDef, a providers.Action, eventKind string, anchor *time.Time, status string, requestedBy *uuid.UUID) (bool, error) {
+	spec, _ := json.Marshal(a.User)
+	var gref any
+	if a.Group != nil {
+		gj, _ := json.Marshal(a.Group)
+		gref = gj
+	}
+	deps := a.DependsOn
+	if deps == nil {
+		deps = []string{}
+	}
+	var anc any
+	if anchor != nil {
+		anc = *anchor
+	}
+	r, err := db.ExecContext(ctx, `INSERT INTO integration_actions (tenant_id, idempotency_key, employee_id, person_name, person_email, provider, kind, event_kind, anchor_date,
+			title, status, manual, user_spec, group_ref, depends_on, run_at, next_attempt_at, reason, requested_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16,$17,$18)
+		ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+		tenantID, a.Key, emp.ID, emp.fullName(), emp.Email, d.ID, string(a.Kind), eventKind, anc, actionTitle(a.Kind, d, a.Group), status, a.Manual,
+		spec, gref, deps, a.RunAt, truncate(a.Reason, 300), requestedBy)
+	if err != nil {
+		return false, err
+	}
+	n, _ := r.RowsAffected()
+	return n > 0, nil
+}
+
+// linkedRef is what we learned when an existing account was linked: the provider's own id and, for handle
+// apps, the handle. Adapters use it instead of guessing the account from the email.
+type linkedRef struct {
+	ExternalID string
+	Handle     string
+	ByHandle   bool
+}
+
+func (l linkedRef) apply(u providers.UserSpec) providers.UserSpec {
+	if l.ByHandle {
+		if l.Handle != "" {
+			u.Username = l.Handle
+		}
+		return u
+	}
+	if l.ExternalID != "" {
+		u.ExternalID = l.ExternalID
+	}
+	return u
+}
+
+// linkedRefs returns the verified linked (not provisioned by us) accounts of an employee keyed by registry name.
+func linkedRefs(ctx context.Context, db core.DBTX, tenantID, employeeID uuid.UUID) (map[string]linkedRef, error) {
+	rows, err := db.QueryContext(ctx, `SELECT provider, external_id, handle, link_source FROM integration_accounts
+		WHERE tenant_id=$1 AND employee_id=$2 AND verified AND state <> 'deleted' AND link_source <> 'provisioned'`, tenantID, employeeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]linkedRef{}
+	for rows.Next() {
+		var prov, ext, handle, src string
+		if err := rows.Scan(&prov, &ext, &handle, &src); err != nil {
+			return nil, err
+		}
+		if d, ok := lookupProvider(prov); ok {
+			out[d.Registry] = linkedRef{ExternalID: ext, Handle: handle, ByHandle: src == "linked_handle"}
+		}
+	}
+	return out, rows.Err()
 }

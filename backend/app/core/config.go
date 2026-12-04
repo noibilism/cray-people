@@ -1,4 +1,4 @@
-// Package core is the platform layer of Cray People: configuration, errors,
+// Package core is the platform layer of Happy People: configuration, errors,
 // tenant-aware database access, authentication, authorisation, auditing,
 // cryptography and the module framework. Modules build on this package and
 // must not bypass it (see docs/MODULE-GUIDE.md).
@@ -187,7 +187,7 @@ func (c *Config) IsDev() bool { return c.Env == "local" || c.Env == "test" }
 // LoadConfig reads configuration from the environment and validates it.
 func LoadConfig() (*Config, error) {
 	c := &Config{
-		AppName:     Env("APP_NAME", "Cray People"),
+		AppName:     Env("APP_NAME", "Happy People"),
 		Env:         strings.ToLower(Env("APP_ENV", "production")),
 		AppURL:      Env("APP_URL", "http://localhost:3000"),
 		WebURL:      Env("WEB_URL", "http://localhost:3001"),

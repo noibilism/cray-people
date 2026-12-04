@@ -2,8 +2,8 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Cray People',
-    short_name: 'Cray People',
+    name: 'Happy People',
+    short_name: 'Happy People',
     description: 'HR, payroll and intranet for your whole group.',
     start_url: '/?source=pwa',
     scope: '/',

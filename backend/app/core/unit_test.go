@@ -191,7 +191,7 @@ func TestTOTPVectorsAndReplay(t *testing.T) {
 	far, _ := TOTPCode(secret, now.Add(-5*time.Minute))
 	_, ok = VerifyTOTP(secret, far, now, 0)
 	require.False(t, ok)
-	require.Contains(t, TOTPURI("Cray People", "a@b.co", secret), "otpauth://totp/")
+	require.Contains(t, TOTPURI("Happy People", "a@b.co", secret), "otpauth://totp/")
 	require.NotEmpty(t, NewTOTPSecret())
 }
 

@@ -1,4 +1,4 @@
-# Frontend guide (Cray People)
+# Frontend guide (Happy People)
 
 For page agents. Foundation lives in `/frontend`. You replace the body of a stub `page.tsx`; you do not touch layouts, `src/components/ui`, `src/lib` or `middleware.ts` without asking the platform agent (add a note to `docs/CORE-REQUESTS.md`).
 

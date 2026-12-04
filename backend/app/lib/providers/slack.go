@@ -308,3 +308,36 @@ func (s *slack) ListGroups(ctx context.Context) ([]GroupRef, error) {
 	}
 	return out, nil
 }
+
+// FindAccount returns the Slack user id for an email (users.lookupByEmail). Read-only.
+func (s *slack) FindAccount(ctx context.Context, email string) (string, bool, error) {
+	if err := (UserSpec{Email: email}).Validate(); err != nil {
+		return "", false, withOp(err, "slack", "find")
+	}
+	var out struct {
+		OK   bool `json:"ok"`
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
+		Error string `json:"error"`
+	}
+	r := request{op: "find", method: "GET", url: s.api + "/users.lookupByEmail?email=" + url.QueryEscape(email), headers: map[string]string{}}
+	resp, err := s.c.callReq(ctx, r, &out)
+	if err != nil {
+		if isKind(err, ErrNotFound) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	if !out.OK {
+		k := slackKind(out.Error)
+		if k == ErrNotFound {
+			return "", false, nil
+		}
+		return "", false, &Error{Kind: k, Provider: "slack", Op: "find", HTTPStatus: resp.status, Msg: s.c.snippet([]byte(out.Error))}
+	}
+	if out.User.ID == "" {
+		return "", false, nil
+	}
+	return out.User.ID, true, nil
+}

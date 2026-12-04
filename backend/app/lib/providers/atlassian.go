@@ -226,3 +226,18 @@ func (a *atlassian) ListGroups(ctx context.Context) ([]GroupRef, error) {
 	}
 	return out, nil
 }
+
+// FindAccount returns the Atlassian account id for an email (SCIM user search by userName). Read-only.
+func (a *atlassian) FindAccount(ctx context.Context, email string) (string, bool, error) {
+	if err := (UserSpec{Email: email}).Validate(); err != nil {
+		return "", false, withOp(err, "jira", "find")
+	}
+	id, err := a.find(ctx, "find", UserSpec{Email: email})
+	if err != nil {
+		if isKind(err, ErrNotFound) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return id, id != "", nil
+}

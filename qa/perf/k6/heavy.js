@@ -1,4 +1,4 @@
-// k6 heavy-path load test for Cray People: every hot read plus the heavy writes, one tagged series per endpoint (tag ep).
+// k6 heavy-path load test for Happy People: every hot read plus the heavy writes, one tagged series per endpoint (tag ep).
 //   qa/perf/run-heavy.sh            (200 VUs, ~4 min)       PROFILE=smoke for 3 VUs / 10 s
 //   THINK=1  mean think time in seconds between iterations (users read the screen); THINK=0 = closed-loop hammering
 // Writes qa/reports/perf-heavy.md / .json (or OUT_MD / OUT_JSON). Gate: reads p95<150 p99<400, writes p95<300, errors<1% (429 reported apart).

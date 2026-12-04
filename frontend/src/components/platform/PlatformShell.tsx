@@ -41,7 +41,7 @@ export function PlatformShell({ children }: { children: ReactNode }) {
             <Link
               href="/platform/tenants"
               className="flex items-center gap-3"
-              aria-label="Cray People platform home"
+              aria-label="Happy People platform home"
             >
               <BrandLogo variant="white" height={24} />
               <span className="rounded-md bg-yellow px-2 py-[3px] text-[11px] font-extrabold tracking-[1px] text-navy">

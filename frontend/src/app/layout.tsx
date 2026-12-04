@@ -9,11 +9,11 @@ import { manrope } from '@/lib/fonts';
 import '@/styles/globals.css';
 
 export const metadata: Metadata = {
-  title: { default: 'Cray People', template: '%s | Cray People' },
+  title: { default: 'Happy People', template: '%s | Happy People' },
   description: 'HR, payroll and intranet for your whole group.',
-  applicationName: 'Cray People',
+  applicationName: 'Happy People',
   manifest: '/manifest.webmanifest',
-  appleWebApp: { capable: true, title: 'Cray People', statusBarStyle: 'default' },
+  appleWebApp: { capable: true, title: 'Happy People', statusBarStyle: 'default' },
   icons: { icon: '/icons/icon-192.png', apple: '/icons/apple-touch-icon.png' },
   robots: { index: false, follow: false },
 };

@@ -1,6 +1,6 @@
 # Backend module agent brief (shared by all module agents)
 
-You build one or two backend modules of Cray People (Goravel/Go, Postgres 16, multi-tenant with RLS). Cloud workspace; never ask the user anything. Be meticulous: a security audit (OWASP + Cloudflare skill + finecomb), a load test and 200+ Playwright tests will run against your work, and the product owner will not sign off on failures.
+You build one or two backend modules of Happy People (Goravel/Go, Postgres 16, multi-tenant with RLS). Cloud workspace; never ask the user anything. Be meticulous: a security audit (OWASP + Cloudflare skill + finecomb), a load test and 200+ Playwright tests will run against your work, and the product owner will not sign off on failures.
 
 ## Read first (binding)
 1. `docs/ARCHITECTURE.md` (all sections: tenancy, security, performance, multi-currency/ledger, QA hooks)

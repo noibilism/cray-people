@@ -128,7 +128,7 @@ func Library(ctx contractshttp.Context) contractshttp.Response {
 			continue
 		}
 		it := libItem{ID: r.Key, Key: r.Key, Name: r.Title, Title: r.Title, Description: r.Description, Category: r.Category, Module: r.Module,
-			Permission: r.Perm, Kind: "system", Owner: "Cray People", Sensitive: r.Pay, Formats: exportFormats, Params: r.Params, Columns: viewColumns(r.visibleCols(p))}
+			Permission: r.Perm, Kind: "system", Owner: "Happy People", Sensitive: r.Pay, Formats: exportFormats, Params: r.Params, Columns: viewColumns(r.visibleCols(p))}
 		if t, ok := last[r.Key]; ok {
 			t := t
 			it.LastRunAt = &t
@@ -178,7 +178,7 @@ func LibraryItem(ctx contractshttp.Context) contractshttp.Response {
 		return core.Fail(ctx, errNoReport)
 	}
 	return core.OK(ctx, libItem{ID: r.Key, Key: r.Key, Name: r.Title, Title: r.Title, Description: r.Description, Category: r.Category, Module: r.Module,
-		Permission: r.Perm, Kind: "system", Owner: "Cray People", Sensitive: r.Pay, Formats: exportFormats, Params: r.Params, Columns: viewColumns(r.visibleCols(p))})
+		Permission: r.Perm, Kind: "system", Owner: "Happy People", Sensitive: r.Pay, Formats: exportFormats, Params: r.Params, Columns: viewColumns(r.visibleCols(p))})
 }
 
 // ReportData handles GET /admin/reports/library/{key}/data?<params>&page=&limit=&sort=: one page of rows.

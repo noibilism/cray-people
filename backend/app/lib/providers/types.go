@@ -227,3 +227,13 @@ func sortedKeys[V any](m map[string]V) []string {
 type UserLookup interface {
 	UserExists(ctx context.Context, email string) (bool, error)
 }
+
+// AccountLookup is implemented by directory providers that can find an existing account by work email.
+// It is read-only: it never creates, changes or deletes anything. It is used to link accounts that
+// already existed before the platform managed them, so leaver handling can act on them.
+// Providers without an email lookup (GitHub, GitLab, Zoho Books and the manual apps) do not implement it.
+type AccountLookup interface {
+	// FindAccount returns the provider's own identifier for the account owning email.
+	// found=false with a nil error means the directory has no such account.
+	FindAccount(ctx context.Context, email string) (externalID string, found bool, err error)
+}

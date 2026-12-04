@@ -297,3 +297,40 @@ func (s *Simulated) UserExists(_ context.Context, email string) (bool, error) {
 	ex, ok := s.users[lc(email)]
 	return ok && !ex.Deleted, nil
 }
+
+// simAbsent reports the deterministic "no such account" rule of the simulator: a local part that starts with
+// "ghost" or "noaccount" never has an account, every other address has one. Accounts the simulator itself
+// created or deleted take precedence.
+func simAbsent(email string) bool {
+	local := lc(email)
+	if i := strings.IndexByte(local, '@'); i >= 0 {
+		local = local[:i]
+	}
+	return strings.HasPrefix(local, "ghost") || strings.HasPrefix(local, "noaccount")
+}
+
+// FindAccount implements AccountLookup deterministically (see simAbsent). Manual apps have no directory.
+func (s *Simulated) FindAccount(_ context.Context, email string) (string, bool, error) {
+	if s.manual != nil {
+		return "", false, newErr(ErrUnsupported, s.cfg.Provider, "find", "no directory lookup")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.gate("find"); err != nil {
+		return "", false, err
+	}
+	if err := (UserSpec{Email: email}).Validate(); err != nil {
+		return "", false, withOp(err, s.cfg.Provider, "find")
+	}
+	k := lc(email)
+	if ex, ok := s.users[k]; ok {
+		if ex.Deleted {
+			return "", false, nil
+		}
+		return ex.ExternalID, true, nil
+	}
+	if simAbsent(k) {
+		return "", false, nil
+	}
+	return simID(s.cfg.Provider, k, "u"), true, nil
+}

@@ -826,9 +826,9 @@ func sendInviteMail(ctx context.Context, ref TenantRef, email, name, link string
 
 func sendInviteOrResetMail(ctx context.Context, ref TenantRef, email, name, purpose, link string, exp time.Time) error {
 	ttl := time.Until(exp)
-	subject, lead := "Reset your Cray People password", "We received a request to reset your password."
+	subject, lead := "Reset your Happy People password", "We received a request to reset your password."
 	if purpose == "invite" {
-		subject, lead = "You have been invited to Cray People", "You have been invited to "+ref.Name+" on Cray People."
+		subject, lead = "You have been invited to Happy People", "You have been invited to "+ref.Name+" on Happy People."
 	}
 	body := fmt.Sprintf("Hello %s,\n\n%s\n\nOpen this link to set your password (valid %s, single use):\n%s\n\nIf you did not expect this email, ignore it.\n", name, lead, ttl.Round(time.Minute), link)
 	return Mail().Send(ctx, Message{To: email, Subject: subject, Body: body})

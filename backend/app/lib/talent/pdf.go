@@ -42,7 +42,7 @@ func SimplePDF(title string, lines []PDFLine) []byte {
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
 		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", content.Len(), content.String()),
-		fmt.Sprintf("<< /Title (%s) /Producer (Cray People) >>", pdfEscape(title)),
+		fmt.Sprintf("<< /Title (%s) /Producer (Happy People) >>", pdfEscape(title)),
 	}
 	var out bytes.Buffer
 	out.WriteString("%PDF-1.4\n")

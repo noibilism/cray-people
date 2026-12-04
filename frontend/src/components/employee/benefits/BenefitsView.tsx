@@ -91,7 +91,7 @@ export function BenefitsView() {
                     <div>
                       <h2 className="text-sm font-extrabold">Your medical details stay with the provider</h2>
                       <p className="mt-1 text-[13px] text-muted">
-                        Cray People keeps your plan, your dependants and the cost. It never stores claims,
+                        Happy People keeps your plan, your dependants and the cost. It never stores claims,
                         diagnoses or treatment.
                       </p>
                     </div>

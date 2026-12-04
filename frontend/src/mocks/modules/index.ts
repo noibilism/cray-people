@@ -13,6 +13,7 @@ import { policyHandlers } from './policies';
 import { profileHandlers } from './profile';
 import { adminCoreHandlers } from './admin-core';
 import { opsAdminHandlers } from './ops-admin';
+import { appLinkingHandlers } from './app-linking';
 
 /**
  * Page agents: add one file per module here (e.g. payroll.ts exporting `payrollHandlers`)
@@ -30,4 +31,6 @@ export const moduleHandlers: HttpHandler[] = [
   ...adminPayrollHandlers, ...adminBenefitsHandlers, ...adminExpenseHandlers, ...recruitmentHandlers, ...workflowSupportHandlers,
   // admin console part C (performance, courses, surveys, assets, policies, news, integrations, reports); last so other owners win
   ...opsAdminHandlers,
+  // account linking (Happy People): employee My apps, admin coverage and person accounts
+  ...appLinkingHandlers,
 ];

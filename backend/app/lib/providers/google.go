@@ -279,3 +279,21 @@ func (g *google) UserExists(ctx context.Context, email string) (bool, error) {
 	}
 	return true, nil
 }
+
+// FindAccount returns the Google user id of the primary email (users.get). Read-only.
+func (g *google) FindAccount(ctx context.Context, email string) (string, bool, error) {
+	if err := (UserSpec{Email: email}).Validate(); err != nil {
+		return "", false, withOp(err, "google", "find")
+	}
+	u, err := g.get(ctx, "find", email)
+	if err != nil {
+		if isKind(err, ErrNotFound) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	if u.ID == "" {
+		return "", false, nil
+	}
+	return u.ID, true, nil
+}

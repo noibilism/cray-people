@@ -759,7 +759,7 @@ func Impersonate(ctx contractshttp.Context) contractshttp.Response {
 		rows.Close()
 		for _, o := range owners {
 			if e := core.Notify(c, o, "security", "Platform support access started",
-				fmt.Sprintf("A Cray People support engineer has read-only access for %d minutes. Reason: %s", req.Minutes, req.Reason), "/admin/settings"); e != nil {
+				fmt.Sprintf("A Happy People support engineer has read-only access for %d minutes. Reason: %s", req.Minutes, req.Reason), "/admin/settings"); e != nil {
 				return e
 			}
 		}

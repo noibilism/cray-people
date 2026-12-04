@@ -68,7 +68,7 @@ var seedCategories = []struct{ key, name string }{
 }
 
 var seedNews = []newsSeed{
-	{"company", "Welcome to Cray People", "Your new home for HR, time off, payslips and company news."},
+	{"company", "Welcome to Happy People", "Your new home for HR, time off, payslips and company news."},
 	{"company", "Annual all-hands next month", "Save the date and send your questions in advance."},
 	{"company", "We crossed 250 colleagues across six entities", "A milestone for the group and a thank you to every team."},
 	{"company", "Q3 results: strongest quarter on record", "Revenue, retention and customer scores all improved."},

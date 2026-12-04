@@ -9,6 +9,7 @@ import (
 	"embed"
 	"io/fs"
 	"os"
+	"time"
 
 	"github.com/goravel/framework/contracts/route"
 
@@ -64,6 +65,19 @@ func (*Module) Register(r route.Router) {
 	a.Get("/integrations/manual-tasks", ListManualTasks)
 	idem().Post("/integrations/manual-tasks", CreateManualTask)
 	idem().Post("/integrations/manual-tasks/{id}/complete", CompleteManualTask)
+
+	// Account linking (docs/API-CONTRACT.md "Account linking (Happy People)").
+	a.Get("/integrations/coverage", Coverage)
+	idem().Post("/integrations/link-existing", LinkExisting)
+	idem().Post("/integrations/link-invites", LinkInvites)
+	idem().Post("/integrations/accounts/{id}/confirm", ConfirmAccount)
+	idem().Post("/integrations/accounts/{id}/reject", RejectAccount)
+	// one person's accounts: the people:read gate here, the integrations scope inside the handler
+	core.WithPerm(core.Admin(r), "people:read").Get("/people/{id}/accounts", PersonAccounts)
+	must().Post("/people/{id}/accounts/{provider}/disable", DisableAccount)
+	// employee self service: the signed in employee's own record only
+	core.Me(r).Get("/apps", MyApps)
+	core.Me(r).Middleware(core.RateLimit("me-apps-link", 20, time.Minute), core.Idempotent(false)).Post("/apps/{provider}/link", MyLinkApp)
 
 	// Inbound webhooks: no session. The tenant slug and the secret per-connector path token select the
 	// connector, the signature authenticates the sender.

@@ -23,6 +23,7 @@ export const WORK_NAV: NavItem[] = [
   { key: 'benefits', label: 'Benefits', href: '/benefits', icon: 'heart' },
   { key: 'expenses', label: 'Expenses', href: '/expenses', icon: 'card' },
   { key: 'devices', label: 'My devices', href: '/devices', icon: 'laptop' },
+  { key: 'apps', label: 'My apps', href: '/apps', icon: 'link' },
   { key: 'surveys', label: 'Surveys', href: '/surveys', icon: 'pulse' },
 ];
 
@@ -47,5 +48,5 @@ export function titleFor(pathname: string, items: NavItem[] = ALL_EMPLOYEE_NAV):
   const hit = [...items]
     .sort((a, b) => b.href.length - a.href.length)
     .find((i) => isActive(pathname, i.href));
-  return hit?.label ?? 'Cray People';
+  return hit?.label ?? 'Happy People';
 }

@@ -306,7 +306,7 @@ func syncCase(ctx context.Context, db core.DBTX, tenantID, caseID uuid.UUID) err
 			return err
 		}
 		if allSuspended(acts) {
-			// SEC2-001: "access revoked" on the case must mean the Cray People login is cut too, not only the connected apps.
+			// SEC2-001: "access revoked" on the case must mean the Happy People login is cut too, not only the connected apps.
 			// No idempotency key on purpose: a refused attempt (last owner, or an owner target) must not leave a "handled" marker
 			// that would swallow the manual button later, and the handler is idempotent. A refusal leaves the case "pending" so
 			// nobody believes the login is closed.

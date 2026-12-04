@@ -9,6 +9,8 @@ import { Panel } from '@/components/ui/Card';
 import { Progress } from '@/components/ui/Progress';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { formatDate } from '@/lib/format';
+import { useMyApps } from '@/features/app-linking/hooks';
+import { isConnected } from '@/features/app-linking/schemas';
 import { progressOf, useOnboarding } from '@/features/onboarding/hooks';
 import { usePolicies } from '@/features/policies/hooks';
 import { useWidgets } from '@/features/intranet/hooks';
@@ -142,6 +144,37 @@ export function OnboardingCard() {
         </Link>
       </div>
       <Progress value={pct} label="Onboarding progress" color="#F6CD58" className="mt-3 !bg-white/20" />
+    </section>
+  );
+}
+
+/** Prompt to link work accounts. Hidden while loading, on error, with no apps, or when all are connected. */
+export function ConnectAppsCard() {
+  const q = useMyApps();
+  const apps = (q.data ?? []).filter((a) => a.available);
+  const done = apps.filter(isConnected).length;
+  if (apps.length === 0 || done === apps.length) return null;
+  return (
+    <section
+      data-testid="connect-apps-card"
+      aria-label="Connect your apps"
+      className="rounded-card border border-line bg-white p-5 shadow-card"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-[17px] font-extrabold">Connect your apps</p>
+          <p className="mt-0.5 text-[13px] text-muted">
+            {done} of {apps.length} connected. Link the accounts you already use at work.
+          </p>
+        </div>
+        <Link
+          href="/apps"
+          className="inline-flex h-10 items-center rounded-ctl bg-navy px-4 text-sm font-extrabold text-white hover:brightness-110"
+        >
+          Connect apps
+        </Link>
+      </div>
+      <Progress value={done} max={apps.length} label="Apps connected" className="mt-3" />
     </section>
   );
 }

@@ -30,6 +30,7 @@ import {
   type App,
   type ProviderMeta,
 } from '@/features/integrations';
+import { CoveragePanel } from './CoveragePanel';
 import { IntegrationsNav } from './IntegrationsNav';
 
 function ConnectDialog({ meta, onClose }: { meta: ProviderMeta | null; onClose: () => void }) {
@@ -312,6 +313,7 @@ export function AppsView() {
               />
             ))}
           </ul>
+          <CoveragePanel />
           <Panel
             title="Lifecycle rules"
             description="Job-driven and idempotent. Every action is written to the activity log."

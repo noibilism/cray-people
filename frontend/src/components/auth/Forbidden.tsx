@@ -18,7 +18,7 @@ export function Forbidden({ home = '/' }: { home?: string }) {
           href={home}
           className="mt-6 inline-flex h-10 items-center rounded-ctl bg-navy px-5 text-sm font-bold text-white"
         >
-          Back to Cray People
+          Back to Happy People
         </Link>
       </div>
     </main>

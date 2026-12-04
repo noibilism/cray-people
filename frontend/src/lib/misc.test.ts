@@ -41,7 +41,7 @@ describe('navigation', () => {
     expect(isActive('/payslips/1', '/payslips')).toBe(true);
     expect(isActive('/payslipsX', '/payslips')).toBe(false);
     expect(titleFor('/time-off')).toBe('Time off');
-    expect(titleFor('/nowhere')).toBe('Cray People');
+    expect(titleFor('/nowhere')).toBe('Happy People');
     expect(TAB_BAR.map((t) => t.label)).toEqual(['Home', 'Time off', 'Pay', 'Learn', 'Me']);
   });
   it('admin nav never points at employee routes', () => {

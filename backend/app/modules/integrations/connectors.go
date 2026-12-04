@@ -98,7 +98,7 @@ func loadCounts(ctx context.Context, db core.DBTX, tenantID uuid.UUID) (map[stri
 		return nil, err
 	}
 	rows.Close()
-	rows, err = db.QueryContext(ctx, `SELECT provider, count(*) FROM integration_accounts WHERE tenant_id=$1 AND state <> 'deleted' GROUP BY provider`, tenantID)
+	rows, err = db.QueryContext(ctx, `SELECT provider, count(*) FROM integration_accounts WHERE tenant_id=$1 AND state <> 'deleted' AND verified GROUP BY provider`, tenantID)
 	if err != nil {
 		return nil, err
 	}
