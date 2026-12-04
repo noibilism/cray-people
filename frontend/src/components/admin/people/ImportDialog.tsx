@@ -48,7 +48,7 @@ export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => 
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Import people from CSV" description="Columns: first_name, last_name, email, plus optional entity, job_title, department, start_date. A department can be its code, its full path (Finance / Settlements) or its name.">
+    <Modal open={open} onClose={onClose} title="Import people from CSV" description="Columns: first_name, last_name, email, plus optional entity, job_title, department, start_date. A department can be its code, its full path (Finance / Settlements) or its name. Optional bio columns: gender (male, female, other, prefer_not_to_say), marital_status (single, married, divorced, widowed, separated, other), nationality and country_of_residence (two letter codes), state_of_origin, lga, blood_group, genotype, alternate_phone, city, state, next_of_kin_name, next_of_kin_relationship, next_of_kin_phone, next_of_kin_address. Rows with a bad value are rejected with the reason.">
       <form
         data-testid="dialog-import"
         className="flex flex-col gap-4"

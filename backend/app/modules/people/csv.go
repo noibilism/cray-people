@@ -27,6 +27,69 @@ var importColumns = map[string]string{
 	"job_title": "job_title", "department": "department", "grade": "grade", "location": "location", "cost_centre": "cost_centre",
 	"manager_email": "manager_email", "employment_type": "employment_type", "start_date": "start_date", "probation_end": "probation_end",
 	"phone": "phone", "personal_email": "personal_email", "country": "country", "pay_currency": "pay_currency", "preferred_name": "preferred_name",
+	"gender": "gender", "marital_status": "marital_status", "nationality": "nationality", "state_of_origin": "state_of_origin", "lga": "lga",
+	"blood_group": "blood_group", "genotype": "genotype", "alternate_phone": "alternate_phone", "city": "city", "state": "state",
+	"country_of_residence": "country_of_residence", "next_of_kin_name": "next_of_kin_name", "next_of_kin_relationship": "next_of_kin_relationship",
+	"next_of_kin_phone": "next_of_kin_phone", "next_of_kin_address": "next_of_kin_address",
+}
+
+// importBio validates the bio columns of a row and returns the cleaned non-empty values. Enum columns accept any
+// letter case and spaces for underscores ("Prefer not to say"); the error names the column and says what is allowed.
+func importBio(v map[string]string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, f := range bioFields {
+		raw := strings.TrimSpace(v[f])
+		if raw == "" {
+			continue
+		}
+		switch f {
+		case "gender", "marital_status":
+			raw = strings.ReplaceAll(strings.ToLower(raw), " ", "_")
+		case "blood_group", "genotype":
+			raw = strings.ToUpper(strings.ReplaceAll(raw, " ", ""))
+		}
+		n, err := normaliseBio(f, raw)
+		if err != nil {
+			return nil, err
+		}
+		if n != "" {
+			out[f] = n
+		}
+	}
+	return out, nil
+}
+
+// applyImportBio writes the bio values that differ from the record and reports whether anything changed.
+func applyImportBio(ctx context.Context, db core.DBTX, p *core.Principal, e *empRec, bio map[string]string) (bool, error) {
+	if len(bio) == 0 {
+		return false, nil
+	}
+	cur, err := loadBio(ctx, db, p.TenantID, e.ID)
+	if err != nil && !isNoRows(err) {
+		return false, err
+	}
+	var changed []string
+	health := false
+	for _, f := range bioFields {
+		nv, ok := bio[f]
+		if !ok || cur[f] == nv {
+			continue
+		}
+		if err := setProfileText(ctx, db, p.TenantID, e.ID, f, nv); err != nil {
+			return false, err
+		}
+		changed = append(changed, f)
+		if bioHealth[f] {
+			health = true
+		}
+	}
+	if len(changed) == 0 {
+		return false, nil
+	}
+	if err := recordAudit(ctx, "people.profile.update", e, nil, map[string]any{"fields": changed}, health, map[string]any{"via": "import"}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 type importRowError struct {
@@ -218,6 +281,10 @@ func importRow(ctx context.Context, db core.DBTX, p *core.Principal, scope *core
 	if !validEmail(email) {
 		return "", core.ErrValidation(map[string]string{"email": "must be a valid email address"})
 	}
+	bio, err := importBio(v)
+	if err != nil {
+		return "", err
+	}
 	var mgrID string
 	if me := strings.ToLower(v["manager_email"]); me != "" {
 		var id uuid.UUID
@@ -231,7 +298,7 @@ func importRow(ctx context.Context, db core.DBTX, p *core.Principal, scope *core
 		mgrID = id.String()
 	}
 	var existing uuid.UUID
-	err := db.QueryRowContext(ctx, `SELECT id FROM employees WHERE tenant_id = $1 AND lower(work_email) = $2`, p.TenantID, email).Scan(&existing)
+	err = db.QueryRowContext(ctx, `SELECT id FROM employees WHERE tenant_id = $1 AND lower(work_email) = $2`, p.TenantID, email).Scan(&existing)
 	if err != nil && !isNoRows(err) {
 		return "", err
 	}
@@ -242,7 +309,11 @@ func importRow(ctx context.Context, db core.DBTX, p *core.Principal, scope *core
 		if err := core.Validate(&req); err != nil {
 			return "", err
 		}
-		if _, err := createEmployee(ctx, db, p, scope, req, "import", alloc); err != nil {
+		ne, err := createEmployee(ctx, db, p, scope, req, "import", alloc)
+		if err != nil {
+			return "", err
+		}
+		if _, err := applyImportBio(ctx, db, p, ne, bio); err != nil {
 			return "", err
 		}
 		return "created", nil
@@ -284,7 +355,11 @@ func importRow(ctx context.Context, db core.DBTX, p *core.Principal, scope *core
 	if err != nil {
 		return "", err
 	}
-	if len(r.Changed) == 0 {
+	bioChanged, err := applyImportBio(ctx, db, p, cur, bio)
+	if err != nil {
+		return "", err
+	}
+	if len(r.Changed) == 0 && !bioChanged {
 		return "skipped", nil
 	}
 	return "updated", nil

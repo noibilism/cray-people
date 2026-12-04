@@ -220,7 +220,7 @@ export function usePayScales(enabled = true) {
 
 export function useCreatePayScale(onDone?: () => void) {
   return useAction<
-    { grade: string; department: string; currency: string; lines: LineBody[] },
+    { grade: string; department: string; currency: string; lines: LineBody[]; structure?: string },
     unknown
   >({
     mutationFn: (v) =>
@@ -283,6 +283,23 @@ export function useSetEmployeePay(employeeId: string, onDone?: () => void) {
     invalidate: [payrollKeys.profile(employeeId), ['people']],
     success: 'Pay saved',
     errorTitle: 'Could not save pay',
+    silentError: true,
+    onDone: () => {
+      void qc.invalidateQueries({ queryKey: payrollKeys.all });
+      onDone?.();
+    },
+  });
+}
+
+/** Set or clear one employee's pension override. An empty body clears it. */
+export function useSetPension(employeeId: string, onDone?: () => void) {
+  const qc = useQueryClient();
+  return useAction<{ employee_bp?: number; employer_bp?: number; opt_out?: boolean }, unknown>({
+    mutationFn: (v) =>
+      api.put(`/admin/payroll/profiles/${employeeId}/pension`, v, { idempotencyKey: newKey(), schema: profileResponse }),
+    invalidate: [payrollKeys.profile(employeeId)],
+    success: 'Pension saved',
+    errorTitle: 'Could not save pension',
     silentError: true,
     onDone: () => {
       void qc.invalidateQueries({ queryKey: payrollKeys.all });

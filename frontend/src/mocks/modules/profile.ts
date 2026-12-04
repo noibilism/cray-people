@@ -23,6 +23,19 @@ export const profileState = {
     manager_name: 'Wanjiru Kamau',
     start_date: '2026-07-15',
     probation_ends: '2027-01-14',
+    gender: 'male',
+    marital_status: 'single',
+    nationality: 'NG',
+    state_of_origin: 'Ogun',
+    lga: 'Abeokuta South',
+    alternate_phone: '+234 802 000 0001',
+    city: 'Lagos',
+    state: 'Lagos',
+    country_of_residence: 'NG',
+    next_of_kin_name: 'Ada Bello',
+    next_of_kin_relationship: 'Sister',
+    next_of_kin_phone: '+234 802 000 0002',
+    next_of_kin_address: '12 Allen Avenue, Ikeja',
   } as Record<string, unknown>,
   documents: [
     { id: 'd1', name: 'Employment contract', type: 'Contract', status: 'Signed' },
@@ -74,6 +87,13 @@ export const profileHandlers = [
   http.post(`${API}/me/change-requests`, async ({ request }) => {
     const b = (await request.json()) as { field?: string; value?: string };
     if (!b.field || !b.value) return bad(422, 'validation_failed', 'Invalid', { value: 'Required' });
+    // blood group and genotype are HR only: the API refuses them as change request fields
+    if (b.field === 'blood_group' || b.field === 'genotype')
+      return bad(422, 'validation_failed', 'Check the highlighted fields', {
+        field: 'is not a field that can be changed by request',
+      });
+    if (b.field === 'gender' && !['male', 'female', 'other', 'prefer_not_to_say'].includes(b.value))
+      return bad(422, 'validation_failed', 'Check the highlighted fields', { value: 'is not an allowed gender' });
     const cr = {
       id: `cr${profileState.requests.length + 1}`,
       field: b.field,

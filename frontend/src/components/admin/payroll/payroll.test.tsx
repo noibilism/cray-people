@@ -146,6 +146,16 @@ describe('Pay structures', () => {
     await waitFor(() => expect(screen.getAllByTestId('row-pay-structure')).toHaveLength(1));
   });
 
+  it('offers the optional pay split in the add dialog', async () => {
+    await openTab();
+    await userEvent.click(screen.getByTestId('btn-add-pay-structure'));
+    const d = await screen.findByTestId('dialog-pay-structure');
+    const select = within(d).getByTestId('field-structure');
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'Standard' })).toBeInTheDocument());
+    expect(within(select).getByRole('option', { name: 'No pay split' })).toBeInTheDocument();
+    expect(select).toHaveValue('');
+  });
+
   it('shows the parts each level is made of', async () => {
     const rows = await openTab();
     expect(within(rows[0]!).getByTestId('pay-structure-parts')).toHaveTextContent('Basic salary, Housing allowance, Transport allowance');

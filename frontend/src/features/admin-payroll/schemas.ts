@@ -379,6 +379,10 @@ export const profileSchema = z.object({
   lines: z.array(payLineSchema).nullish(),
   pay_source: s,
   scale_id: s,
+  /** Per employee pension override: rates in basis points, or an opt out. Null rates mean the country default. */
+  pension: z
+    .object({ employee_bp: n, employer_bp: n, opt_out: z.boolean().nullish() })
+    .nullish(),
 });
 export type PayProfile = z.infer<typeof profileSchema>;
 export const profileResponse = oneOf(profileSchema);

@@ -71,6 +71,9 @@ func seedPeopleExtras(ctx context.Context, db core.DBTX, sc core.SeedCtx) error 
 	if err := seedProfilesAndBanks(ctx, db, sc, emps); err != nil {
 		return err
 	}
+	if err := seedBioData(ctx, db, sc, emps); err != nil {
+		return err
+	}
 	if err := seedDocuments(ctx, db, sc); err != nil {
 		return err
 	}
@@ -310,6 +313,53 @@ func seedChangeRequests(ctx context.Context, db core.DBTX, sc core.SeedCtx, emps
 			ON CONFLICT DO NOTHING`, sc.TenantID, e.ID, c.field, c.current, plain, enc, dj, c.status, nilIfEmpty(c.reason), decidedBy, decided); err != nil {
 			return fmt.Errorf("seed change request %s: %w", c.no, err)
 		}
+	}
+	return nil
+}
+
+type seedPlace struct{ State, LGA, City string }
+
+var seedPlaces = map[string][]seedPlace{
+	"NG": {{"Lagos", "Ikeja", "Lagos"}, {"Ogun", "Abeokuta South", "Abeokuta"}, {"Oyo", "Ibadan North", "Ibadan"}, {"Kano", "Nassarawa", "Kano"}, {"Rivers", "Port Harcourt", "Port Harcourt"}, {"Kwara", "Ilorin West", "Ilorin"}},
+	"KE": {{"Nairobi", "Westlands", "Nairobi"}, {"Mombasa", "Mvita", "Mombasa"}},
+	"GH": {{"Greater Accra", "Accra Metropolitan", "Accra"}, {"Ashanti", "Kumasi Metropolitan", "Kumasi"}},
+	"CA": {{"Ontario", "Toronto", "Toronto"}},
+}
+
+// seedBioData fills the bio fields of seeded profiles that have none yet (idempotent: rows that already have a
+// gender are left alone, so HR edits and imports survive a reseed). Demo data only.
+func seedBioData(ctx context.Context, db core.DBTX, sc core.SeedCtx, emps []seedEmp) error {
+	type bio struct {
+		Emp, Gender, Marital, Nat, SoO, LGA, Blood, Geno, Alt, City, State, Res, NokN, NokR, NokP, NokA string
+	}
+	genders := []string{"male", "female", "female", "male", "other"}
+	marital := []string{"single", "married", "married", "single", "divorced", "widowed"}
+	blood := []string{"O+", "A+", "B+", "O+", "AB+", "A-", "O-", "B-"}
+	geno := []string{"AA", "AA", "AS", "AA", "AS", "AC", "SS"}
+	rels := []string{"Spouse", "Parent", "Sibling", "Friend"}
+	var out []bio
+	for _, e := range emps {
+		h := h32(e.Number)
+		country := e.Country
+		places := seedPlaces[country]
+		if len(places) == 0 {
+			country, places = "NG", seedPlaces["NG"]
+		}
+		pl := places[h%uint32(len(places))]
+		nok := firstNames[(h/5)%uint32(len(firstNames))] + " " + e.Last
+		out = append(out, bio{e.ID.String(), genders[h%uint32(len(genders))], marital[(h/3)%uint32(len(marital))], country, pl.State, pl.LGA,
+			blood[(h/7)%uint32(len(blood))], geno[(h/11)%uint32(len(geno))], fmt.Sprintf("+234809%07d", h%10000000), pl.City, pl.State, country,
+			nok, rels[(h/2)%4], fmt.Sprintf("+234802%07d", (h/3)%10000000), seedStreets[(h/5)%uint32(len(seedStreets))]}) // #nosec G115 -- demo seed data only
+	}
+	j, _ := json.Marshal(out)
+	_, err := db.ExecContext(ctx, `UPDATE employee_profiles p SET gender = x."Gender", marital_status = x."Marital", nationality = x."Nat", state_of_origin = x."SoO", lga = x."LGA",
+			blood_group = x."Blood", genotype = x."Geno", alternate_phone = x."Alt", city = x."City", state = x."State", country_of_residence = x."Res",
+			next_of_kin_name = x."NokN", next_of_kin_relationship = x."NokR", next_of_kin_phone = x."NokP", next_of_kin_address = x."NokA", updated_at = now()
+		FROM jsonb_to_recordset($2::jsonb) AS x("Emp" text, "Gender" text, "Marital" text, "Nat" text, "SoO" text, "LGA" text, "Blood" text, "Geno" text, "Alt" text,
+			"City" text, "State" text, "Res" text, "NokN" text, "NokR" text, "NokP" text, "NokA" text)
+		WHERE p.tenant_id = $1 AND p.employee_id = x."Emp"::uuid AND p.gender IS NULL`, sc.TenantID, string(j))
+	if err != nil {
+		return fmt.Errorf("seed bio data: %w", err)
 	}
 	return nil
 }

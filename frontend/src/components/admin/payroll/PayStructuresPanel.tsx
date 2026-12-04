@@ -6,8 +6,8 @@ import { Chip } from '@/components/ui/Chip';
 import { Panel } from '@/components/ui/Card';
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table';
 import { QueryState } from '@/components/admin/workflow/QueryState';
-import { FormDialog, PickField } from '@/components/admin/people/form';
-import { useComponents, useCreatePayScale, usePatchPayScale, usePayScales } from '@/features/admin-payroll/hooks';
+import { FormDialog, PickField, SelectField } from '@/components/admin/people/form';
+import { useComponents, useConfigList, useCreatePayScale, usePatchPayScale, usePayScales } from '@/features/admin-payroll/hooks';
 import { defaultDrafts, draftsFromLines, linesFromDrafts, type Draft } from '@/features/admin-payroll/lines';
 import { PayLinesEditor } from './PayLinesEditor';
 import type { PayScale } from '@/features/admin-payroll/schemas';
@@ -72,6 +72,11 @@ export function PayStructuresPanel({ canWrite }: { canWrite: boolean }) {
                   </Td>
                   <Td className="text-[13px]" data-testid="pay-structure-parts">
                     {(s.lines ?? []).filter((l) => l.kind === 'earning').map((l) => l.name).join(', ') || 'One amount'}
+                    {s.structure_name ? (
+                      <p className="text-xs text-muted" data-testid="pay-structure-split">
+                        Pay split: {s.structure_name}
+                      </p>
+                    ) : null}
                   </Td>
                   <Td className="text-right font-mono" data-testid="pay-structure-amount">
                     {formatMoney(s.gross_minor, s.currency)}
@@ -104,7 +109,8 @@ export function PayStructuresPanel({ canWrite }: { canWrite: boolean }) {
 function AddPayStructureDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const cur = useDefaultCurrency();
   const comps = useComponents().data ?? [];
-  const [v, setV] = useState({ grade: '', department: '', currency: '' });
+  const splits = (useConfigList('structures').data?.data ?? []).filter((x) => x.status !== 'archived');
+  const [v, setV] = useState({ grade: '', department: '', currency: '', structure: '' });
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
@@ -113,7 +119,7 @@ function AddPayStructureDialog({ open, onClose }: { open: boolean; onClose: () =
   const currency = v.currency || cur;
   const shown = drafts ?? defaultDrafts(comps, currency);
   const create = useCreatePayScale(() => {
-    setV({ grade: '', department: '', currency: '' });
+    setV({ grade: '', department: '', currency: '', structure: '' });
     setDrafts(null);
     onClose();
   });
@@ -128,7 +134,7 @@ function AddPayStructureDialog({ open, onClose }: { open: boolean; onClose: () =
     setLinesError(parsed.error);
     if (Object.keys(errs).length > 0 || Object.keys(parsed.errors).length > 0 || parsed.error) return;
     create.mutate(
-      { grade: v.grade, department: v.department, currency, lines: parsed.lines },
+      { grade: v.grade, department: v.department, currency, lines: parsed.lines, ...(v.structure ? { structure: v.structure } : {}) },
       {
         onError: (e) => {
           const { fields, form } = splitApiError(e);
@@ -164,6 +170,16 @@ function AddPayStructureDialog({ open, onClose }: { open: boolean; onClose: () =
         hint="A department amount also covers the departments below it."
       />
       <PickField kind="currency" name="currency" label="Currency" required value={currency} onChange={set('currency')} error={errors.currency} />
+      <SelectField
+        name="structure"
+        label="Pay split (optional)"
+        value={v.structure}
+        onChange={set('structure')}
+        error={errors.structure}
+        placeholder="No pay split"
+        options={splits.map((x) => ({ value: x.id, label: typeof x.name === 'string' && x.name ? x.name : x.id }))}
+        hint="The salary structure that employees on this pay are tagged with, for example basic and allowance shares."
+      />
       {comps.length === 0 ? (
         <p className="text-[13px] text-muted" data-testid="no-components">
           Add your pay components first (Payroll, Pay components), then come back to set the amounts.

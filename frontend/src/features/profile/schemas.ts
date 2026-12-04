@@ -31,6 +31,19 @@ export const profileSchema = z
     start_date: z.string().nullish(),
     probation_ends: z.string().nullish(),
     avatar_url: z.string().nullish(),
+    gender: z.string().nullish(),
+    marital_status: z.string().nullish(),
+    nationality: z.string().nullish(),
+    state_of_origin: z.string().nullish(),
+    lga: z.string().nullish(),
+    alternate_phone: z.string().nullish(),
+    city: z.string().nullish(),
+    state: z.string().nullish(),
+    country_of_residence: z.string().nullish(),
+    next_of_kin_name: z.string().nullish(),
+    next_of_kin_relationship: z.string().nullish(),
+    next_of_kin_phone: z.string().nullish(),
+    next_of_kin_address: z.string().nullish(),
   })
   .transform((p) => ({
     id: p.id ?? null,
@@ -56,6 +69,19 @@ export const profileSchema = z
     start_date: p.start_date ?? null,
     probation_ends: p.probation_ends ?? null,
     avatar_url: p.avatar_url ?? null,
+    gender: p.gender ?? null,
+    marital_status: p.marital_status ?? null,
+    nationality: p.nationality ?? null,
+    state_of_origin: p.state_of_origin ?? null,
+    lga: p.lga ?? null,
+    alternate_phone: p.alternate_phone ?? null,
+    city: p.city ?? null,
+    state: p.state ?? null,
+    country_of_residence: p.country_of_residence ?? null,
+    next_of_kin_name: p.next_of_kin_name ?? null,
+    next_of_kin_relationship: p.next_of_kin_relationship ?? null,
+    next_of_kin_phone: p.next_of_kin_phone ?? null,
+    next_of_kin_address: p.next_of_kin_address ?? null,
   }));
 export type Profile = z.infer<typeof profileSchema>;
 
@@ -148,7 +174,44 @@ export const FIELD_LABELS: Record<string, string> = {
   emergency_contact_phone: 'Emergency contact phone',
   legal_name: 'Legal name',
   bank_account: 'Bank account',
+  gender: 'Gender',
+  marital_status: 'Marital status',
+  nationality: 'Nationality',
+  state_of_origin: 'State of origin',
+  lga: 'Local government area',
+  alternate_phone: 'Alternate phone',
+  city: 'City',
+  state: 'State',
+  country_of_residence: 'Country of residence',
+  next_of_kin_name: 'Next of kin name',
+  next_of_kin_relationship: 'Next of kin relationship',
+  next_of_kin_phone: 'Next of kin phone',
+  next_of_kin_address: 'Next of kin address',
 };
+
+/**
+ * Bio data an employee can see and ask to change. Blood group and genotype are HR only and never appear here.
+ * Every change goes to HR as a change request.
+ */
+export const BIO_FIELDS = [
+  'gender',
+  'marital_status',
+  'nationality',
+  'state_of_origin',
+  'lga',
+  'alternate_phone',
+  'city',
+  'state',
+  'country_of_residence',
+  'next_of_kin_name',
+  'next_of_kin_relationship',
+  'next_of_kin_phone',
+  'next_of_kin_address',
+] as const;
+export type BioField = (typeof BIO_FIELDS)[number];
+
+export const BIO_PHONE = /^\+?[0-9][0-9 ()-]{5,30}$/;
+export const BIO_COUNTRY = /^[A-Za-z]{2}$/;
 
 /** Fields HR must check before they apply. Everything else is patched directly. */
 export const SENSITIVE_FIELDS = new Set([

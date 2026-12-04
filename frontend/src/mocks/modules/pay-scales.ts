@@ -63,6 +63,7 @@ interface Profile {
   pay_source: 'scale' | 'manual';
   scale_id: string | null;
   status: string;
+  pension?: { employee_bp: number | null; employer_bp: number | null; opt_out: boolean };
 }
 
 const comp = (id: string, code: string, name: string, kind: Comp['kind'], calc: Comp['calc'], sort: number, extra: Partial<Comp> = {}): Comp => ({
@@ -217,7 +218,7 @@ export const payScaleHandlers: HttpHandler[] = [
   }),
   http.get(`${API}/admin/payroll/pay-scales`, () => HttpResponse.json({ data: active() })),
   http.post(`${API}/admin/payroll/pay-scales`, async ({ request }) => {
-    const b = (await request.json()) as { grade?: string; department?: string; currency?: string; gross_minor?: number; lines?: Line[] };
+    const b = (await request.json()) as { grade?: string; department?: string; currency?: string; gross_minor?: number; lines?: Line[]; structure?: string };
     if (!b.grade) return err(422, 'validation_failed', 'Invalid', { grade: 'Choose a level' });
     if (active().some((s) => s.grade_id === b.grade && (s.department_id ?? '') === (b.department ?? '') && s.currency === b.currency))
       return err(409, 'conflict', 'this level already has a pay structure for that department and currency; edit it instead');
@@ -236,8 +237,8 @@ export const payScaleHandlers: HttpHandler[] = [
       currency: b.currency ?? 'NGN',
       gross_minor: b.lines ? w.gross : (b.gross_minor ?? 0),
       lines: w.out,
-      structure: null,
-      structure_name: null,
+      structure: b.structure ?? null,
+      structure_name: b.structure ? 'Standard' : null,
       status: 'active',
     };
     scales.push(row);
@@ -260,6 +261,19 @@ export const payScaleHandlers: HttpHandler[] = [
     const p = profiles.get(String(params.employee));
     return p ? HttpResponse.json({ data: p }) : err(404, 'not_found', 'Pay profile not found');
   }),
+  http.put(`${API}/admin/payroll/profiles/:employee/pension`, async ({ params, request }) => {
+    const row = profiles.get(String(params.employee));
+    if (!row) return err(422, 'validation_failed', 'Invalid', { pension: "set this employee's pay first" });
+    const b = (await request.json()) as { employee_bp?: number; employer_bp?: number; opt_out?: boolean };
+    if (b.opt_out && (b.employee_bp !== undefined || b.employer_bp !== undefined))
+      return err(422, 'validation_failed', 'Invalid', { opt_out: 'send either an opt out or rates, not both' });
+    if (b.employee_bp !== undefined && b.employee_bp < 800)
+      return err(422, 'validation_failed', 'Invalid', { employee_bp: 'cannot be below the statutory minimum of 8%' });
+    if (b.employer_bp !== undefined && b.employer_bp < 1000)
+      return err(422, 'validation_failed', 'Invalid', { employer_bp: 'cannot be below the statutory minimum of 10%' });
+    row.pension = { employee_bp: b.employee_bp ?? null, employer_bp: b.employer_bp ?? null, opt_out: Boolean(b.opt_out) };
+    return HttpResponse.json({ data: row });
+  }),
   http.put(`${API}/admin/payroll/profiles/:employee`, async ({ params, request }) => {
     const id = String(params.employee);
     const b = (await request.json()) as { gross_minor?: number; lines?: Line[]; apply_scale?: boolean };
@@ -281,6 +295,7 @@ export const payScaleHandlers: HttpHandler[] = [
       pay_source: b.apply_scale ? 'scale' : 'manual',
       scale_id: b.apply_scale && g ? g.id : null,
       status: 'active',
+      pension: profiles.get(id)?.pension ?? { employee_bp: null, employer_bp: null, opt_out: false },
     };
     profiles.set(id, row);
     return HttpResponse.json({ data: row }, { status: created ? 201 : 200 });

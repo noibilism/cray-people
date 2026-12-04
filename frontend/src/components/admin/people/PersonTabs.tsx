@@ -34,7 +34,7 @@ import { Can, useSession } from '@/lib/auth/context';
 import { errorMessage, isApiError } from '@/lib/errors';
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 import { ConfirmDialog } from './form';
-import { SetPayDialog } from './PayDialogs';
+import { PensionDialog, SetPayDialog, pensionSummary } from './PayDialogs';
 import {
   AdjustLeaveDialog,
   AssignCourseDialog,
@@ -433,6 +433,7 @@ function PayPanel({ p, currency }: { p: PersonDetail; currency: string }) {
   const canRead = canAny(['payroll:run', 'payroll:read']);
   const canSet = can('payroll:run');
   const [open, setOpen] = useState(false);
+  const [pensionOpen, setPensionOpen] = useState(false);
   const profile = useEmployeePay(p.id, canRead);
   const resolved = useResolvedPay({ employee_id: p.id }, canRead);
   const apply = useSetEmployeePay(p.id);
@@ -489,6 +490,21 @@ function PayPanel({ p, currency }: { p: PersonDetail; currency: string }) {
                 ),
               ],
               ['Pay schedule', [p.pay?.pay_group, p.pay?.pay_frequency].filter(Boolean).join(', ') || 'Set up automatically'],
+              ...(pf
+                ? [
+                    [
+                      'Pension',
+                      <span key="pn" className="flex flex-wrap items-center gap-2">
+                        <span data-testid="pay-pension">{pensionSummary(pf)}</span>
+                        {canSet ? (
+                          <button type="button" data-testid="btn-edit-pension" className="min-h-11 font-bold text-royal underline" onClick={() => setPensionOpen(true)}>
+                            Change
+                          </button>
+                        ) : null}
+                      </span>,
+                    ] as [string, ReactNode],
+                  ]
+                : []),
             ]}
           />
           {pf && (pf.lines ?? []).length > 0 ? (
@@ -537,6 +553,7 @@ function PayPanel({ p, currency }: { p: PersonDetail; currency: string }) {
           ) : null}
         </>
       )}
+      {pf && canSet ? <PensionDialog employeeId={p.id} profile={pf} open={pensionOpen} onClose={() => setPensionOpen(false)} /> : null}
       <SetPayDialog employeeId={p.id} entityId={pf?.entity_id ?? p.entity_id} currency={cur} profile={pf} suggestion={resolved.data} open={open} onClose={() => setOpen(false)} />
     </Panel>
   );

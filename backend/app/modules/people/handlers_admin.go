@@ -340,18 +340,9 @@ func AdminPatchProfile(ctx contractshttp.Context) contractshttp.Response {
 		if !t.o.Set {
 			continue
 		}
-		v := cleanText(t.o.str(), t.max)
-		if allowed, ok := bioEnums[t.field]; ok && v != "" && !containsStr(allowed, v) {
-			return core.Fail(ctx, core.ErrValidation(map[string]string{t.field: "is not one of: " + strings.Join(allowed, ", ")}))
-		}
-		if t.field == "nationality" || t.field == "country_of_residence" {
-			v = strings.ToUpper(v)
-			if v != "" && (len(v) != 2 || v[0] < 'A' || v[0] > 'Z' || v[1] < 'A' || v[1] > 'Z') {
-				return core.Fail(ctx, core.ErrValidation(map[string]string{t.field: "must be a two letter country code"}))
-			}
-		}
-		if (t.field == "alternate_phone" || t.field == "next_of_kin_phone") && v != "" && !validPhone(v) {
-			return core.Fail(ctx, core.ErrValidation(map[string]string{t.field: "must be a valid phone number"}))
+		v, err := normaliseBio(t.field, t.o.str())
+		if err != nil {
+			return core.Fail(ctx, err)
 		}
 		if err := setProfileText(ctx, db, p.TenantID, id, t.field, v); err != nil {
 			return core.Fail(ctx, internal(err))

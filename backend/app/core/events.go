@@ -2,8 +2,11 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/google/uuid"
@@ -70,23 +73,62 @@ func Emit(ctx context.Context, db DBTX, tenantID uuid.UUID, e DomainEvent) error
 	if e.IdempotencyKey != "" {
 		idem = e.IdempotencyKey
 	}
-	res, err := db.ExecContext(ctx,
+	var rowID uuid.UUID
+	err = db.QueryRowContext(ctx,
 		`INSERT INTO domain_events (tenant_id, name, entity_id, object_type, object_id, actor_id, payload, idempotency_key)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
-		tenantID, e.Name, e.EntityID, e.ObjectType, e.ObjectID, e.ActorID, body, idem)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id`,
+		tenantID, e.Name, e.EntityID, e.ObjectType, e.ObjectID, e.ActorID, body, idem).Scan(&rowID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // duplicate idempotent event: already handled
+	}
 	if err != nil {
 		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil // duplicate idempotent event: already handled
 	}
 	evMu.RLock()
 	hs := append([]EventHandler(nil), evHandlers[e.Name]...)
 	evMu.RUnlock()
-	for _, h := range hs {
-		if err := h(ctx, db, tenantID, e); err != nil {
-			return fmt.Errorf("event %s handler: %w", e.Name, err)
+	for i, h := range hs {
+		if !isolatedEvents[e.Name] {
+			if err := h(ctx, db, tenantID, e); err != nil {
+				return fmt.Errorf("event %s handler: %w", e.Name, err)
+			}
+			continue
 		}
+		if err := runIsolated(ctx, db, tenantID, e, rowID, i, h); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isolatedEvents are events whose handlers must never abort the business change that emitted them. Each handler runs in
+// its own savepoint: when it fails its partial writes are rolled back, the failure is logged and recorded on the
+// domain_events row (status failed, last_error, attempts) for retry, and the emitter and the other handlers carry on.
+var isolatedEvents = map[string]bool{"employee.hired": true}
+
+func runIsolated(ctx context.Context, db DBTX, tenantID uuid.UUID, e DomainEvent, rowID uuid.UUID, idx int, h EventHandler) error {
+	sp := fmt.Sprintf("sp_ev_%d", idx)
+	if _, err := db.ExecContext(ctx, "SAVEPOINT "+sp); err != nil {
+		return err
+	}
+	herr := h(ctx, db, tenantID, e)
+	if herr == nil {
+		_, err := db.ExecContext(ctx, "RELEASE SAVEPOINT "+sp)
+		return err
+	}
+	if _, err := db.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+sp); err != nil {
+		return fmt.Errorf("event %s handler: %w", e.Name, herr) // cannot isolate: fail the transaction as before
+	}
+	_, _ = db.ExecContext(ctx, "RELEASE SAVEPOINT "+sp)
+	slog.Error("domain event handler failed; side effects rolled back, marked for retry", "event", e.Name, "handler", idx, "object_id", e.ObjectID.String(), "error", herr.Error())
+	msg := fmt.Sprintf("handler %d: %s", idx, herr.Error())
+	if len(msg) > 2000 {
+		msg = msg[:2000]
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE domain_events SET status='failed', attempts=attempts+1, last_error=$3, next_attempt_at=now()+interval '1 minute'
+		WHERE tenant_id=$1 AND id=$2`,
+		tenantID, rowID, msg); err != nil {
+		return err
 	}
 	return nil
 }

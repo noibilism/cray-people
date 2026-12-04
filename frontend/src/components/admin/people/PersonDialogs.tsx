@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useToast } from '@/components/ui';
 import { usePersonAction, useRefData, useReveal } from '@/features/people/hooks';
 import { EXIT_REASONS, type PersonDetail } from '@/features/people/schemas';
 import { errorMessage, isApiError } from '@/lib/errors';
 import { FormDialog, PickField, SelectField, TextAreaField, TextField } from './form';
+import { usePayChangeNotice } from './PayChangeNotice';
 
 type Errors = Record<string, string>;
 
@@ -57,38 +58,51 @@ const req = (v: Record<string, string>, ...keys: string[]): Errors =>
   Object.fromEntries(keys.filter((k) => !v[k]?.trim()).map((k) => [k, 'This field is required']));
 
 export function PromoteDialog({ person, open, onClose }: { person: PersonDetail; open: boolean; onClose: () => void }) {
+  const after = useRef<() => Promise<void>>(async () => {});
   const f = useActionForm(
     open,
     { job_title: person.job_title ?? '', grade: '', effective: today(), reason: '' },
     'promote',
     person.id,
-    onClose,
+    () => {
+      onClose();
+      void after.current();
+    },
     'Promotion recorded',
     (v) => req(v, 'job_title', 'effective'),
     (v) => ({ job_title: v.job_title.trim(), grade: v.grade || undefined, effective: v.effective, reason: v.reason || undefined }),
   );
+  const notice = usePayChangeNotice({ person, grade: f.v.grade, department: '', entity: '', effective: f.v.effective, open, action: 'promotion' });
+  after.current = notice.afterSave;
   return (
     <FormDialog name="promote" open={open} onClose={onClose} title="Promote" description="Effective-dated; shows in the employee history." submitLabel="Promote" loading={f.pending} formError={f.formError} onSubmit={f.submit}>
       <TextField name="job_title" label="New job title" required value={f.v.job_title} onChange={f.set('job_title')} error={f.errors.job_title} />
       <PickField kind="grade" name="grade" label="Grade" value={f.v.grade} onChange={f.set('grade')} emptyLabel="Keep current grade" error={f.errors.grade ?? f.errors.grade_id} />
       <TextField name="effective" label="Effective date" type="date" required value={f.v.effective} onChange={f.set('effective')} error={f.errors.effective} />
       <TextAreaField name="reason" label="Note" value={f.v.reason} onChange={f.set('reason')} error={f.errors.reason} />
+      {notice.node}
     </FormDialog>
   );
 }
 
 export function TransferDialog({ person, open, onClose }: { person: PersonDetail; open: boolean; onClose: () => void }) {
   const locations = useRefData('locations');
+  const after = useRef<() => Promise<void>>(async () => {});
   const f = useActionForm(
     open,
     { entity: person.entity_id ?? '', department: '', location: '', effective: today(), reason: '' },
     'transfer',
     person.id,
-    onClose,
+    () => {
+      onClose();
+      void after.current();
+    },
     'Transfer recorded',
     (v) => req(v, 'effective'),
     (v) => ({ entity_id: v.entity || undefined, department_id: v.department || undefined, location_id: v.location || undefined, effective: v.effective, reason: v.reason || undefined }),
   );
+  const notice = usePayChangeNotice({ person, grade: '', department: f.v.department, entity: f.v.entity, effective: f.v.effective, open, action: 'transfer' });
+  after.current = notice.afterSave;
   return (
     <FormDialog name="transfer" open={open} onClose={onClose} title="Transfer" description="Move to another entity, department or location." submitLabel="Transfer" loading={f.pending} formError={f.formError} onSubmit={f.submit}>
       <PickField kind="entity" name="entity" label="Entity" value={f.v.entity} onChange={f.set('entity')} emptyLabel="Keep current entity" error={f.errors.entity_id ?? f.errors.entity} />
@@ -96,6 +110,7 @@ export function TransferDialog({ person, open, onClose }: { person: PersonDetail
       <SelectField name="location" label="Location" value={f.v.location} onChange={f.set('location')} options={(locations.data ?? []).map((l) => ({ value: l.id, label: l.name }))} placeholder="Keep current location" error={f.errors.location_id ?? f.errors.location} />
       <TextField name="effective" label="Effective date" type="date" required value={f.v.effective} onChange={f.set('effective')} error={f.errors.effective} />
       <TextAreaField name="reason" label="Note" value={f.v.reason} onChange={f.set('reason')} error={f.errors.reason} />
+    {notice.node}
     </FormDialog>
   );
 }

@@ -13,6 +13,7 @@ import { errorMessage, isApiError } from '@/lib/errors';
 import { formatDate } from '@/lib/format';
 import { useBank, useChangeRequests, useDocuments, useProfile } from '@/features/profile/hooks';
 import { safeUrl } from '@/features/shared';
+import { BioPanels } from './BioPanel';
 import { BankChangeDialog, ProfileChangeDialog, UploadDocumentDialog } from './ProfileDialogs';
 import { ProfileNav, isProfileTab, type ProfileTabKey } from './ProfileNav';
 
@@ -118,6 +119,7 @@ function Overview() {
             ) : null}
           </Section>
         </Panel>
+        {p ? <BioPanels profile={p} /> : null}
         <PendingChanges />
       </div>
       <JobPanel />

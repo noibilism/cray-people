@@ -314,3 +314,38 @@ func loadBio(ctx context.Context, db core.DBTX, tenant, emp uuid.UUID) (map[stri
 	}
 	return out, nil
 }
+
+// bioMax is the longest value each bio field accepts.
+var bioMax = map[string]int{"gender": 20, "marital_status": 20, "nationality": 12, "state_of_origin": 80, "lga": 80, "blood_group": 12, "genotype": 12,
+	"alternate_phone": 32, "city": 80, "state": 80, "country_of_residence": 12, "next_of_kin_name": 120, "next_of_kin_relationship": 60,
+	"next_of_kin_phone": 32, "next_of_kin_address": 300}
+
+// bioSelfService are the bio fields an employee may see and ask to change. Blood group and genotype stay HR only.
+var bioSelfService = []string{"gender", "marital_status", "nationality", "state_of_origin", "lga", "alternate_phone", "city", "state",
+	"country_of_residence", "next_of_kin_name", "next_of_kin_relationship", "next_of_kin_phone", "next_of_kin_address"}
+
+var bioLabels = map[string]string{"gender": "Gender", "marital_status": "Marital status", "nationality": "Nationality", "state_of_origin": "State of origin",
+	"lga": "Local government area", "blood_group": "Blood group", "genotype": "Genotype", "alternate_phone": "Alternate phone", "city": "City", "state": "State",
+	"country_of_residence": "Country of residence", "next_of_kin_name": "Next of kin name", "next_of_kin_relationship": "Next of kin relationship",
+	"next_of_kin_phone": "Next of kin phone", "next_of_kin_address": "Next of kin address"}
+
+func isBioField(f string) bool { _, ok := bioMax[f]; return ok }
+
+// normaliseBio cleans and validates one bio value. An empty value is allowed (it clears the field).
+// The error names the field, so callers can use it as a per-field or per-row reason.
+func normaliseBio(field, raw string) (string, error) {
+	v := cleanText(raw, bioMax[field])
+	if allowed, ok := bioEnums[field]; ok && v != "" && !containsStr(allowed, v) {
+		return "", core.ErrValidation(map[string]string{field: "is not one of: " + strings.Join(allowed, ", ")})
+	}
+	if field == "nationality" || field == "country_of_residence" {
+		v = strings.ToUpper(v)
+		if v != "" && (len(v) != 2 || v[0] < 'A' || v[0] > 'Z' || v[1] < 'A' || v[1] > 'Z') {
+			return "", core.ErrValidation(map[string]string{field: "must be a two letter country code"})
+		}
+	}
+	if (field == "alternate_phone" || field == "next_of_kin_phone") && v != "" && !validPhone(v) {
+		return "", core.ErrValidation(map[string]string{field: "must be a valid phone number"})
+	}
+	return v, nil
+}

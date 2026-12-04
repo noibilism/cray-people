@@ -93,6 +93,7 @@ type profileOut struct {
 	PFA               string     `json:"pfa"`
 	NHFNumber         string     `json:"nhf_number"` // masked
 	RentAnnualMinor   int64      `json:"rent_annual_minor"`
+	Pension           pensionOut `json:"pension"` // per employee override of the pension rates, or opt out
 	Status            string     `json:"status"`
 	EffectiveFrom     string     `json:"effective_from"`
 	UpdatedAt         time.Time  `json:"updated_at"`
@@ -129,6 +130,7 @@ func scanProfile(tenant uuid.UUID, r interface{ Scan(...any) error }) (profileOu
 	o.NHFNumber = core.MaskTail(sec.NHFNumber, 4)
 	o.PFA = sec.PFA
 	o.RentAnnualMinor = sec.RentAnnualMinor
+	o.Pension = pensionOf(sec)
 	return o, nil
 }
 
@@ -449,7 +451,6 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 	}
 	// merge with existing secrets so omitted optional fields keep their value
 	existing := paySecrets{}
-	var existingID *uuid.UUID
 	{
 		var id uuid.UUID
 		var enc string
@@ -457,7 +458,6 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 			Scan(&id, &enc)
 		switch {
 		case err == nil:
-			existingID = &id
 			if existing, err = decryptSecrets(tenant, enc); err != nil {
 				return core.Fail(ctx, internal(err))
 			}
@@ -525,16 +525,17 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 	if status == "" {
 		status = "active"
 	}
+	// One statement creates or replaces the row, so two first-time requests racing on the same employee cannot
+	// fail on the (tenant, employee) unique key: the loser updates the winner's row instead of returning a 500.
 	var id uuid.UUID
-	if existingID != nil {
-		id = *existingID
-		_, err = db.ExecContext(ctx, `UPDATE payroll_pay_profiles SET pay_group_id=$3, structure_id=$4, currency=$5, pay_enc=$6, status=$7, effective_from=$8, updated_by=$9, pay_source=$10, scale_id=$11, updated_at=now() WHERE tenant_id=$1 AND id=$2`,
-			tenant, id, groupID, structureID, cur, payEnc, status, eff, actorID, paySource, scaleID)
-	} else {
-		err = db.QueryRowContext(ctx, `INSERT INTO payroll_pay_profiles (tenant_id, employee_id, pay_group_id, structure_id, currency, pay_enc, status, effective_from, updated_by, pay_source, scale_id)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-			tenant, empID, groupID, structureID, cur, payEnc, status, eff, actorID, paySource, scaleID).Scan(&id)
-	}
+	var inserted bool
+	err = db.QueryRowContext(ctx, `INSERT INTO payroll_pay_profiles (tenant_id, employee_id, pay_group_id, structure_id, currency, pay_enc, status, effective_from, updated_by, pay_source, scale_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT (tenant_id, employee_id) DO UPDATE SET pay_group_id=EXCLUDED.pay_group_id, structure_id=EXCLUDED.structure_id, currency=EXCLUDED.currency,
+			pay_enc=EXCLUDED.pay_enc, status=EXCLUDED.status, effective_from=EXCLUDED.effective_from, updated_by=EXCLUDED.updated_by,
+			pay_source=EXCLUDED.pay_source, scale_id=EXCLUDED.scale_id, updated_at=now()
+		RETURNING id, (xmax = 0)`,
+		tenant, empID, groupID, structureID, cur, payEnc, status, eff, actorID, paySource, scaleID).Scan(&id, &inserted)
 	if err != nil {
 		return core.Fail(ctx, internal(err))
 	}
@@ -545,7 +546,7 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil {
 		return core.Fail(ctx, err)
 	}
-	if existingID == nil {
+	if inserted {
 		return core.Created(ctx, o)
 	}
 	return core.OK(ctx, o)

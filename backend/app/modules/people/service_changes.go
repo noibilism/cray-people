@@ -3,6 +3,7 @@ package people
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ const (
 	crPhone
 	crDate
 	crBank
+	crBio
 )
 
 type crSpec struct {
@@ -39,6 +41,13 @@ var crFields = map[string]crSpec{
 	"emergency_contact_relationship": {"Emergency contact relationship", crText, 60, false},
 	"phone":                          {"Phone", crPhone, 32, false},
 	"bank_account":                   {"Bank account", crBank, 34, true},
+}
+
+// Bio data fields an employee can request to change (blood group and genotype are HR only and not listed).
+func init() {
+	for _, f := range bioSelfService {
+		crFields[f] = crSpec{bioLabels[f], crBio, bioMax[f], false}
+	}
 }
 
 const maskedAll = "****"
@@ -62,6 +71,22 @@ func normaliseCR(field, value string, details *changeRequestDetails) (crSpec, st
 		if !validPhone(v) {
 			return spec, "", nil, core.ErrValidation(map[string]string{"value": "must be a valid phone number"})
 		}
+	case crBio:
+		n, err := normaliseBio(field, v)
+		if err != nil {
+			// the request body names the field "value"
+			var ae *core.AppError
+			if errors.As(err, &ae) {
+				if f, ok := ae.Details["fields"].(map[string]string); ok {
+					return spec, "", nil, core.ErrValidation(map[string]string{"value": f[field]})
+				}
+			}
+			return spec, "", nil, err
+		}
+		if n == "" {
+			return spec, "", nil, core.ErrValidation(map[string]string{"value": "cannot be empty"})
+		}
+		v = n
 	case crDate:
 		d, err := parseDate("value", v)
 		if err != nil {
@@ -126,6 +151,9 @@ func currentDisplay(ctx context.Context, db core.DBTX, tenant uuid.UUID, e *empR
 			return "", err
 		}
 		return maskLast4(b.Last4), nil
+	}
+	if spec, ok := crFields[field]; ok && spec.kind == crBio {
+		return pr.Bio[field], nil
 	}
 	return "", nil
 }
@@ -386,6 +414,16 @@ func applyChange(ctx context.Context, db core.DBTX, p *core.Principal, e *empRec
 		}
 	case "date_of_birth":
 		if err := setProfileSecret(ctx, db, tenant, e.ID, "date_of_birth", value); err != nil {
+			return err
+		}
+	case "gender", "marital_status", "nationality", "state_of_origin", "lga", "alternate_phone", "city", "state", "country_of_residence",
+		"next_of_kin_name", "next_of_kin_relationship", "next_of_kin_phone", "next_of_kin_address":
+		// re-validate at approval: the stored value is trusted no further than the API that wrote it
+		v, err := normaliseBio(c.Field, value)
+		if err != nil {
+			return err
+		}
+		if err := setProfileText(ctx, db, tenant, e.ID, c.Field, v); err != nil {
 			return err
 		}
 	case "phone":

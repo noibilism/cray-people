@@ -76,6 +76,25 @@ export function useRequestBankChange() {
   });
 }
 
+/** One change request per edited bio field; HR approves each. Returns the number sent. */
+export function useRequestBioChanges() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (changes: Record<string, string>) => {
+      let sent = 0;
+      for (const [field, value] of Object.entries(changes)) {
+        await api.post('/me/change-requests', { field, value }, { idempotencyKey: crypto.randomUUID() });
+        sent += 1;
+      }
+      return sent;
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['me', 'profile'] });
+      qc.invalidateQueries({ queryKey: ['me', 'change-requests'] });
+    },
+  });
+}
+
 export function useUploadDocument() {
   const qc = useQueryClient();
   return useMutation({

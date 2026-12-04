@@ -102,6 +102,7 @@ func (*Module) Register(r route.Router) {
 	run.Post("/payroll/recurring-items", CreateRecurring)
 	run.Delete("/payroll/recurring-items/{id}", StopRecurring)
 	run.Put("/payroll/profiles/{employee_id}", PutProfile)
+	run.Put("/payroll/profiles/{employee_id}/pension", PutPensionOverride)
 
 	core.WithPerm(core.Admin(r), "payroll:run").Middleware(core.Idempotent(true)).Post("/payroll/runs/{id}/reverse", ReverseRun)
 

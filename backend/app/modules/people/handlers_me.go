@@ -46,14 +46,19 @@ func selfProfileView(ctx contractshttp.Context, p *core.Principal, e *empRec) (m
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM change_requests WHERE tenant_id = $1 AND employee_id = $2 AND status = 'pending'`, p.TenantID, e.ID).Scan(&pending); err != nil {
 		return nil, err
 	}
-	return map[string]any{
+	out := map[string]any{
 		"id": e.ID.String(), "employee_number": e.Number, "name": e.name(), "legal_name": legal, "preferred_name": e.Preferred, "first_name": e.First, "last_name": e.Last,
 		"email": e.Email, "personal_email": e.PersonalEmail, "phone": e.Phone, "date_of_birth": dob, "address": pr.Address,
 		"emergency_contact_name": pr.ECName, "emergency_contact_phone": pr.ECPhone, "emergency_contact_relationship": pr.ECRelation,
 		"title": e.Title, "job_title": e.Title, "department": e.Dept, "department_path": e.DeptPath, "entity": e.EntityName, "location": e.Loc, "country": e.Country, "grade": e.Grade,
 		"employment_type": e.EmpType, "manager_id": uuidStrPtr(e.ManagerID), "manager_name": e.ManagerName, "start_date": dateStr(e.Start),
 		"probation_ends": dateStrPtr(e.Probation), "status": apiStatus(e.Status), "avatar_url": nil, "pending_change_requests": pending,
-	}, nil
+	}
+	// bio data the employee may see; blood group and genotype are HR only and never leave in a self-service response
+	for _, f := range bioSelfService {
+		out[f] = pr.Bio[f]
+	}
+	return out, nil
 }
 
 // GetMyProfile handles GET /me/profile.
