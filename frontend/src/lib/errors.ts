@@ -53,7 +53,9 @@ export class ApiError extends Error {
   }
   /** A message safe to show a person, with the request id so support can trace it. */
   get display(): string {
-    return this.requestId ? `${this.message} (ref ${this.requestId})` : this.message;
+    const first = this.isValidation ? Object.values(this.fieldErrors)[0] : undefined;
+    const msg = first ? `${this.message}: ${first}` : this.message;
+    return this.requestId ? `${msg} (ref ${this.requestId})` : msg;
   }
 }
 

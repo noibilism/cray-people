@@ -321,14 +321,9 @@ export function PayTab({
                 {formatMoney(pay.base_salary, cur)}
               </span>
             ) : (
-              <SensitiveValue
-                key="s"
-                masked="Hidden"
-                value={undefined}
-                field="salary"
-                label="salary"
-                onReveal={onReveal}
-              />
+              <span key="s" data-testid="salary-in-payroll">
+                Held in Payroll
+              </span>
             ),
           ],
           ['Currency', cur],

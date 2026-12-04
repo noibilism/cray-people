@@ -56,7 +56,7 @@ describe('api client', () => {
     expect(e.requestId).toBe('req_1');
     expect(e.isValidation).toBe(true);
     expect(e.fieldErrors).toEqual({ email: 'invalid' });
-    expect(e.display).toBe('validation_failed message (ref req_1)');
+    expect(e.display).toBe('validation_failed message: invalid (ref req_1)');
     expect(errorMessage(e)).toContain('ref req_1');
   });
 
