@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { useToast } from '@/components/ui';
-import { putEmployeePay, useResolvedPay } from '@/features/admin-payroll/hooks';
+import { PayLinesEditor } from '@/components/admin/payroll/PayLinesEditor';
+import { putEmployeePay, useComponents, useResolvedPay } from '@/features/admin-payroll/hooks';
+import { bodyFromPayLines, defaultDrafts, draftsFromLines, linesFromDrafts, sameLines, type Draft } from '@/features/admin-payroll/lines';
 import { useCreatePerson } from '@/features/people/hooks';
 import { newPersonSchema } from '@/features/people/schemas';
-import { fromMinor, toMinor } from '@/features/workflow/util';
 import { useSession } from '@/lib/auth/context';
-import { formatMoney } from '@/lib/format';
 import { isApiError, errorMessage } from '@/lib/errors';
 import { FormDialog, PickField, TextField } from './form';
 
@@ -25,19 +25,23 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
   const resolved = useResolvedPay({ entity_id: v.entity, grade_id: v.grade, department_id: v.department }, canSetPay);
   const suggested = resolved.data?.found ? (resolved.data.gross_minor ?? null) : null;
   const payCurrency = resolved.data?.currency?.trim() || v.pay_currency || '';
-  const [pay, setPay] = useState('');
-  const [payTouched, setPayTouched] = useState(false);
-  useEffect(() => {
-    if (!payTouched) setPay(suggested !== null ? fromMinor(suggested, payCurrency) : '');
-  }, [suggested, payCurrency, payTouched]);
+  const allComps = useComponents('active', canSetPay);
+  const comps = (allComps.data ?? []).filter((c) => !c.entity_id || c.entity_id === v.entity);
+  const suggestedLines = resolved.data?.found ? (resolved.data.scale?.lines ?? []) : [];
+  // null until the admin edits: the lines then follow the pay structure for the chosen level and department
+  const [edited, setEdited] = useState<Draft[] | null>(null);
+  const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
+  const [linesError, setLinesError] = useState<string | null>(null);
+  const shown = edited ?? (suggestedLines.length > 0 ? draftsFromLines(suggestedLines, comps, payCurrency || 'USD') : defaultDrafts(comps, payCurrency || 'USD'));
 
   useEffect(() => {
     if (open) {
       setV(empty);
       setErrors({});
       setFormError(null);
-      setPay('');
-      setPayTouched(false);
+      setEdited(null);
+      setLineErrors({});
+      setLinesError(null);
     }
   }, [open]);
   const set = (k: keyof typeof empty) => (val: string) => setV((s) => ({ ...s, [k]: val }));
@@ -63,22 +67,25 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
     if (v.department) body.department_id = v.department;
     if (v.grade) body.grade_id = v.grade;
     if (v.start_date) body.start_date = v.start_date;
-    // pay typed by hand that differs from the pay structure; the structure amount itself is filled in on hire
-    let typed: number | null = null;
-    if (canSetPay && pay.trim()) {
-      typed = toMinor(pay, payCurrency || 'USD');
-      if (typed === null || typed <= 0) {
-        setErrors({ pay: 'Enter the gross pay for one month' });
-        return;
+    // pay edited by hand that differs from the pay structure; the structure's own pay is filled in on hire
+    let typed: ReturnType<typeof linesFromDrafts>['lines'] | null = null;
+    if (canSetPay && edited !== null) {
+      const basicBlank = edited.every((d) => !d.value.trim() || d.value.trim() === '0');
+      if (!basicBlank) {
+        const pl = linesFromDrafts(edited, comps, payCurrency || 'USD');
+        setLineErrors(pl.errors);
+        setLinesError(pl.error);
+        if (Object.keys(pl.errors).length > 0 || pl.error) return;
+        if (!(suggestedLines.length > 0 && sameLines(pl.lines, bodyFromPayLines(suggestedLines)))) typed = pl.lines;
       }
     }
     create.mutate(body, {
       onSuccess: async (created) => {
         const name = `${parsed.data.first_name} ${parsed.data.last_name}`;
         const id = (created as { id?: string } | undefined)?.id;
-        if (typed !== null && typed !== suggested && id) {
+        if (typed !== null && id) {
           try {
-            await putEmployeePay(id, { gross_minor: typed });
+            await putEmployeePay(id, { lines: typed });
           } catch (e) {
             toast.error('Employee added, pay not saved', `${errorMessage(e)} Set it from the Pay tab.`);
             onClose();
@@ -132,26 +139,18 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
       </div>
       <PickField kind="grade" name="grade" label="Level" value={v.grade} onChange={set('grade')} error={errors.grade ?? errors.grade_id} placeholder="Select a level" />
       <TextField name="start_date" label="Start date" type="date" value={v.start_date} onChange={set('start_date')} error={errors.start_date} />
-      {canSetPay ? (
-        <TextField
-          name="pay"
-          label={`Gross pay per month${payCurrency ? ` (${payCurrency})` : ''}`}
-          value={pay}
-          onChange={(x) => {
-            setPay(x);
-            setPayTouched(true);
-          }}
-          error={errors.pay}
-          inputMode="decimal"
-          autoComplete="off"
-          hint={
-            suggested !== null
-              ? `From the pay structure for this level and department: ${formatMoney(suggested, payCurrency || 'USD')}. Change it to override.`
+      {canSetPay && comps.length > 0 ? (
+        <div className="flex flex-col gap-2" data-testid="onboarding-pay">
+          <p className="text-[13px] font-bold">Pay</p>
+          <p className="text-[13px] text-muted" data-testid="pay-hint">
+            {suggested !== null
+              ? 'Filled from the pay structure for this level and department. Change any part to override it.'
               : v.entity && v.grade
-                ? 'No pay structure matches this level and department. Type the pay, or leave it empty and set it later.'
-                : 'Choose the entity, level and department to fill this from the pay structure, or type it.'
-          }
-        />
+                ? 'No pay structure matches this level and department. Enter the pay, or leave it empty and set it later.'
+                : 'Choose the entity, level and department to fill this from the pay structure, or enter it.'}
+          </p>
+          <PayLinesEditor components={comps} drafts={shown} onChange={setEdited} currency={payCurrency || 'USD'} errors={lineErrors} error={linesError} />
+        </div>
       ) : null}
     </FormDialog>
   );

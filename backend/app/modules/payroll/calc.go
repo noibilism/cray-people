@@ -348,6 +348,10 @@ func calculateRun(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInf
 	if err != nil {
 		return nil, err
 	}
+	comps, err := loadComponentMap(ctx, db, tenant)
+	if err != nil {
+		return nil, err
+	}
 	inputs, err := loadRunInputs(ctx, db, tenant, r.ID)
 	if err != nil {
 		return nil, err
@@ -391,7 +395,7 @@ func calculateRun(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInf
 		}
 		gross := sec.GrossMinor
 		if scale != 10000 {
-			gross = gross * scale / 10000
+			gross = mulBp(gross, scale)
 		}
 		var st *structure
 		if m.structureID != nil {
@@ -399,10 +403,24 @@ func calculateRun(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInf
 				st = &s
 			}
 		}
-		basic, allowances, err := splitSalary(payengine.M(gross, cur), st)
-		if err != nil {
-			addIssue(m.empID, "invalid_salary", m.name+": "+err.Error())
-			continue
+		var basic payengine.Money
+		var allowances []payengine.Allowance
+		var lineDeds []payengine.Deduction
+		if len(sec.Lines) > 0 {
+			// pay made of components: basic, allowances and deductions come from the lines
+			rp, rerr := resolveLines(sec.Lines, comps, r.EntityID, cur)
+			if rerr != nil {
+				addIssue(m.empID, "invalid_salary", m.name+": basic pay is missing or its component is no longer in use")
+				continue
+			}
+			basic, allowances, lineDeds, gross = rp.Basic, rp.Allowances, rp.Deductions, rp.Gross
+		} else {
+			var serr error
+			basic, allowances, serr = splitSalary(payengine.M(gross, cur), st)
+			if serr != nil {
+				addIssue(m.empID, "invalid_salary", m.name+": "+serr.Error())
+				continue
+			}
 		}
 		in := payengine.PayInput{
 			Employee: payengine.EmployeeRef{ID: m.empID.String(), Name: m.name, TaxID: sec.TaxID, PensionID: sec.PensionID, PFA: sec.PFA, NHFNumber: sec.NHFNumber,
@@ -428,6 +446,10 @@ func calculateRun(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInf
 			}
 			return c
 		}
+		for _, d := range lineDeds {
+			d.Code = uniq("C-", d.Code)
+			in.OneOffDeductions = append(in.OneOffDeductions, d)
+		}
 		for _, x := range recurring[m.empID] {
 			if x.currency != cur {
 				addIssue(m.empID, "currency_mismatch", fmt.Sprintf("recurring item %s is in %s, run currency is %s", x.code, x.currency, cur))
@@ -439,7 +461,7 @@ func calculateRun(ctx context.Context, db core.DBTX, tenant uuid.UUID, r *runInf
 			}
 			amt := x.amount
 			if x.method == "percent" {
-				amt = gross * x.percentBp / 10000
+				amt = mulBp(gross, x.percentBp)
 			}
 			if amt > 0 {
 				in.OneOffDeductions = append(in.OneOffDeductions, payengine.Deduction{Code: uniq("R", x.code), Label: x.name, Amount: payengine.M(amt, cur), PreTax: x.preTax})

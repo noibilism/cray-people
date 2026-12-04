@@ -203,11 +203,14 @@ describe('Pay tab', () => {
     const d = await screen.findByTestId('dialog-set-pay');
     expect(await within(d).findByTestId('pay-suggestion')).toHaveTextContent('520,000');
     await user.click(within(d).getByTestId('btn-use-structure'));
-    expect(within(d).getByTestId('field-gross_minor')).toHaveValue('520000');
+    expect(within(d).getByTestId('line-BASIC')).toHaveValue('300000');
+    expect(within(d).getByTestId('lines-gross')).toHaveTextContent('520,000');
     await user.click(within(d).getByTestId('btn-submit'));
     await screen.findByText('Pay saved');
     expect(await within(panel).findByTestId('pay-gross')).toHaveTextContent('520,000');
     expect(within(panel).getByTestId('pay-source')).toHaveTextContent('From pay structure');
+    expect(within(panel).getByTestId('pay-line-BASIC')).toHaveTextContent('300,000');
+    expect(within(panel).getByTestId('pay-line-HOUSING')).toHaveTextContent('140,000');
     expect(within(panel).queryByTestId('btn-apply-structure')).toBeNull();
   });
 
@@ -217,12 +220,15 @@ describe('Pay tab', () => {
     expect(await within(panel).findByTestId('pay-gross')).toHaveTextContent('610,000');
     expect(within(panel).getByTestId('pay-source')).toHaveTextContent('Set by hand');
     expect(within(panel).getByTestId('pay-differs')).toHaveTextContent('520,000');
+    expect(within(panel).getByTestId('pay-one-amount')).toBeInTheDocument();
     await user.click(within(panel).getByTestId('btn-set-pay'));
     const d = await screen.findByTestId('dialog-set-pay');
-    await user.clear(within(d).getByTestId('field-gross_minor'));
+    // older pay is one amount: it starts as basic pay, ready to be split
+    await waitFor(() => expect(within(d).getByTestId('line-BASIC')).toHaveValue('610000'));
+    await user.clear(within(d).getByTestId('line-BASIC'));
     await user.click(within(d).getByTestId('btn-submit'));
-    expect(within(d).getByTestId('error-gross_minor')).toHaveTextContent(/gross pay for one month/);
-    await user.type(within(d).getByTestId('field-gross_minor'), '640,000');
+    expect(within(d).getByTestId('error-lines')).toHaveTextContent(/Basic pay is required/);
+    await user.type(within(d).getByTestId('line-BASIC'), '640,000');
     await user.click(within(d).getByTestId('btn-submit'));
     await screen.findByText('Pay saved');
     expect(await within(panel).findByTestId('pay-gross')).toHaveTextContent('640,000');

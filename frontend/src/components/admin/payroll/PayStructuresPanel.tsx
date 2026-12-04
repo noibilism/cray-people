@@ -6,11 +6,13 @@ import { Chip } from '@/components/ui/Chip';
 import { Panel } from '@/components/ui/Card';
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table';
 import { QueryState } from '@/components/admin/workflow/QueryState';
-import { FormDialog, PickField, TextField } from '@/components/admin/people/form';
-import { useCreatePayScale, usePatchPayScale, usePayScales } from '@/features/admin-payroll/hooks';
+import { FormDialog, PickField } from '@/components/admin/people/form';
+import { useComponents, useCreatePayScale, usePatchPayScale, usePayScales } from '@/features/admin-payroll/hooks';
+import { defaultDrafts, draftsFromLines, linesFromDrafts, type Draft } from '@/features/admin-payroll/lines';
+import { PayLinesEditor } from './PayLinesEditor';
 import type { PayScale } from '@/features/admin-payroll/schemas';
 import { useDefaultCurrency } from '@/features/workflow/hooks';
-import { fromMinor, splitApiError, toMinor } from '@/features/workflow/util';
+import { fromMinor, splitApiError } from '@/features/workflow/util';
 import { formatMoney } from '@/lib/format';
 
 /**
@@ -49,6 +51,7 @@ export function PayStructuresPanel({ canWrite }: { canWrite: boolean }) {
               <tr>
                 <Th>Level</Th>
                 <Th>Applies to</Th>
+                <Th>Parts</Th>
                 <Th className="text-right">Gross pay per month</Th>
                 {canWrite ? <Th className="text-right">Actions</Th> : null}
               </tr>
@@ -67,6 +70,9 @@ export function PayStructuresPanel({ canWrite }: { canWrite: boolean }) {
                       <Chip kind="neutral">All departments</Chip>
                     )}
                   </Td>
+                  <Td className="text-[13px]" data-testid="pay-structure-parts">
+                    {(s.lines ?? []).filter((l) => l.kind === 'earning').map((l) => l.name).join(', ') || 'One amount'}
+                  </Td>
                   <Td className="text-right font-mono" data-testid="pay-structure-amount">
                     {formatMoney(s.gross_minor, s.currency)}
                   </Td>
@@ -74,7 +80,7 @@ export function PayStructuresPanel({ canWrite }: { canWrite: boolean }) {
                     <Td className="text-right">
                       <div className="flex justify-end gap-2">
                         <Button variant="outline" size="sm" data-testid="btn-edit-pay-structure" onClick={() => setEditing(s)}>
-                          Edit amount
+                          Edit
                         </Button>
                         <Button variant="outline" size="sm" data-testid="btn-remove-pay-structure" onClick={() => setRemoving(s)}>
                           Remove
@@ -97,12 +103,18 @@ export function PayStructuresPanel({ canWrite }: { canWrite: boolean }) {
 
 function AddPayStructureDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const cur = useDefaultCurrency();
-  const [v, setV] = useState({ grade: '', department: '', currency: '', amount: '' });
+  const comps = useComponents().data ?? [];
+  const [v, setV] = useState({ grade: '', department: '', currency: '' });
+  const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
+  const [linesError, setLinesError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const currency = v.currency || cur;
+  const shown = drafts ?? defaultDrafts(comps, currency);
   const create = useCreatePayScale(() => {
-    setV({ grade: '', department: '', currency: '', amount: '' });
+    setV({ grade: '', department: '', currency: '' });
+    setDrafts(null);
     onClose();
   });
   const set = (k: keyof typeof v) => (val: string) => setV((s) => ({ ...s, [k]: val }));
@@ -110,16 +122,18 @@ function AddPayStructureDialog({ open, onClose }: { open: boolean; onClose: () =
     setFormError(null);
     const errs: Record<string, string> = {};
     if (!v.grade) errs.grade = 'Choose a level';
-    const minor = toMinor(v.amount, currency);
-    if (minor === null || minor <= 0) errs.gross_minor = 'Enter the gross pay for one month';
+    const parsed = linesFromDrafts(shown, comps, currency);
     setErrors(errs);
-    if (Object.keys(errs).length > 0 || minor === null) return;
+    setLineErrors(parsed.errors);
+    setLinesError(parsed.error);
+    if (Object.keys(errs).length > 0 || Object.keys(parsed.errors).length > 0 || parsed.error) return;
     create.mutate(
-      { grade: v.grade, department: v.department, currency, gross_minor: minor },
+      { grade: v.grade, department: v.department, currency, lines: parsed.lines },
       {
         onError: (e) => {
           const { fields, form } = splitApiError(e);
           setErrors(fields);
+          setLinesError(fields.lines ?? null);
           setFormError(form);
         },
       },
@@ -131,7 +145,7 @@ function AddPayStructureDialog({ open, onClose }: { open: boolean; onClose: () =
       open={open}
       onClose={onClose}
       title="Add pay structure"
-      description="Set what a level earns. Leave the department empty to apply it everywhere."
+      description="Set what a level earns, part by part. Leave the department empty to apply it everywhere."
       submitLabel="Add pay structure"
       loading={create.isPending}
       formError={formError}
@@ -149,37 +163,40 @@ function AddPayStructureDialog({ open, onClose }: { open: boolean; onClose: () =
         clearable
         hint="A department amount also covers the departments below it."
       />
-      <div className="grid gap-4 sm:grid-cols-2">
-        <PickField kind="currency" name="currency" label="Currency" required value={currency} onChange={set('currency')} error={errors.currency} />
-        <TextField
-          name="gross_minor"
-          label="Gross pay per month"
-          required
-          value={v.amount}
-          onChange={set('amount')}
-          error={errors.gross_minor}
-          inputMode="decimal"
-          autoComplete="off"
-        />
-      </div>
+      <PickField kind="currency" name="currency" label="Currency" required value={currency} onChange={set('currency')} error={errors.currency} />
+      {comps.length === 0 ? (
+        <p className="text-[13px] text-muted" data-testid="no-components">
+          Add your pay components first (Payroll, Pay components), then come back to set the amounts.
+        </p>
+      ) : (
+        <PayLinesEditor components={comps} drafts={shown} onChange={setDrafts} currency={currency} errors={lineErrors} error={linesError} />
+      )}
     </FormDialog>
   );
 }
 
 function EditAmountDialog({ scale, onClose }: { scale: PayScale; onClose: () => void }) {
-  const [amount, setAmount] = useState(fromMinor(scale.gross_minor, scale.currency));
-  const [error, setError] = useState<string | null>(null);
+  const comps = useComponents().data ?? [];
+  const [drafts, setDrafts] = useState<Draft[] | null>(null);
+  const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
+  const [linesError, setLinesError] = useState<string | null>(null);
   const patch = usePatchPayScale(scale.id, onClose);
+  // a structure made before components existed is one amount: it starts as basic pay
+  const initial = (): Draft[] => {
+    const fromLines = draftsFromLines(scale.lines, comps, scale.currency);
+    if (fromLines.length > 0) return fromLines;
+    const basic = comps.find((c) => c.is_basic);
+    return basic ? [{ component: basic.id, value: fromMinor(scale.gross_minor, scale.currency) }] : [];
+  };
+  const shown = drafts ?? initial();
   const submit = () => {
-    const minor = toMinor(amount, scale.currency);
-    if (minor === null || minor <= 0) {
-      setError('Enter the gross pay for one month');
-      return;
-    }
-    setError(null);
+    const parsed = linesFromDrafts(shown, comps, scale.currency);
+    setLineErrors(parsed.errors);
+    setLinesError(parsed.error);
+    if (Object.keys(parsed.errors).length > 0 || parsed.error) return;
     patch.mutate(
-      { gross_minor: minor },
-      { onError: (e) => setError(splitApiError(e).fields.gross_minor ?? splitApiError(e).form ?? 'Could not save') },
+      { lines: parsed.lines },
+      { onError: (e) => setLinesError(splitApiError(e).fields.lines ?? splitApiError(e).form ?? 'Could not save') },
     );
   };
   return (
@@ -187,16 +204,17 @@ function EditAmountDialog({ scale, onClose }: { scale: PayScale; onClose: () => 
       name="pay-structure-edit"
       open
       onClose={onClose}
-      title="Edit amount"
-      description="People already on this pay keep it. The new amount is used for new employees and when you apply the structure to someone."
+      title="Edit pay structure"
+      description="People already on this pay keep it. The new amounts are used for new employees and when you apply the structure to someone."
       loading={patch.isPending}
       onSubmit={submit}
     >
       <p className="text-sm font-semibold">
-        {scale.grade_name || scale.grade_code} ·{' '}
-        {scale.scope === 'department' ? scale.department_name : 'All departments'}
+        {scale.grade_name || scale.grade_code} · {scale.scope === 'department' ? scale.department_name : 'All departments'} · {scale.currency}
       </p>
-      <TextField name="gross_minor" label={`Gross pay per month (${scale.currency})`} required value={amount} onChange={setAmount} error={error} inputMode="decimal" autoComplete="off" />
+      {comps.length === 0 ? null : (
+        <PayLinesEditor components={comps} drafts={shown} onChange={setDrafts} currency={scale.currency} errors={lineErrors} error={linesError} />
+      )}
     </FormDialog>
   );
 }

@@ -55,6 +55,58 @@ describe('payroll helpers', () => {
   });
 });
 
+describe('Pay components', () => {
+  const openComponents = async (perms = ['payroll:read', 'payroll:run']) => {
+    mockApi();
+    renderWithApp(<PayrollView />, adminSession({ permissions: perms }));
+    await userEvent.click(await screen.findByTestId('tab-pay-components'));
+    return screen.findAllByTestId('row-component');
+  };
+
+  it('lists earnings and deductions with how each is worked out', async () => {
+    const rows = await openComponents();
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toHaveTextContent('Basic salary');
+    expect(rows[3]).toHaveTextContent('Union dues');
+    expect(rows[3]).toHaveTextContent('% of basic');
+  });
+
+  it('adds a component, refuses a duplicate code, edits flags and stops using one', async () => {
+    await openComponents();
+    await userEvent.click(screen.getByTestId('btn-add-component'));
+    const d = await screen.findByTestId('dialog-component');
+    await userEvent.click(within(d).getByTestId('btn-submit'));
+    expect(within(d).getByTestId('error-name')).toBeInTheDocument();
+    expect(within(d).getByTestId('error-code')).toBeInTheDocument();
+    await userEvent.type(within(d).getByTestId('field-name'), 'Leave allowance');
+    await userEvent.type(within(d).getByTestId('field-code'), 'BASIC');
+    await userEvent.click(within(d).getByTestId('btn-submit'));
+    expect(await within(d).findByTestId('form-error')).toHaveTextContent(/already exists/);
+    await userEvent.clear(within(d).getByTestId('field-code'));
+    await userEvent.type(within(d).getByTestId('field-code'), 'LEAVE');
+    await userEvent.click(within(d).getByTestId('btn-submit'));
+    await screen.findByText('Component added');
+    await waitFor(() => expect(screen.getAllByTestId('row-component')).toHaveLength(5));
+
+    await userEvent.click(screen.getAllByTestId('btn-edit-component')[4]!);
+    const e = await screen.findByTestId('dialog-component-edit');
+    await userEvent.click(within(e).getByTestId('chk-pensionable'));
+    await userEvent.click(within(e).getByTestId('btn-submit'));
+    await screen.findByText('Component updated');
+    await waitFor(() => expect(screen.getAllByTestId('row-component')[4]).toHaveTextContent('Counts for pension'));
+
+    await userEvent.click(screen.getAllByTestId('btn-edit-component')[4]!);
+    await userEvent.click(await screen.findByTestId('btn-archive-component'));
+    await waitFor(() => expect(screen.getAllByTestId('row-component')).toHaveLength(4));
+  });
+
+  it('is read only without payroll:run', async () => {
+    await openComponents(['payroll:read']);
+    expect(screen.queryByTestId('btn-add-component')).toBeNull();
+    expect(screen.queryByTestId('btn-edit-component')).toBeNull();
+  });
+});
+
 describe('Pay structures', () => {
   const openTab = async () => {
     mockApi();
@@ -77,21 +129,26 @@ describe('Pay structures', () => {
     const d = await screen.findByTestId('dialog-pay-structure');
     await userEvent.click(within(d).getByTestId('btn-submit'));
     expect(within(d).getByTestId('error-grade')).toBeInTheDocument();
-    expect(within(d).getByTestId('error-gross_minor')).toBeInTheDocument();
+    expect(within(d).getByTestId('error-lines')).toHaveTextContent(/Basic pay is required/);
     await userEvent.click(within(d).getByTestId('btn-cancel'));
 
     await userEvent.click(screen.getAllByTestId('btn-edit-pay-structure')[0]!);
     const e = await screen.findByTestId('dialog-pay-structure-edit');
-    await userEvent.clear(within(e).getByTestId('field-gross_minor'));
-    await userEvent.type(within(e).getByTestId('field-gross_minor'), '560000');
+    await userEvent.clear(within(e).getByTestId('line-BASIC'));
+    await userEvent.type(within(e).getByTestId('line-BASIC'), '320000');
     await userEvent.click(within(e).getByTestId('btn-submit'));
     await screen.findByText('Pay structure updated');
-    await waitFor(() => expect(screen.getAllByTestId('pay-structure-amount')[0]).toHaveTextContent('560,000'));
+    await waitFor(() => expect(screen.getAllByTestId('pay-structure-amount')[0]).toHaveTextContent('540,000'));
 
     await userEvent.click(screen.getAllByTestId('btn-remove-pay-structure')[1]!);
     const r = await screen.findByTestId('dialog-pay-structure-remove');
     await userEvent.click(within(r).getByTestId('btn-submit'));
     await waitFor(() => expect(screen.getAllByTestId('row-pay-structure')).toHaveLength(1));
+  });
+
+  it('shows the parts each level is made of', async () => {
+    const rows = await openTab();
+    expect(within(rows[0]!).getByTestId('pay-structure-parts')).toHaveTextContent('Basic salary, Housing allowance, Transport allowance');
   });
 
   it('is read only without payroll:run', async () => {

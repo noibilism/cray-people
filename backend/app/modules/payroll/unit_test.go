@@ -240,3 +240,44 @@ func TestSliceHelpers(t *testing.T) {
 	require.Equal(t, "ALPHA_BETA", slugCode("Alpha  Beta!"))
 	require.Equal(t, "ITEM", slugCode("!!!"))
 }
+
+func TestResolveLines(t *testing.T) {
+	ent := uuid.New()
+	other := uuid.New()
+	mk := func(code, kind, calc string, basic bool, entity *uuid.UUID) compOut {
+		return compOut{ID: uuid.New(), Code: code, Name: code, Kind: kind, Calc: calc, IsBasic: basic, Status: "active", EntityID: entity, Taxable: true, Prorate: true}
+	}
+	basic, house := mk("BASIC", "earning", calcFixed, true, nil), mk("HOUSE", "earning", calcPercentBasic, false, nil)
+	coop, tax := mk("COOP", "deduction", calcPercentGross, false, nil), mk("ONLY", "earning", calcFixed, false, &other)
+	comps := compMap{basic.ID: basic, house.ID: house, coop.ID: coop, tax.ID: tax}
+	lines := []payLine{{Component: basic.ID, AmountMinor: 100000}, {Component: house.ID, PercentBp: 5000}, {Component: coop.ID, PercentBp: 1000}, {Component: tax.ID, AmountMinor: 777}}
+
+	r, err := resolveLines(lines, comps, ent, "NGN")
+	require.NoError(t, err)
+	require.EqualValues(t, 150000, r.Gross) // basic 100000 + 50% of basic; the other entity's component is skipped
+	require.EqualValues(t, 100000, r.Basic.Minor)
+	require.Len(t, r.Allowances, 1)
+	require.Len(t, r.Deductions, 1)
+	require.EqualValues(t, 15000, r.Deductions[0].Amount.Minor) // 10% of gross
+
+	// archiving a component stops it being paid; losing basic pay is an error, not a silent zero
+	house.Status = "archived"
+	comps[house.ID] = house
+	r, err = resolveLines(lines, comps, ent, "NGN")
+	require.NoError(t, err)
+	require.EqualValues(t, 100000, r.Gross)
+	basic.Status = "archived"
+	comps[basic.ID] = basic
+	_, err = resolveLines(lines, comps, ent, "NGN")
+	require.Error(t, err)
+}
+
+func TestMulBpNoOverflow(t *testing.T) {
+	require.Equal(t, int64(0), mulBp(0, 5000))
+	require.Equal(t, int64(500), mulBp(1000, 5000))
+	require.Equal(t, int64(3333), mulBp(10000, 3333))
+	big := int64(4503599627370496)
+	require.Equal(t, big, mulBp(big, 10000))
+	require.Equal(t, big/2, mulBp(big, 5000))
+	require.True(t, mulBp(big, 9999) > 0)
+}

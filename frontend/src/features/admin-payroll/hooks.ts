@@ -10,6 +10,8 @@ import {
   entityList,
   lineList,
   payScaleList,
+  payComponentList,
+  payComponentResponse,
   payScaleResponse,
   peopleList,
   profileList,
@@ -218,7 +220,7 @@ export function usePayScales(enabled = true) {
 
 export function useCreatePayScale(onDone?: () => void) {
   return useAction<
-    { grade: string; department: string; currency: string; gross_minor: number },
+    { grade: string; department: string; currency: string; lines: LineBody[] },
     unknown
   >({
     mutationFn: (v) =>
@@ -232,7 +234,7 @@ export function useCreatePayScale(onDone?: () => void) {
 }
 
 export function usePatchPayScale(id: string, onDone?: () => void) {
-  return useAction<{ gross_minor?: number; status?: 'active' | 'archived' }, unknown>({
+  return useAction<{ gross_minor?: number; lines?: LineBody[]; status?: 'active' | 'archived' }, unknown>({
     mutationFn: (v) => api.patch(`/admin/payroll/pay-scales/${id}`, v, { schema: payScaleResponse }),
     invalidate: [payrollKeys.scales],
     success: 'Pay structure updated',
@@ -275,7 +277,7 @@ export function useEmployeePay(employeeId: string, enabled: boolean) {
 
 export function useSetEmployeePay(employeeId: string, onDone?: () => void) {
   const qc = useQueryClient();
-  return useAction<{ gross_minor?: number; apply_scale?: boolean }, unknown>({
+  return useAction<{ gross_minor?: number; lines?: LineBody[]; apply_scale?: boolean }, unknown>({
     mutationFn: (v) =>
       api.put(`/admin/payroll/profiles/${employeeId}`, v, { idempotencyKey: newKey(), schema: profileResponse }),
     invalidate: [payrollKeys.profile(employeeId), ['people']],
@@ -290,6 +292,63 @@ export function useSetEmployeePay(employeeId: string, onDone?: () => void) {
 }
 
 /** Used right after an employee is created, when the id is not known to a hook yet. */
-export function putEmployeePay(employeeId: string, body: { gross_minor?: number; apply_scale?: boolean }) {
+export function putEmployeePay(employeeId: string, body: { gross_minor?: number; lines?: LineBody[]; apply_scale?: boolean }) {
   return api.put(`/admin/payroll/profiles/${employeeId}`, body, { idempotencyKey: newKey(), schema: profileResponse });
+}
+
+export type LineBody = { component: string; amount_minor: number; percent_bp: number };
+
+export function useComponents(status: 'active' | 'archived' = 'active', enabled = true) {
+  return useQuery({
+    enabled,
+    queryKey: [...payrollKeys.all, 'components', status],
+    queryFn: () => api.get('/admin/payroll/components', { query: { status }, schema: payComponentList }),
+  });
+}
+
+export type ComponentBody = {
+  code?: string;
+  name?: string;
+  kind?: 'earning' | 'deduction';
+  calc?: 'fixed' | 'percent_basic' | 'percent_gross';
+  default_minor?: number;
+  default_bp?: number;
+  is_basic?: boolean;
+  taxable?: boolean;
+  pensionable?: boolean;
+  pre_tax?: boolean;
+  prorate?: boolean;
+  entity?: string;
+  status?: 'active' | 'archived';
+};
+
+export function useCreateComponent(onDone?: () => void) {
+  return useAction<ComponentBody, unknown>({
+    mutationFn: (v) => api.post('/admin/payroll/components', v, { idempotencyKey: newKey(), schema: payComponentResponse }),
+    invalidate: [[...payrollKeys.all, 'components']],
+    success: 'Component added',
+    errorTitle: 'Could not add the component',
+    silentError: true,
+    ...(onDone ? { onDone } : {}),
+  });
+}
+
+export function usePatchComponent(id: string, onDone?: () => void) {
+  return useAction<ComponentBody, unknown>({
+    mutationFn: (v) => api.patch(`/admin/payroll/components/${id}`, v, { schema: payComponentResponse }),
+    invalidate: [[...payrollKeys.all, 'components']],
+    success: 'Component updated',
+    errorTitle: 'Could not update the component',
+    silentError: true,
+    ...(onDone ? { onDone } : {}),
+  });
+}
+
+export function useAddStandardComponents() {
+  return useAction<undefined, unknown>({
+    mutationFn: () => api.post('/admin/payroll/components/standard', {}, { idempotencyKey: newKey() }),
+    invalidate: [[...payrollKeys.all, 'components']],
+    success: 'Standard components added',
+    errorTitle: 'Could not add the standard components',
+  });
 }

@@ -17,20 +17,21 @@ import (
 // level, then the global amount for that level. The amount is in the employee's entity currency.
 
 type scaleOut struct {
-	ID             uuid.UUID  `json:"id"`
-	GradeID        uuid.UUID  `json:"grade_id"`
-	GradeCode      string     `json:"grade_code"`
-	GradeName      string     `json:"grade_name"`
-	GradeLevel     int        `json:"grade_level"`
-	DepartmentID   *uuid.UUID `json:"department_id"`
-	DepartmentName *string    `json:"department_name"`
-	Scope          string     `json:"scope"` // "global" or "department"
-	Currency       string     `json:"currency"`
-	GrossMinor     int64      `json:"gross_minor"`
-	StructureID    *uuid.UUID `json:"structure"`
-	StructureName  *string    `json:"structure_name"`
-	Status         string     `json:"status"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID             uuid.UUID    `json:"id"`
+	GradeID        uuid.UUID    `json:"grade_id"`
+	GradeCode      string       `json:"grade_code"`
+	GradeName      string       `json:"grade_name"`
+	GradeLevel     int          `json:"grade_level"`
+	DepartmentID   *uuid.UUID   `json:"department_id"`
+	DepartmentName *string      `json:"department_name"`
+	Scope          string       `json:"scope"` // "global" or "department"
+	Currency       string       `json:"currency"`
+	GrossMinor     int64        `json:"gross_minor"`
+	StructureID    *uuid.UUID   `json:"structure"`
+	StructureName  *string      `json:"structure_name"`
+	Status         string       `json:"status"`
+	UpdatedAt      time.Time    `json:"updated_at"`
+	Lines          []payLineOut `json:"lines"`
 }
 
 const scaleSelect = `SELECT s.id, s.grade_id, g.code, g.name, g.level, s.department_id, d.name, s.currency, s.gross_minor,
@@ -50,7 +51,31 @@ func scanScale(r interface{ Scan(...any) error }) (scaleOut, error) {
 	if o.DepartmentID != nil {
 		o.Scope = "department"
 	}
+	o.Lines = []payLineOut{}
 	return o, nil
+}
+
+// attachScaleLines fills the lines of pay structures from the catalogue.
+func attachScaleLines(ctx context.Context, db core.DBTX, tenant uuid.UUID, ss []*scaleOut) error {
+	if len(ss) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, len(ss))
+	for i, s := range ss {
+		ids[i] = s.ID
+	}
+	by, err := loadScaleLines(ctx, db, tenant, ids)
+	if err != nil {
+		return err
+	}
+	comps, err := loadComponentMap(ctx, db, tenant)
+	if err != nil {
+		return err
+	}
+	for _, s := range ss {
+		s.Lines = linesOut(by[s.ID], comps, uuid.Nil, strings.TrimSpace(s.Currency))
+	}
+	return nil
 }
 
 // ListPayScales handles GET /admin/payroll/pay-scales (payroll:read). Optional filters: grade, department, status.
@@ -101,6 +126,14 @@ func ListPayScales(ctx contractshttp.Context) contractshttp.Response {
 	if err := rows.Err(); err != nil {
 		return core.Fail(ctx, internal(err))
 	}
+	rows.Close()
+	ptrs := make([]*scaleOut, len(out))
+	for i := range out {
+		ptrs[i] = &out[i]
+	}
+	if err := attachScaleLines(ctx, db, tenant, ptrs); err != nil {
+		return core.Fail(ctx, internal(err))
+	}
 	return core.OK(ctx, out)
 }
 
@@ -112,11 +145,12 @@ func itoa(n int) string {
 }
 
 type scaleReq struct {
-	Grade      string  `json:"grade" validate:"required,max=40"`
-	Department *string `json:"department" validate:"omitempty,max=40"` // empty or missing = global
-	Currency   string  `json:"currency" validate:"required,len=3"`
-	GrossMinor int64   `json:"gross_minor" validate:"required,min=1"`
-	Structure  *string `json:"structure" validate:"omitempty,max=40"`
+	Grade      string    `json:"grade" validate:"required,max=40"`
+	Department *string   `json:"department" validate:"omitempty,max=40"` // empty or missing = global
+	Currency   string    `json:"currency" validate:"required,len=3"`
+	GrossMinor int64     `json:"gross_minor" validate:"omitempty,min=1"` // only when no lines are given (one amount, paid as basic)
+	Lines      []lineReq `json:"lines" validate:"omitempty,max=60,dive"`
+	Structure  *string   `json:"structure" validate:"omitempty,max=40"`
 }
 
 func parseOptUUID(field string, v *string) (*uuid.UUID, error) {
@@ -132,6 +166,9 @@ func parseOptUUID(field string, v *string) (*uuid.UUID, error) {
 
 // CreatePayScale handles POST /admin/payroll/pay-scales (payroll:run).
 func CreatePayScale(ctx contractshttp.Context) contractshttp.Response {
+	if !isGroupScope(ctx, "payroll:run") {
+		return core.Fail(ctx, core.ErrForbidden("Pay structures apply to every entity and need payroll access to the whole group"))
+	}
 	var req scaleReq
 	if err := core.Bind(ctx, &req); err != nil {
 		return core.Fail(ctx, err)
@@ -160,20 +197,44 @@ func CreatePayScale(ctx contractshttp.Context) contractshttp.Response {
 	if err := checkScaleRefs(ctx, db, tenant, gradeID, deptID, structID); err != nil {
 		return core.Fail(ctx, err)
 	}
+	var lines []payLine
+	gross := req.GrossMinor
+	if len(req.Lines) > 0 {
+		comps, err := loadComponentMap(ctx, db, tenant)
+		if err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+		if lines, err = parseLines(req.Lines, comps, nil); err != nil {
+			return core.Fail(ctx, err)
+		}
+		if gross, err = grossOfLines(lines, comps, cur); err != nil {
+			return core.Fail(ctx, err)
+		}
+	} else if gross == 0 {
+		return core.Fail(ctx, validation("lines", "add the pay components, starting with basic pay"))
+	}
 	var id uuid.UUID
 	if err := db.QueryRowContext(ctx, `INSERT INTO payroll_pay_scales (tenant_id, grade_id, department_id, currency, gross_minor, structure_id, updated_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, tenant, gradeID, deptID, cur, req.GrossMinor, structID, actor(ctx).UserID).Scan(&id); err != nil {
+		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, tenant, gradeID, deptID, cur, gross, structID, actor(ctx).UserID).Scan(&id); err != nil {
 		if core.IsUniqueViolation(err) {
 			return core.Fail(ctx, core.ErrConflict("this level already has a pay structure for that department and currency; edit it instead"))
 		}
 		return core.Fail(ctx, internal(err))
 	}
+	if len(lines) > 0 {
+		if err := writeScaleLines(ctx, db, tenant, id, lines); err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+	}
 	o, err := scanScale(db.QueryRowContext(ctx, scaleSelect+` WHERE s.tenant_id=$1 AND s.id=$2`, tenant, id))
 	if err != nil {
 		return core.Fail(ctx, internal(err))
 	}
+	if err := attachScaleLines(ctx, db, tenant, []*scaleOut{&o}); err != nil {
+		return core.Fail(ctx, internal(err))
+	}
 	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.pay_scale.create", ObjectType: "payroll_pay_scale", ObjectID: id.String(), Sensitive: true,
-		After: map[string]any{"grade": o.GradeCode, "scope": o.Scope, "currency": cur, "salary": req.GrossMinor}})
+		After: map[string]any{"grade": o.GradeCode, "scope": o.Scope, "currency": cur, "salary": gross, "lines": len(lines)}})
 	return core.Created(ctx, o)
 }
 
@@ -205,9 +266,10 @@ func checkScaleRefs(ctx context.Context, db core.DBTX, tenant, grade uuid.UUID, 
 }
 
 type scalePatch struct {
-	GrossMinor *int64  `json:"gross_minor" validate:"omitempty,min=1"`
-	Structure  *string `json:"structure" validate:"omitempty,max=40"` // "" clears
-	Status     *string `json:"status" validate:"omitempty,oneof=active archived"`
+	GrossMinor *int64    `json:"gross_minor" validate:"omitempty,min=1"` // only for a structure without components
+	Lines      []lineReq `json:"lines" validate:"omitempty,max=60,dive"` // replaces all the lines
+	Structure  *string   `json:"structure" validate:"omitempty,max=40"`  // "" clears
+	Status     *string   `json:"status" validate:"omitempty,oneof=active archived"`
 }
 
 // PatchPayScale handles PATCH /admin/payroll/pay-scales/{id} (payroll:run). Employees already paid keep their pay;
@@ -216,6 +278,9 @@ func PatchPayScale(ctx contractshttp.Context) contractshttp.Response {
 	id, err := pathID(ctx, "id", "Pay structure")
 	if err != nil {
 		return core.Fail(ctx, err)
+	}
+	if !isGroupScope(ctx, "payroll:run") {
+		return core.Fail(ctx, core.ErrForbidden("Pay structures apply to every entity and need payroll access to the whole group"))
 	}
 	var req scalePatch
 	if err := core.Bind(ctx, &req); err != nil {
@@ -234,8 +299,27 @@ func PatchPayScale(ctx contractshttp.Context) contractshttp.Response {
 		return core.Fail(ctx, internal(err))
 	}
 	gross, structID, status := cur.GrossMinor, cur.StructureID, cur.Status
+	if err := attachScaleLines(ctx, db, tenant, []*scaleOut{&cur}); err != nil {
+		return core.Fail(ctx, internal(err))
+	}
 	if req.GrossMinor != nil {
+		if len(cur.Lines) > 0 || len(req.Lines) > 0 {
+			return core.Fail(ctx, validation("gross_minor", "this structure is made of components; change the component amounts instead"))
+		}
 		gross = *req.GrossMinor
+	}
+	var newLines []payLine
+	if len(req.Lines) > 0 {
+		comps, err := loadComponentMap(ctx, db, tenant)
+		if err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+		if newLines, err = parseLines(req.Lines, comps, nil); err != nil {
+			return core.Fail(ctx, err)
+		}
+		if gross, err = grossOfLines(newLines, comps, cur.Currency); err != nil {
+			return core.Fail(ctx, err)
+		}
 	}
 	if req.Structure != nil {
 		structID, err = parseOptUUID("structure", req.Structure)
@@ -256,8 +340,16 @@ func PatchPayScale(ctx contractshttp.Context) contractshttp.Response {
 		}
 		return core.Fail(ctx, internal(err))
 	}
+	if newLines != nil {
+		if err := writeScaleLines(ctx, db, tenant, id, newLines); err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+	}
 	o, err := scanScale(db.QueryRowContext(ctx, scaleSelect+` WHERE s.tenant_id=$1 AND s.id=$2`, tenant, id))
 	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	if err := attachScaleLines(ctx, db, tenant, []*scaleOut{&o}); err != nil {
 		return core.Fail(ctx, internal(err))
 	}
 	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.pay_scale.update", ObjectType: "payroll_pay_scale", ObjectID: id.String(), Sensitive: true,
@@ -286,6 +378,9 @@ func resolveScale(ctx context.Context, db core.DBTX, tenant, grade uuid.UUID, de
 		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err := attachScaleLines(ctx, db, tenant, []*scaleOut{&o}); err != nil {
 		return nil, err
 	}
 	return &o, nil
@@ -439,7 +534,11 @@ func onHiredPay(ctx context.Context, db core.DBTX, tenant uuid.UUID, e core.Doma
 	if err != nil {
 		return err
 	}
-	enc, err := encryptSecrets(tenant, paySecrets{GrossMinor: s.GrossMinor})
+	lines, gross, err := payFromScale(ctx, db, tenant, s, ref.EntityID, cur)
+	if err != nil {
+		return nil // a structure that cannot be applied leaves pay to be entered by hand; it must not stop the hire
+	}
+	enc, err := encryptSecrets(tenant, paySecrets{GrossMinor: gross, Lines: lines})
 	if err != nil {
 		return err
 	}
@@ -453,8 +552,32 @@ func onHiredPay(ctx context.Context, db core.DBTX, tenant uuid.UUID, e core.Doma
 		return err
 	}
 	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.profile.from_scale", ObjectType: "payroll_pay_profile", ObjectID: id.String(), EntityID: &ref.EntityID, Sensitive: true,
-		After: map[string]any{"salary": s.GrossMinor, "scale": s.ID.String()}})
+		After: map[string]any{"salary": gross, "scale": s.ID.String()}})
 	return nil
+}
+
+// payFromScale turns a pay structure into the pay record of an employee: its lines (those that apply to the
+// employee's entity) and the gross they work out to. A structure without components (made before components
+// existed) gives just its single amount.
+func payFromScale(ctx context.Context, db core.DBTX, tenant uuid.UUID, s *scaleOut, entity uuid.UUID, cur string) ([]payLine, int64, error) {
+	if len(s.Lines) == 0 {
+		return nil, s.GrossMinor, nil
+	}
+	comps, err := loadComponentMap(ctx, db, tenant)
+	if err != nil {
+		return nil, 0, err
+	}
+	var lines []payLine
+	for _, l := range s.Lines {
+		if c, ok := comps[l.Component]; ok && c.Status == "active" && c.applies(entity) {
+			lines = append(lines, payLine{Component: l.Component, AmountMinor: l.AmountMinor, PercentBp: l.PercentBp})
+		}
+	}
+	r, err := resolveLines(lines, comps, entity, cur)
+	if err != nil {
+		return nil, 0, err
+	}
+	return lines, r.Gross, nil
 }
 
 func strFromAny(v any) string {

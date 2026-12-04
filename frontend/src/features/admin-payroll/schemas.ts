@@ -318,11 +318,53 @@ export function hasHeldLines(run: PayrollRun): boolean {
   );
 }
 
+/** One part of pay: an earning (basic, housing, transport) or a deduction (cooperative, union dues). */
+export const payComponentSchema = z.object({
+  id: z.string(),
+  entity_id: s,
+  entity_name: s,
+  code: z.string(),
+  name: z.string(),
+  kind: z.enum(['earning', 'deduction']),
+  calc: z.enum(['fixed', 'percent_basic', 'percent_gross']),
+  default_minor: n,
+  default_bp: n,
+  is_basic: z.boolean(),
+  taxable: z.boolean(),
+  pensionable: z.boolean(),
+  pre_tax: z.boolean(),
+  prorate: z.boolean(),
+  sort_order: n,
+  status: s,
+});
+export type PayComponent = z.infer<typeof payComponentSchema>;
+export const payComponentResponse = oneOf(payComponentSchema);
+export const payComponentList = z.union([
+  z.object({ data: z.array(payComponentSchema) }).transform((x) => x.data),
+  z.array(payComponentSchema),
+]);
+
+/** One line of a pay structure or an employee's pay: a component and its amount or percentage. */
+export const payLineSchema = z.object({
+  component: z.string(),
+  code: s,
+  name: s,
+  kind: s,
+  calc: s,
+  is_basic: z.boolean().nullish(),
+  amount_minor: n,
+  percent_bp: n,
+  computed_minor: n,
+  status: s,
+});
+export type PayLine = z.infer<typeof payLineSchema>;
+
 export const profileSchema = z.object({
   id: z.string(),
   employee_id: z.string(),
   employee_name: s,
   employee_number: s,
+  entity_id: s,
   entity_name: s,
   pay_group_name: s,
   currency: s,
@@ -334,6 +376,7 @@ export const profileSchema = z.object({
   pending_bank: exAccountSchema.nullish(),
   status: s,
   gross_minor: n,
+  lines: z.array(payLineSchema).nullish(),
   pay_source: s,
   scale_id: s,
 });
@@ -355,6 +398,7 @@ export const payScaleSchema = z.object({
   structure: s,
   structure_name: s,
   status: s,
+  lines: z.array(payLineSchema).nullish(),
 });
 export type PayScale = z.infer<typeof payScaleSchema>;
 export const payScaleResponse = oneOf(payScaleSchema);

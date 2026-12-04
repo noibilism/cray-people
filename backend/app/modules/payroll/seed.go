@@ -517,6 +517,42 @@ func seedPayScales(ctx context.Context, tx core.DBTX, tenant uuid.UUID, ents []*
 			finance = &id
 		}
 	}
+	if _, err := addStandardComponents(ctx, tx, tenant); err != nil {
+		return err
+	}
+	cid := map[string]uuid.UUID{}
+	{
+		rs, err := tx.QueryContext(ctx, `SELECT code, id FROM payroll_components WHERE tenant_id=$1 AND entity_id IS NULL`, tenant)
+		if err != nil {
+			return err
+		}
+		for rs.Next() {
+			var c string
+			var id uuid.UUID
+			if err := rs.Scan(&c, &id); err != nil {
+				rs.Close()
+				return err
+			}
+			cid[c] = id
+		}
+		rs.Close()
+	}
+	// a structure splits into components like the salary structure it names: basic by its percentage, the rest 50/30/20
+	addLines := func(scale uuid.UUID, gross int64, basicPct int64) error {
+		basic := gross * basicPct / 100
+		rest := gross - basic
+		housing, transport := rest*50/100, rest*30/100
+		for _, l := range []struct {
+			code string
+			amt  int64
+		}{{"BASIC", basic}, {"HOUSING", housing}, {"TRANSPORT", transport}, {"MEAL", rest - housing - transport}} {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_pay_scale_lines (tenant_id, scale_id, component_id, amount_minor) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
+				tenant, scale, cid[l.code], l.amt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	grows, err := tx.QueryContext(ctx, `SELECT id, code FROM grades WHERE tenant_id=$1 AND active ORDER BY level, code`, tenant)
 	if err != nil {
 		return err
@@ -548,13 +584,32 @@ func seedPayScales(ctx context.Context, tx core.DBTX, tenant uuid.UUID, ents []*
 			if gr.code == "G6" || gr.code == "G7" || gr.code == "G8" {
 				sname = "Executive"
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_pay_scales (tenant_id, grade_id, department_id, currency, gross_minor, structure_id) VALUES ($1,$2,NULL,$3,$4,$5)
-				ON CONFLICT DO NOTHING`, tenant, gr.id, en.currency, mid*100, structs[sname]); err != nil {
+			basicPct := int64(60)
+			if sname == "Executive" {
+				basicPct = 50
+			}
+			var sid uuid.UUID
+			if err := tx.QueryRowContext(ctx, `INSERT INTO payroll_pay_scales (tenant_id, grade_id, department_id, currency, gross_minor, structure_id) VALUES ($1,$2,NULL,$3,$4,$5)
+				ON CONFLICT DO NOTHING RETURNING id`, tenant, gr.id, en.currency, mid*100, structs[sname]).Scan(&sid); err != nil {
+				if isNoRows(err) {
+					continue
+				}
+				return err
+			}
+			if err := addLines(sid, mid*100, basicPct); err != nil {
 				return err
 			}
 			if finance != nil && (gr.code == "G3" || gr.code == "G4" || gr.code == "G5") {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO payroll_pay_scales (tenant_id, grade_id, department_id, currency, gross_minor, structure_id) VALUES ($1,$2,$3,$4,$5,$6)
-					ON CONFLICT DO NOTHING`, tenant, gr.id, finance, en.currency, (mid+mid/10)/step*step*100, structs[sname]); err != nil {
+				var fid uuid.UUID
+				fg := (mid + mid/10) / step * step * 100
+				if err := tx.QueryRowContext(ctx, `INSERT INTO payroll_pay_scales (tenant_id, grade_id, department_id, currency, gross_minor, structure_id) VALUES ($1,$2,$3,$4,$5,$6)
+					ON CONFLICT DO NOTHING RETURNING id`, tenant, gr.id, finance, en.currency, fg, structs[sname]).Scan(&fid); err != nil {
+					if isNoRows(err) {
+						continue
+					}
+					return err
+				}
+				if err := addLines(fid, fg, basicPct); err != nil {
 					return err
 				}
 			}

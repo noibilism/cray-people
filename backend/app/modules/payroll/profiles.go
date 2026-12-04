@@ -35,6 +35,9 @@ type paySecrets struct {
 	PensionEmployeeBp *int64   `json:"pension_employee_bp,omitempty"`
 	PensionEmployerBp *int64   `json:"pension_employer_bp,omitempty"`
 	SkipContributions []string `json:"skip_contributions,omitempty"`
+	// Lines is the pay as components (basic, allowances, deductions). GrossMinor is what the earning lines work out
+	// to. A record without lines is older pay: one gross split by its salary structure.
+	Lines []payLine `json:"lines,omitempty"`
 }
 
 func encryptSecrets(tenant uuid.UUID, s paySecrets) (string, error) {
@@ -60,24 +63,25 @@ func encryptBank(tenant uuid.UUID, label, account string) (string, error) {
 }
 
 type profileOut struct {
-	ID             uuid.UUID  `json:"id"`
-	EmployeeID     uuid.UUID  `json:"employee_id"`
-	EmployeeName   string     `json:"employee_name"`
-	EmployeeNumber string     `json:"employee_number"`
-	EntityID       uuid.UUID  `json:"entity_id"`
-	EntityName     string     `json:"entity_name"`
-	PayGroupID     uuid.UUID  `json:"pay_group"`
-	PayGroupName   string     `json:"pay_group_name"`
-	StructureID    *uuid.UUID `json:"structure"`
-	StructureName  *string    `json:"structure_name"`
-	Currency       string     `json:"currency"`
-	GrossMinor     int64      `json:"gross_minor"`
-	PaySource      string     `json:"pay_source"` // scale or manual
-	ScaleID        *uuid.UUID `json:"scale_id"`
-	BankCode       string     `json:"bank_code"`
-	BankName       string     `json:"bank_name"`
-	AccountName    string     `json:"account_name"`
-	BankAccount    string     `json:"bank_account"` // masked; the account a payout may use today (single source of truth: people)
+	ID             uuid.UUID    `json:"id"`
+	EmployeeID     uuid.UUID    `json:"employee_id"`
+	EmployeeName   string       `json:"employee_name"`
+	EmployeeNumber string       `json:"employee_number"`
+	EntityID       uuid.UUID    `json:"entity_id"`
+	EntityName     string       `json:"entity_name"`
+	PayGroupID     uuid.UUID    `json:"pay_group"`
+	PayGroupName   string       `json:"pay_group_name"`
+	StructureID    *uuid.UUID   `json:"structure"`
+	StructureName  *string      `json:"structure_name"`
+	Currency       string       `json:"currency"`
+	GrossMinor     int64        `json:"gross_minor"`
+	Lines          []payLineOut `json:"lines"`      // pay as components; empty for older pay that is one gross figure
+	PaySource      string       `json:"pay_source"` // scale or manual
+	ScaleID        *uuid.UUID   `json:"scale_id"`
+	BankCode       string       `json:"bank_code"`
+	BankName       string       `json:"bank_name"`
+	AccountName    string       `json:"account_name"`
+	BankAccount    string       `json:"bank_account"` // masked; the account a payout may use today (single source of truth: people)
 	// BankOnHold is true when the employee's newest account is not effective yet. BankEffectiveFrom is its first
 	// usable day; PendingBank describes it. Until then payroll pays BankAccount (the previous account) or, when
 	// that is empty, nothing.
@@ -92,6 +96,7 @@ type profileOut struct {
 	Status            string     `json:"status"`
 	EffectiveFrom     string     `json:"effective_from"`
 	UpdatedAt         time.Time  `json:"updated_at"`
+	rawLines          []payLine
 }
 
 const profileSelect = `SELECT p.id, p.employee_id, e.first_name || ' ' || e.last_name, e.employee_number, e.entity_id, en.name,
@@ -117,6 +122,8 @@ func scanProfile(tenant uuid.UUID, r interface{ Scan(...any) error }) (profileOu
 		return o, err
 	}
 	o.GrossMinor = sec.GrossMinor
+	o.Lines = []payLineOut{}
+	o.rawLines = sec.Lines
 	o.TaxID = core.MaskTail(sec.TaxID, 4)
 	o.PensionID = core.MaskTail(sec.PensionID, 4)
 	o.NHFNumber = core.MaskTail(sec.NHFNumber, 4)
@@ -224,6 +231,13 @@ func loadProfile(ctx contractshttp.Context, employeeID uuid.UUID) (profileOut, e
 	if err := fillBanks(ctx, dbFor(ctx), tenant, ps); err != nil {
 		return o, internal(err)
 	}
+	if len(ps[0].rawLines) > 0 {
+		comps, err := loadComponentMap(ctx, dbFor(ctx), tenant)
+		if err != nil {
+			return o, internal(err)
+		}
+		ps[0].Lines = linesOut(ps[0].rawLines, comps, ps[0].EntityID, strings.TrimSpace(ps[0].Currency))
+	}
 	return ps[0], nil
 }
 
@@ -295,19 +309,20 @@ func putBank(ctx context.Context, db core.DBTX, tenant, empID uuid.UUID, cur str
 }
 
 type profileReq struct {
-	PayGroup        string   `json:"pay_group" validate:"omitempty,max=40"` // optional: derived from the employee's entity
-	Structure       *string  `json:"structure" validate:"omitempty,max=40"`
-	GrossMinor      int64    `json:"gross_minor" validate:"omitempty,min=1"`
-	ApplyScale      bool     `json:"apply_scale"` // fill pay from the pay structure for the employee's level and department
-	Currency        string   `json:"currency" validate:"omitempty,len=3"`
-	Bank            *bankReq `json:"bank"`
-	TaxID           *string  `json:"tax_id" validate:"omitempty,max=40"`
-	PensionID       *string  `json:"pension_id" validate:"omitempty,max=40"`
-	PFA             *string  `json:"pfa" validate:"omitempty,max=80"`
-	NHFNumber       *string  `json:"nhf_number" validate:"omitempty,max=40"`
-	RentAnnualMinor *int64   `json:"rent_annual_minor" validate:"omitempty,min=0,max=4503599627370496"`
-	Status          string   `json:"status" validate:"omitempty,oneof=active suspended"`
-	EffectiveFrom   string   `json:"effective_from" validate:"omitempty,max=10"`
+	PayGroup        string    `json:"pay_group" validate:"omitempty,max=40"` // optional: derived from the employee's entity
+	Structure       *string   `json:"structure" validate:"omitempty,max=40"`
+	GrossMinor      int64     `json:"gross_minor" validate:"omitempty,min=1"` // older style: one amount, only for pay without components
+	Lines           []lineReq `json:"lines" validate:"omitempty,max=60,dive"`
+	ApplyScale      bool      `json:"apply_scale"` // fill pay from the pay structure for the employee's level and department
+	Currency        string    `json:"currency" validate:"omitempty,len=3"`
+	Bank            *bankReq  `json:"bank"`
+	TaxID           *string   `json:"tax_id" validate:"omitempty,max=40"`
+	PensionID       *string   `json:"pension_id" validate:"omitempty,max=40"`
+	PFA             *string   `json:"pfa" validate:"omitempty,max=80"`
+	NHFNumber       *string   `json:"nhf_number" validate:"omitempty,max=40"`
+	RentAnnualMinor *int64    `json:"rent_annual_minor" validate:"omitempty,min=0,max=4503599627370496"`
+	Status          string    `json:"status" validate:"omitempty,oneof=active suspended"`
+	EffectiveFrom   string    `json:"effective_from" validate:"omitempty,max=10"`
 }
 
 // PutProfile handles PUT /admin/payroll/profiles/{employee_id} (create or replace).
@@ -329,8 +344,14 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 			return core.Fail(ctx, validation("pay_group", "must be a pay group id"))
 		}
 	}
-	if !req.ApplyScale && req.GrossMinor == 0 {
-		return core.Fail(ctx, validation("gross_minor", "is required"))
+	if !req.ApplyScale && req.GrossMinor == 0 && len(req.Lines) == 0 {
+		return core.Fail(ctx, validation("lines", "add the pay components, starting with basic pay"))
+	}
+	if req.ApplyScale && len(req.Lines) > 0 {
+		return core.Fail(ctx, validation("apply_scale", "send either apply_scale or lines, not both"))
+	}
+	if req.GrossMinor != 0 && len(req.Lines) > 0 {
+		return core.Fail(ctx, validation("gross_minor", "send either components or one amount, not both"))
 	}
 	var structureID *uuid.UUID
 	if req.Structure != nil && *req.Structure != "" {
@@ -391,6 +412,7 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 	}
 	paySource := "manual"
 	var scaleID *uuid.UUID
+	var appliedLines []payLine
 	if req.ApplyScale {
 		ref, err := loadEmployeeRef(ctx, db, tenant, empID)
 		if err != nil {
@@ -406,7 +428,12 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 		if sc == nil {
 			return core.Fail(ctx, validation("apply_scale", "no pay structure matches this level and department in "+cur+"; add one under Pay structures or enter the pay by hand"))
 		}
-		req.GrossMinor, paySource, scaleID = sc.GrossMinor, "scale", &sc.ID
+		applied, gross, err := payFromScale(ctx, db, tenant, sc, entityID, cur)
+		if err != nil {
+			return core.Fail(ctx, validation("apply_scale", "the pay structure cannot be applied; check its components"))
+		}
+		req.GrossMinor, paySource, scaleID = gross, "scale", &sc.ID
+		appliedLines = applied
 		if sc.StructureID != nil {
 			structureID = sc.StructureID
 		}
@@ -439,6 +466,31 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 		}
 	}
 	sec := existing
+	switch {
+	case len(req.Lines) > 0:
+		comps, err := loadComponentMap(ctx, db, tenant)
+		if err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+		lines, err := parseLines(req.Lines, comps, &entityID)
+		if err != nil {
+			return core.Fail(ctx, err)
+		}
+		rp, err := resolveLines(lines, comps, entityID, cur)
+		if err != nil {
+			return core.Fail(ctx, err)
+		}
+		if rp.Gross > maxGrossMinor {
+			return core.Fail(ctx, validation("lines", "the total is too large"))
+		}
+		req.GrossMinor, sec.Lines = rp.Gross, lines
+	case req.ApplyScale:
+		sec.Lines = appliedLines
+	default:
+		if len(existing.Lines) > 0 {
+			return core.Fail(ctx, validation("gross_minor", "this pay is made of components; change the component amounts instead"))
+		}
+	}
 	sec.GrossMinor = req.GrossMinor
 	if req.TaxID != nil {
 		sec.TaxID = strings.TrimSpace(*req.TaxID)
@@ -488,7 +540,7 @@ func PutProfile(ctx contractshttp.Context) contractshttp.Response {
 	}
 	// the audit diff masks salary and account keys automatically
 	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.profile.upsert", ObjectType: "payroll_pay_profile", ObjectID: id.String(), EntityID: &entityID, Sensitive: true,
-		Before: map[string]any{"salary": existing.GrossMinor}, After: map[string]any{"salary": sec.GrossMinor, "pay_group": groupID.String(), "status": status, "source": paySource}})
+		Before: map[string]any{"salary": existing.GrossMinor, "lines": auditLines(existing.Lines)}, After: map[string]any{"salary": sec.GrossMinor, "lines": auditLines(sec.Lines), "pay_group": groupID.String(), "status": status, "source": paySource}})
 	o, err := loadProfile(ctx, empID)
 	if err != nil {
 		return core.Fail(ctx, err)

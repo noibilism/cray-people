@@ -125,13 +125,14 @@ describe('PeopleView', () => {
     renderAdminA(<PeopleView />, [...ADMIN_A_PERMS, 'payroll:run']);
     await user.click(await screen.findByTestId('btn-add-person'));
     const d = await screen.findByTestId('dialog-person');
-    expect(within(d).getByTestId('field-pay')).toHaveValue('');
+    expect(await within(d).findByTestId('line-BASIC')).toHaveValue('');
     await user.type(within(d).getByTestId('field-first_name'), 'Nia');
     await user.type(within(d).getByTestId('field-last_name'), 'Okoro');
     await user.type(within(d).getByTestId('field-email'), 'nia.okoro@cray.test');
     await pickOption(user, within(d).getByTestId('field-entity'), 'e-bloc', { by: 'value' });
     await pickOption(user, within(d).getByTestId('field-grade'), 'g1', { by: 'value' });
-    await waitFor(() => expect(within(d).getByTestId('field-pay')).toHaveValue('520000'));
+    await waitFor(() => expect(within(d).getByTestId('line-BASIC')).toHaveValue('300000'));
+    expect(within(d).getByTestId('lines-gross')).toHaveTextContent('520,000');
     await user.click(within(d).getByTestId('btn-submit'));
     await screen.findByText('Employee added');
     expect(puts).toHaveLength(0); // the structure amount is applied by the server when the employee joins
@@ -154,12 +155,15 @@ describe('PeopleView', () => {
     await user.type(within(d).getByTestId('field-email'), 'nia.okoro@cray.test');
     await pickOption(user, within(d).getByTestId('field-entity'), 'e-bloc', { by: 'value' });
     await pickOption(user, within(d).getByTestId('field-grade'), 'g1', { by: 'value' });
-    await waitFor(() => expect(within(d).getByTestId('field-pay')).toHaveValue('520000'));
-    await user.clear(within(d).getByTestId('field-pay'));
-    await user.type(within(d).getByTestId('field-pay'), '700000');
+    await waitFor(() => expect(within(d).getByTestId('line-BASIC')).toHaveValue('300000'));
+    await user.clear(within(d).getByTestId('line-BASIC'));
+    await user.type(within(d).getByTestId('line-BASIC'), '350000');
+    expect(within(d).getByTestId('lines-gross')).toHaveTextContent('570,000');
     await user.click(within(d).getByTestId('btn-submit'));
     await screen.findByText('Employee added');
-    await waitFor(() => expect(puts).toEqual([{ gross_minor: 70000000 }]));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    const lines = (puts[0] as { lines: { component: string; amount_minor: number }[] }).lines;
+    expect(lines.find((l) => l.component === 'c-basic')?.amount_minor).toBe(35000000);
   });
 
   it('does not show the pay field without payroll access', async () => {
@@ -167,7 +171,7 @@ describe('PeopleView', () => {
     renderAdminA(<PeopleView />);
     await user.click(await screen.findByTestId('btn-add-person'));
     const d = await screen.findByTestId('dialog-person');
-    expect(within(d).queryByTestId('field-pay')).toBeNull();
+    expect(within(d).queryByTestId('onboarding-pay')).toBeNull();
     expect(within(d).getByTestId('field-grade')).toBeInTheDocument();
   });
 

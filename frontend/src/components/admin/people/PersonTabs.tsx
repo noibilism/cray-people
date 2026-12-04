@@ -418,6 +418,38 @@ function PayPanel({ p, currency }: { p: PersonDetail; currency: string }) {
               ['Pay schedule', [p.pay?.pay_group, p.pay?.pay_frequency].filter(Boolean).join(', ') || 'Set up automatically'],
             ]}
           />
+          {pf && (pf.lines ?? []).length > 0 ? (
+            <div className="mt-4" data-testid="pay-lines">
+              <Table caption="Pay components" minWidth={420}>
+                <THead>
+                  <tr>
+                    <Th>Component</Th>
+                    <Th className="text-right">Per month</Th>
+                  </tr>
+                </THead>
+                <TBody>
+                  {(pf.lines ?? []).map((l) => (
+                    <Tr key={l.component} data-testid="pay-line-row">
+                      <Td>
+                        {l.name}
+                        {l.kind === 'deduction' ? <span className="ml-2 text-xs text-muted">deduction</span> : null}
+                        {l.status === 'archived' ? <span className="ml-2 text-xs text-bad">no longer paid</span> : null}
+                      </Td>
+                      <Td className="text-right font-mono" data-testid={`pay-line-${l.code}`}>
+                        {l.kind === 'deduction' ? '-' : ''}
+                        {formatMoney(l.computed_minor ?? 0, cur)}
+                      </Td>
+                    </Tr>
+                  ))}
+                </TBody>
+              </Table>
+              <p className="mt-2 text-[13px] text-muted">Tax and pension are worked out by the country rules at each payroll run.</p>
+            </div>
+          ) : pf ? (
+            <p className="mt-3 text-[13px] text-muted" data-testid="pay-one-amount">
+              This pay is one amount. Use Edit pay to break it into basic, allowances and deductions.
+            </p>
+          ) : null}
           {differs ? (
             <p className="mt-3 text-[13px] text-muted" data-testid="pay-differs">
               The pay structure for this level and department is {formatMoney(suggested ?? 0, cur)}.
@@ -432,7 +464,7 @@ function PayPanel({ p, currency }: { p: PersonDetail; currency: string }) {
           ) : null}
         </>
       )}
-      <SetPayDialog employeeId={p.id} currency={cur} profile={pf} suggestion={resolved.data} open={open} onClose={() => setOpen(false)} />
+      <SetPayDialog employeeId={p.id} entityId={pf?.entity_id ?? p.entity_id} currency={cur} profile={pf} suggestion={resolved.data} open={open} onClose={() => setOpen(false)} />
     </Panel>
   );
 }
