@@ -1,12 +1,14 @@
 package reports_test
 
 import (
+	"context"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"crayhr/app/core"
 	"crayhr/app/testkit"
 )
 
@@ -159,7 +161,21 @@ func TestPersonalDashboard(t *testing.T) {
 	require.Equal(t, "Kwame Mensah", e["manager"])
 	lv := obj(d["leave"])
 	require.NotEmpty(t, lv["balances"])
-	require.EqualValues(t, 15, obj(lv["balances"].([]any)[0])["balance"])
+	// The seeded ledger is anchored to the date the database was seeded (usage, carry-over expiry and
+	// reversals fall relative to today), so the expected balance is read from the ledger for the current
+	// year rather than hard-coded. It is an independent SUM, so the dashboard's own query is still checked.
+	first := obj(lv["balances"].([]any)[0])
+	require.Equal(t, "annual", first["code"])
+	var want float64
+	tid := testkit.TenantID(t, "cray")
+	require.NoError(t, core.WithTenantTx(context.Background(), tid, func(c context.Context, db core.DBTX) error {
+		return db.QueryRowContext(c, `SELECT coalesce(sum(l.days), 0)::float8 FROM leave_ledger l
+			JOIN employees e ON e.id = l.employee_id AND e.tenant_id = l.tenant_id
+			JOIN leave_types lt ON lt.id = l.leave_type_id AND lt.tenant_id = l.tenant_id
+			WHERE e.work_email = 'tunde.bello@cray.test' AND lt.code = 'annual' AND l.period_year = $1`, time.Now().UTC().Year()).Scan(&want)
+	}))
+	require.Greater(t, want, 0.0, "the seeded employee has annual leave left")
+	require.InDelta(t, want, first["balance"], 0.001)
 	require.EqualValues(t, 2, lv["pending"])
 	require.NotEmpty(t, obj(d["tasks"])["training"])
 	require.Nil(t, d["team"], "employees have no team block")

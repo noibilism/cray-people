@@ -106,8 +106,9 @@ func TestJoinerPlanScheduleAndWorker(t *testing.T) {
 	e.emit(t, "provisioning.requested", map[string]any{"employee_id": emp.String(), "kind": "joiner", "start_date": day(start)})
 	require.Equal(t, before, e.count(t, `SELECT count(*) FROM integration_actions WHERE tenant_id=$1 AND employee_id=$2`, e.id, emp))
 
-	// today only the creates are due
-	require.Greater(t, runDue(t, e, time.Now().UTC()), 0)
+	// once the create slot (lead days before start, 08:00 tenant local) has passed, only the creates are due.
+	// The clock is derived from the planned slot, not time.Now(), so the test does not depend on the time of day.
+	require.Greater(t, runDue(t, e, createAt.Add(time.Minute)), 0)
 	st := statuses(t, e, emp)
 	require.Equal(t, 1, st["jira/create/done"], fmt.Sprint(st))
 	require.Equal(t, 1, st["jira/activate/pending"], fmt.Sprint(st))
