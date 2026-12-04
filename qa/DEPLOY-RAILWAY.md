@@ -159,3 +159,31 @@ Verified here:
 - Production-like boot against a fresh Postgres with an owner role and the restricted `cray_app` role: weak secret refused, owner as runtime role refused ("owns 146 tables"), seed refused in production, `migrate` creates and grants the role, API serves `/healthz` and `/readyz` as `cray_app`, `bootstrap-platform` creates one platform admin, zero tenants, three plans, and is idempotent.
 
 Not verified (needs a real Railway project): the Docker image builds themselves, Railway reference variable resolution, volume permissions for uid 10001, Railway healthcheck host handling, private-network DNS name, and the hop counts in section 4.
+
+## 9. Release 2 notes (department hierarchy, bank hold, people tabs): read before pushing
+
+Applies to a live database that is at `a58ef7a` / `e3412df` (migrations up to 960 in the old tree).
+
+**What changes in the database.** Seven new migrations, all additive, applied by `crayhr migrate` on start (no existing migration file was modified, so the checksum guard will not trip): `033` department functions, view and trigger; `105`, `106` bank hold columns and history note kind on `employee_bank_accounts` and `employment_history`; `272` `payroll_lines.department_id`; `273` bank hold columns, `payroll_run_exception_acks`, new run event actions; `401` index on `expense_claims`; `452` `vacancies.department_id`. Simulated on a database built by the old binary and seeded (16 departments, 280 profiles and bank accounts, 6,044 payroll lines), then upgraded with the new binary using an owner role in `DATABASE_MIGRATE_URL` and `cray_app` as the runtime role: all seven applied in under 100 ms, a second `migrate` is a no-op, the API booted as `cray_app`, old payroll runs and lines still read (`bank_state` defaults to `ok`, zero exceptions), departments stay flat roots, existing bank accounts have no effective date (no hold, still usable), the bank hold probes pass on the upgraded database.
+
+**New environment variables.** None. The Dockerfiles, `go.mod`, `package.json` and `.env.example` files are unchanged since the last sign-off.
+
+**Before the first live pay run, reconcile bank accounts (do this once, owner action).** Payroll now pays the account on the people record. The old pay profile copy is adopted only for an employee that has no people account. If both exist and differ, the people account wins, so the payee changes. Run as the database owner (RLS is bypassed for a superuser):
+
+```sql
+select t.slug, e.employee_number, p.bank_name as profile_bank, p.account_last4 as profile_last4,
+       b.bank_name as people_bank, b.account_last4 as people_last4, b.effective_from
+from payroll_pay_profiles p
+join employees e on e.tenant_id = p.tenant_id and e.id = p.employee_id
+join tenants t on t.id = p.tenant_id
+join employee_bank_accounts b on b.tenant_id = p.tenant_id and b.employee_id = p.employee_id and b.status = 'active'
+where p.bank_enc is not null and p.account_last4 <> b.account_last4
+order by 1, 2;
+```
+Any row is an employee whose salary account will change. Decide per row which account is right and correct it in People (a correction is held for 3 working days, so do it at least that long before pay day) or accept it. Rows where `profile_last4` is set and the employee has no people account are adopted automatically on the first calculation with no hold and an audit entry `payroll.bank.legacy_import`.
+
+**Behaviour the finance team should know.** A new or changed bank account waits 3 working days (Monday to Friday, minus the tenant's public holidays). During the wait payroll pays the previous account. With no previous account the employee is left out of the bank file and the payout and shows as an exception that the approver must acknowledge when approving (the maker still cannot approve). Pay can be pressed again later to pay the held lines once their account is effective.
+
+**Rollback.** Schema changes are additive, so redeploying the previous image against the new schema boots and works for everything except one case. After the first payroll calculation on the new code, the old pay profile bank columns of adopted employees are emptied (their account now lives in `employee_bank_accounts`). The old code would then see no bank for those employees. So: take a Railway Postgres backup immediately before the deploy; if a rollback is needed before any payroll calculation has run on the new code it is safe; after that, prefer rolling forward, or restore the backup. The new indexes and tables can stay.
+
+**Smoke test after deploy (add to section 7).** Open Settings, Departments and move a department under another (tree updates, depth limit message at 8). Open a person, Pay tab, add a bank account with a wrong name (refused) and a right name (shows "change pending until <date>"). Open `/admin` and confirm the dashboard appears without a loading flash.

@@ -869,7 +869,7 @@ func IncludeDescendants(ctx contractshttp.Context) (bool, error) {
 // departments under row level security, so it cannot reach another tenant.
 func DeptFilterSQL(col, ph string, include bool) string {
 	if include {
-		return col + ` IN (SELECT department_subtree(` + ph + `::uuid))`
+		return col + ` = ANY(ARRAY(SELECT department_subtree(` + ph + `::uuid)))`
 	}
 	return col + ` = ` + ph + `::uuid`
 }
@@ -879,7 +879,7 @@ func DeptFilterSQL(col, ph string, include bool) string {
 // the name of the chosen department, or of any department under it with include.
 func DeptSnapshotFilterSQL(idCol, nameCol, ph string, include bool) string {
 	if include {
-		return `(` + idCol + ` IN (SELECT department_subtree(` + ph + `::uuid)) OR (` + idCol + ` IS NULL AND ` + nameCol +
+		return `(` + idCol + ` = ANY(ARRAY(SELECT department_subtree(` + ph + `::uuid))) OR (` + idCol + ` IS NULL AND ` + nameCol +
 			` IN (SELECT n.name FROM departments n WHERE n.tenant_id = app_tenant_id() AND n.id IN (SELECT department_subtree(` + ph + `::uuid)))))`
 	}
 	return `(` + idCol + ` = ` + ph + `::uuid OR (` + idCol + ` IS NULL AND ` + nameCol + ` = (SELECT n.name FROM departments n WHERE n.tenant_id = app_tenant_id() AND n.id = ` + ph + `::uuid)))`
@@ -889,7 +889,7 @@ func DeptSnapshotFilterSQL(idCol, nameCol, ph string, include bool) string {
 // codeNamePh is bound twice by the caller order: first the code, then the name.
 func DeptNameSubtreeSQL(col, codePh, namePh string, include bool) string {
 	if include {
-		return col + ` IN (SELECT department_subtree(x.id) FROM departments x WHERE x.tenant_id = app_tenant_id() AND (upper(x.code) = upper(` + codePh + `) OR lower(x.name) = lower(` + namePh + `)))`
+		return col + ` = ANY(ARRAY(SELECT department_subtree(x.id) FROM departments x WHERE x.tenant_id = app_tenant_id() AND (upper(x.code) = upper(` + codePh + `) OR lower(x.name) = lower(` + namePh + `))))`
 	}
 	return col + ` IN (SELECT x.id FROM departments x WHERE x.tenant_id = app_tenant_id() AND (upper(x.code) = upper(` + codePh + `) OR lower(x.name) = lower(` + namePh + `)))`
 }

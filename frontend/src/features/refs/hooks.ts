@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from '@/lib/api';
 import { listOf } from '@/features/ops/http';
+import { ENTITY_OPTIONS_KEY, parseEntityOptions, type EntityOption } from './entities';
 import type { Country } from '@/lib/data/countries';
 import type { Currency } from '@/lib/data/currencies';
 
@@ -43,32 +44,15 @@ export const useCurrencies = () => useLazy(loadCurrencies, currencyCache);
 // ---------- tenant reference data ----------
 
 const str = z.string().nullish();
-const entitySchema = z
-  .object({ id: z.string(), name: z.string(), code: str, currency: str, country: str, status: str })
-  .passthrough();
-export type EntityOption = {
-  id: string;
-  name: string;
-  code?: string | undefined;
-  currency?: string | undefined;
-  country?: string | undefined;
-};
+
+export type { EntityOption };
 
 /** The tenant's entities (legal entities). Own cache key: other hooks cache the same endpoint in other shapes. */
 export function useEntityOptions() {
   return useQuery({
-    queryKey: ['admin', 'entities', 'options'],
+    queryKey: ENTITY_OPTIONS_KEY,
     staleTime: 5 * 60_000,
-    queryFn: async () =>
-      (await api.get('/admin/entities', { query: { limit: 100 }, schema: listOf(entitySchema) })).data.map(
-        (e): EntityOption => ({
-          id: e.id,
-          name: e.name,
-          code: e.code ?? undefined,
-          currency: e.currency ?? undefined,
-          country: e.country ?? undefined,
-        }),
-      ),
+    queryFn: async () => parseEntityOptions(await api.get('/admin/entities', { query: { limit: 100 }, schema: z.unknown() })),
   });
 }
 

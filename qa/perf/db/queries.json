@@ -69,6 +69,46 @@
     {
       "name": "notifications.me",
       "sql": "select * from notifications where tenant_id=':tenant' order by created_at desc limit 20"
+    },
+    {
+      "name": "dept.paths.all",
+      "sql": "select id, path from department_paths where tenant_id=':tenant'"
+    },
+    {
+      "name": "dept.subtree.function",
+      "sql": "select department_subtree((select id from departments where tenant_id=':tenant' and parent_id is null order by name limit 1))"
+    },
+    {
+      "name": "dept.ancestors.function",
+      "sql": "select department_ancestors((select id from departments where tenant_id=':tenant' and parent_id is not null limit 1))"
+    },
+    {
+      "name": "people.filter.dept_rollup",
+      "sql": "select e.id from employees e where e.tenant_id=':tenant' and e.department_id = any(array(select department_subtree((select id from departments where tenant_id=':tenant' and parent_id is null order by name limit 1)))) and e.status in ('active','on_leave','notice') order by lower(e.last_name), lower(e.first_name), e.id limit 25"
+    },
+    {
+      "name": "people.list.with_dept_path",
+      "sql": "select e.id, coalesce(dp.path,'') from employees e left join department_paths dp on dp.tenant_id=e.tenant_id and dp.id=e.department_id where e.tenant_id=':tenant' and e.status in ('active','on_leave','notice') order by lower(e.last_name), lower(e.first_name), e.id limit 25"
+    },
+    {
+      "name": "payroll.lines.dept_rollup",
+      "sql": "select l.id from payroll_lines l where l.tenant_id=':tenant' and l.run_id=(select id from payroll_runs where tenant_id=':tenant' order by created_at desc limit 1) and (l.department_id = any(array(select department_subtree((select id from departments where tenant_id=':tenant' and parent_id is null order by name limit 1)))) or (l.department_id is null and l.department in (select n.name from departments n where n.tenant_id=':tenant' and n.id in (select department_subtree((select id from departments where tenant_id=':tenant' and parent_id is null order by name limit 1)))))) order by l.employee_name, l.id limit 50"
+    },
+    {
+      "name": "payroll.lines.bank_exceptions",
+      "sql": "select l.employee_id from payroll_lines l where l.tenant_id=':tenant' and l.run_id=(select id from payroll_runs where tenant_id=':tenant' order by created_at desc limit 1) and l.bank_state <> 'ok' order by l.employee_name, l.id limit 500"
+    },
+    {
+      "name": "bank.resolve_many",
+      "sql": "select id from employee_bank_accounts where tenant_id=':tenant' and employee_id = any(array(select id from employees where tenant_id=':tenant' limit 600))"
+    },
+    {
+      "name": "vacancies.dept_rollup",
+      "sql": "select v.id from vacancies v where v.tenant_id=':tenant' and v.department_id = any(array(select department_subtree((select id from departments where tenant_id=':tenant' and parent_id is null order by name limit 1)))) order by v.created_at desc limit 25"
+    },
+    {
+      "name": "expenses.dept_rollup",
+      "sql": "select c.id from expense_claims c where c.tenant_id=':tenant' and c.department_id = any(array(select department_subtree((select id from departments where tenant_id=':tenant' and parent_id is null order by name limit 1)))) order by c.created_at desc limit 25"
     }
   ]
 }
