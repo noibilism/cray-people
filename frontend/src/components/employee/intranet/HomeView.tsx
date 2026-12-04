@@ -124,6 +124,7 @@ export function HomeView() {
             <Link
               key={a.href}
               href={a.href}
+              prefetch={false}
               className={
                 a.phoneOnly
                   ? 'flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-xl border border-line bg-white text-xs font-bold md:hidden'

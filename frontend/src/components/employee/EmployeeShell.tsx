@@ -31,6 +31,7 @@ function SideLink({ item, pathname }: { item: NavItem; pathname: string }) {
   return (
     <Link
       href={item.href}
+      prefetch={false}
       aria-current={on ? 'page' : undefined}
       data-testid={`nav-${item.key}`}
       className={cn(
@@ -213,6 +214,7 @@ export function EmployeeShell({ children }: { children: ReactNode }) {
               <li key={t.key}>
                 <Link
                   href={t.href}
+                  prefetch={false}
                   aria-current={on ? 'page' : undefined}
                   data-testid={`tab-${t.key}`}
                   className={cn(

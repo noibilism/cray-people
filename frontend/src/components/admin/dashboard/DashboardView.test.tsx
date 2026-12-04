@@ -17,9 +17,9 @@ describe('DashboardView', () => {
     expect(screen.getByRole('status', { name: /loading dashboard/i })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('kpi-headcount')).toHaveTextContent('268'));
     for (const id of ['kpi-open-vacancies', 'kpi-pending-approvals', 'kpi-attrition']) expect(screen.getByTestId(id)).toHaveTextContent(/\d/);
-    for (const id of ['chart-headcount', 'chart-movement', 'chart-attrition-by-department', 'chart-funnel']) expect(screen.getByTestId(id)).toBeInTheDocument();
+    for (const id of ['chart-headcount', 'chart-movement', 'chart-attrition-by-department', 'chart-funnel']) expect(await screen.findByTestId(id)).toBeInTheDocument();
     expect(screen.getByTestId('dashboard-currency')).toHaveTextContent('NGN');
-    expect(within(screen.getByTestId('approvals-queue')).getByText('Bank detail change')).toBeInTheDocument();
+    expect(within(await screen.findByTestId('approvals-queue')).getByText('Bank detail change')).toBeInTheDocument();
     expect(screen.getByTestId('kpi-payroll-cost')).toHaveTextContent(/₦|NGN/);
     expect(screen.getByRole('link', { name: /run payroll/i })).toHaveAttribute('href', '/admin/payroll');
   });

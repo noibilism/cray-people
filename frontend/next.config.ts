@@ -12,6 +12,9 @@ const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   eslint: { ignoreDuringBuilds: false },
+  compress: true,
+  // Optimised images (the logo) are content-addressed by URL and width; keep them a day instead of the 60 s default.
+  images: { minimumCacheTTL: 86400 },
   // Same-origin proxy so auth cookies are first party. Browser calls /api/v1/*.
   async rewrites() {
     return [
@@ -39,6 +42,11 @@ const config: NextConfig = {
           { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
           { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
         ],
+      },
+      {
+        // Unversioned static assets: revalidate daily, serve stale while refreshing. (/_next/static is already immutable.)
+        source: '/:dir(brand|icons)/:file*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' }],
       },
       {
         source: '/sw.js',

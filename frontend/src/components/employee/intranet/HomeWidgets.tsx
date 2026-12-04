@@ -67,6 +67,7 @@ export function QuickLinks() {
           <li key={l.href}>
             <Link
               href={l.href}
+              prefetch={false}
               className="flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-xl border border-line bg-page px-1 py-2 text-center text-xs font-bold hover:bg-tint"
             >
               <Icon name={l.icon} className="text-royal" />
