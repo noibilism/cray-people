@@ -99,6 +99,28 @@ describe('PeopleView', () => {
     expect(within(d).getByTestId('error-entity')).toBeInTheDocument();
   });
 
+  it('warns when onboarding steps failed at hire', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post('*/api/v1/admin/people', () =>
+        HttpResponse.json(
+          { data: { id: 'new2', employee_no: 'CRY-10', name: 'Nia Okoro', email: 'nia2@cray.test', status: 'onboarding', incomplete_steps: ['payroll.onHiredPay'] } },
+          { status: 201 },
+        ),
+      ),
+    );
+    renderAdminA(<PeopleView />);
+    await user.click(await screen.findByTestId('btn-add-person'));
+    const d = await screen.findByTestId('dialog-person');
+    await user.type(within(d).getByTestId('field-first_name'), 'Nia');
+    await user.type(within(d).getByTestId('field-last_name'), 'Okoro');
+    await user.type(within(d).getByTestId('field-email'), 'nia2@cray.test');
+    await pickOption(user, within(d).getByTestId('field-entity'), 'e-bloc', { by: 'value' });
+    await user.click(within(d).getByTestId('btn-submit'));
+    await screen.findByText('Employee added, onboarding incomplete');
+    expect(await screen.findByText(/payroll\.onHiredPay/)).toBeInTheDocument();
+  });
+
   it('creates an employee and the list refreshes', async () => {
     const user = userEvent.setup();
     renderAdminA(<PeopleView />);

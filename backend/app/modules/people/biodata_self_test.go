@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -130,4 +131,20 @@ func TestImportBioFields(t *testing.T) {
 	require.EqualValues(t, 1, blank["skipped"], fmt.Sprint(blank))
 	o = get(t, hr, "/admin/people/"+id).Data()["overview"].(map[string]any)
 	require.Equal(t, "female", o["gender"])
+}
+
+// Next of kin details belong to a third party: change request audits are flagged sensitive and never carry the value,
+// while the approver still sees what was requested.
+func TestNextOfKinChangeAuditIsSensitive(t *testing.T) {
+	emp, hr := empTok(t), hrTok(t)
+	u := testkit.Unique()
+	for field, val := range map[string]string{"next_of_kin_name": "Kin Name " + u, "next_of_kin_phone": "+23480" + fmt.Sprint(time.Now().UnixNano()%100000000), "next_of_kin_address": "9 Kin Street " + u} {
+		cr := send(t, "POST", emp, "/me/change-requests", map[string]any{"field": field, "value": val})
+		require.Equal(t, 201, cr.Status, field+": "+string(cr.Body))
+		id := str(cr.Data(), "id")
+		require.Equal(t, val, cr.Data()["requested"], "the requester and approver still see the value")
+		require.Equal(t, 200, send(t, "POST", hr, "/admin/change-requests/"+id+"/approve", nil).Status)
+		require.Equal(t, 0, auditCount(t, `payload LIKE '%'||$1||'%'`, val), field+": the value must not be in the audit chain")
+		require.Equal(t, 2, auditCount(t, `sensitive AND payload LIKE '%'||$1||'%'`, id), field+": create and approve audits are sensitive")
+	}
 }

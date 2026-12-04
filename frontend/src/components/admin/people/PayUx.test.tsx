@@ -54,6 +54,10 @@ describe('Pension override on the Pay tab', () => {
     await user.click(within(panel).getByTestId('btn-edit-pension'));
     const o = await screen.findByTestId('dialog-pension');
     await user.selectOptions(within(o).getByTestId('field-pension-mode'), 'opt_out');
+    // a written reason is required and is sent with the opt out
+    await user.click(within(o).getByTestId('btn-submit'));
+    expect(within(o).getByTestId('error-reason')).toHaveTextContent(/at least 5/);
+    await user.type(within(o).getByTestId('field-reason'), 'Exempt under scheme X');
     await user.click(within(o).getByTestId('btn-submit'));
     await waitFor(() => expect(within(panel).getByTestId('pay-pension')).toHaveTextContent('Opted out'));
 
@@ -62,6 +66,25 @@ describe('Pension override on the Pay tab', () => {
     await user.selectOptions(within(c).getByTestId('field-pension-mode'), 'default');
     await user.click(within(c).getByTestId('btn-submit'));
     await waitFor(() => expect(within(panel).getByTestId('pay-pension')).toHaveTextContent('Country default rates'));
+  });
+
+  it('shows the server refusal when pension is mandatory for the country', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.put(`${API}/admin/payroll/profiles/p-2/pension`, () =>
+        HttpResponse.json(
+          { error: { code: 'validation_failed', message: 'Invalid', details: { fields: { opt_out: 'pension is mandatory for this employee\'s country and cannot be opted out of' } } } },
+          { status: 422 },
+        ),
+      ),
+    );
+    const panel = await openTab(user, 'pay');
+    await user.click(await within(panel).findByTestId('btn-edit-pension'));
+    const d = await screen.findByTestId('dialog-pension');
+    await user.selectOptions(within(d).getByTestId('field-pension-mode'), 'opt_out');
+    await user.type(within(d).getByTestId('field-reason'), 'Employee asked to be exempt');
+    await user.click(within(d).getByTestId('btn-submit'));
+    expect(await within(d).findByText(/pension is mandatory/)).toBeInTheDocument();
   });
 
   it('is read only without payroll:run', async () => {

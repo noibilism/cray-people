@@ -52,6 +52,22 @@ func init() {
 
 const maskedAll = "****"
 
+// crThirdPartyPII are requested fields that describe someone other than the employee (next of kin). The request screen
+// shows them to the approver, but the append-only audit chain cannot honour erasure, so the audit entry carries the
+// field name only: values are masked and the entry is flagged sensitive.
+var crThirdPartyPII = map[string]bool{"next_of_kin_name": true, "next_of_kin_phone": true, "next_of_kin_address": true}
+
+// auditSensitive reports whether audit entries for a change request on field must be flagged sensitive.
+func (s crSpec) auditSensitive(field string) bool { return s.sensitive || crThirdPartyPII[field] }
+
+// auditValue is the form of a value that may be written to the audit chain.
+func (s crSpec) auditValue(field, v string) string {
+	if crThirdPartyPII[field] {
+		return maskedAll
+	}
+	return s.display(v)
+}
+
 // normaliseCR validates a requested value and returns the canonical text to store.
 func normaliseCR(field, value string, details *changeRequestDetails) (crSpec, string, map[string]any, error) {
 	spec, ok := crFields[field]
@@ -205,7 +221,7 @@ func createChangeRequest(ctx context.Context, db core.DBTX, p *core.Principal, e
 	if err != nil {
 		return nil, err
 	}
-	if err := recordAudit(ctx, "people.change_request.create", e, nil, map[string]any{"field": field, "requested": spec.display(v), "request_id": id.String()}, spec.sensitive, nil); err != nil {
+	if err := recordAudit(ctx, "people.change_request.create", e, nil, map[string]any{"field": field, "requested": spec.auditValue(field, v), "request_id": id.String()}, spec.auditSensitive(field), nil); err != nil {
 		return nil, err
 	}
 	return &changeRequestOut{ID: id.String(), EmployeeID: e.ID.String(), EmployeeName: e.name(), Field: field, Label: spec.label, Current: cur, Requested: spec.display(v),
@@ -387,7 +403,7 @@ func decideChangeRequest(ctx context.Context, db core.DBTX, p *core.Principal, s
 	}
 	c.Status, c.DecidedAt, c.Reason = status, &decided, cleanText(reason, 500)
 	action := "people.change_request." + map[bool]string{true: "approve", false: "reject"}[approve]
-	if err := recordAudit(ctx, action, e, map[string]any{"field": c.Field, "current": c.Current}, map[string]any{"field": c.Field, "status": status, "reason": c.Reason}, spec.sensitive, map[string]any{"request_id": id.String()}); err != nil {
+	if err := recordAudit(ctx, action, e, map[string]any{"field": c.Field, "current": spec.auditValue(c.Field, c.Current)}, map[string]any{"field": c.Field, "status": status, "reason": c.Reason}, spec.auditSensitive(c.Field), map[string]any{"request_id": id.String()}); err != nil {
 		return nil, err
 	}
 	if c.EmpUser.Valid {

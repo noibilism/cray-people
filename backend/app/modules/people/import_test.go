@@ -134,3 +134,33 @@ func TestExportIsAuditedStreamedAndSafe(t *testing.T) {
 	require.Equal(t, 401, rawGet(t, "", "/admin/people/export").Code)
 	require.Equal(t, 403, rawGet(t, empTok(t), "/admin/people/export").Code)
 }
+
+// Audit rows of rolled back import work must not be written: a dry run (or rejected all-or-nothing import) leaves no
+// audit entries, a real import still audits.
+func TestImportAuditFollowsSavepoints(t *testing.T) {
+	hr := testkit.Demo(t, "cray", "owner@cray.test").Access // its own rate limit bucket: the import route allows 20 a minute per user
+	u := strings.ToLower(testkit.Unique())
+	mail := "audit.imp." + u + "@cray.test"
+	header := importHeader[:len(importHeader)-1] + ",blood_group\n"
+	body := header + "Audit,Import," + mail + ",Analyst,Engineering,Lagos HQ,full_time,2026-02-02,O+\n"
+	viaImport := `action='people.profile.update' AND payload::jsonb->'meta'->>'via'='import'`
+	created := `action='people.employee.create' AND payload LIKE '%` + mail + `%'`
+	before := auditCount(t, viaImport)
+
+	dry := importCSV(t, hr, "?dry_run=true", body)
+	require.Equal(t, false, dry["committed"])
+	require.EqualValues(t, 1, dry["created"], fmt.Sprint(dry))
+	require.Equal(t, before, auditCount(t, viaImport), "dry run must not audit")
+	require.Equal(t, 0, auditCount(t, created), "dry run must not audit the creation")
+
+	// a rejected all-or-nothing import (one bad row) audits nothing either
+	bad := importCSV(t, hr, "", body+"Bad,Row,not-an-email,Analyst,Engineering,Lagos HQ,full_time,2026-02-02,O+\n")
+	require.Equal(t, false, bad["committed"])
+	require.Equal(t, before, auditCount(t, viaImport))
+	require.Equal(t, 0, auditCount(t, created))
+
+	real := importCSV(t, hr, "", body)
+	require.Equal(t, true, real["committed"], fmt.Sprint(real))
+	require.Equal(t, before+1, auditCount(t, viaImport), "a real import audits the bio write")
+	require.Equal(t, 1, auditCount(t, created))
+}

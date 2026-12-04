@@ -388,6 +388,17 @@ func createEmployee(ctx context.Context, db core.DBTX, p *core.Principal, scope 
 	if err := recordAudit(ctx, "people.employee.create", e, nil, empAuditView(e), false, map[string]any{"source": source}); err != nil {
 		return nil, err
 	}
+	// Failed onboarding handlers do not abort the hire (see core.runIsolated); make that visible to HR.
+	failed, err := core.FailedHandlers(ctx, db, tenant, "employee.hired", id)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range failed {
+		if _, err := addHistory(ctx, db, tenant, id, "note", "applied", start, "Onboarding step failed: "+h+", needs attention", map[string]any{"handler": h}, "", a); err != nil {
+			return nil, err
+		}
+	}
+	e.IncompleteSteps = failed
 	return e, nil
 }
 

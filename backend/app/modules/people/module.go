@@ -84,6 +84,7 @@ func (*Module) Register(r route.Router) {
 	write.Delete("/people/{id}/dependants/{depId}", AdminRemoveDependant)
 	write.Delete("/people/{id}/documents/{docId}", AdminDeleteDocument)
 	write.Middleware(core.RateLimit("people-upload", 60, time.Minute)).Post("/people/{id}/documents", AdminUploadDocument)
+	write.Post("/people/{id}/onboarding/retry", AdminRetryOnboarding)
 	write.Post("/people/{id}/documents/{docId}/verify", AdminVerifyDocument)
 	write.Post("/people/{id}/documents/{docId}/reject", AdminRejectDocument)
 

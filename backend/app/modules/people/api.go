@@ -159,17 +159,18 @@ func Search(ctx context.Context, db core.DBTX, q string, limit int) []SearchHit 
 	if tenant == uuid.Nil {
 		return []SearchHit{}
 	}
-	if _, err := db.ExecContext(ctx, `SAVEPOINT people_search`); err != nil {
+	sp, err := core.BeginSavepoint(ctx, db, "people_search")
+	if err != nil {
 		return []SearchHit{}
 	}
 	f := listFilter{Q: q, Directory: true, Sort: "name"}
 	recs, _, _, err := listEmployees(ctx, db, tenant, nil, f, core.PageQuery{Limit: limit, Cursor: nil, Page: 1})
 	if err != nil {
-		_, _ = db.ExecContext(ctx, `ROLLBACK TO SAVEPOINT people_search`)
+		_ = sp.Rollback(ctx, db)
 		core.LogFor(ctx).Error("people search failed", "err", err.Error())
 		return []SearchHit{}
 	}
-	_, _ = db.ExecContext(ctx, `RELEASE SAVEPOINT people_search`)
+	_ = sp.Release(ctx, db)
 	out := make([]SearchHit, 0, len(recs))
 	for _, e := range recs {
 		sub := e.Title

@@ -210,7 +210,8 @@ func processImport(ctx context.Context, db core.DBTX, p *core.Principal, scope *
 			res.Errors = append(res.Errors, importRowError{Row: line, Field: field, Message: msg})
 		}
 	}
-	if _, err := db.ExecContext(ctx, `SAVEPOINT imp_all`); err != nil {
+	spAll, err := core.BeginSavepoint(ctx, db, "imp_all")
+	if err != nil {
 		return nil, err
 	}
 	alloc := &numberAlloc{skipLimit: true}
@@ -222,12 +223,13 @@ func processImport(ctx context.Context, db core.DBTX, p *core.Principal, scope *
 			continue
 		}
 		seen[email] = row.line
-		if _, err := db.ExecContext(ctx, `SAVEPOINT imp_row`); err != nil {
+		spRow, err := core.BeginSavepoint(ctx, db, "imp_row")
+		if err != nil {
 			return nil, err
 		}
 		outcome, err := importRow(ctx, db, p, scope, row, alloc)
 		if err != nil {
-			if _, rerr := db.ExecContext(ctx, `ROLLBACK TO SAVEPOINT imp_row`); rerr != nil {
+			if rerr := spRow.Rollback(ctx, db); rerr != nil {
 				return nil, rerr
 			}
 			var ae *core.AppError
@@ -238,7 +240,7 @@ func processImport(ctx context.Context, db core.DBTX, p *core.Principal, scope *
 			addErr(row.line, f, m)
 			continue
 		}
-		if _, err := db.ExecContext(ctx, `RELEASE SAVEPOINT imp_row`); err != nil {
+		if err := spRow.Release(ctx, db); err != nil {
 			return nil, err
 		}
 		switch outcome {
@@ -258,11 +260,10 @@ func processImport(ctx context.Context, db core.DBTX, p *core.Principal, scope *
 	}
 	commit := !dry && (res.Failed == 0 || partial)
 	if !commit {
-		if _, err := db.ExecContext(ctx, `ROLLBACK TO SAVEPOINT imp_all`); err != nil {
+		if err := spAll.Rollback(ctx, db); err != nil {
 			return nil, err
 		}
-	}
-	if _, err := db.ExecContext(ctx, `RELEASE SAVEPOINT imp_all`); err != nil {
+	} else if err := spAll.Release(ctx, db); err != nil {
 		return nil, err
 	}
 	res.Committed = commit

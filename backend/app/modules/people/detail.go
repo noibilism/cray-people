@@ -78,6 +78,7 @@ type adminDetail struct {
 	History               []historyOut     `json:"history"`
 	ChangeRequestsPending int              `json:"change_requests_pending"`
 	DirectReports         int              `json:"direct_reports"`
+	IncompleteSteps       []string         `json:"incomplete_steps"`
 }
 
 // buildDetail assembles every tab block in a fixed number of queries.
@@ -116,6 +117,9 @@ func buildDetail(ctx context.Context, db core.DBTX, p *core.Principal, e *empRec
 		return nil, err
 	}
 	if d.History, err = listHistory(ctx, db, tenant, e.ID, 100); err != nil {
+		return nil, err
+	}
+	if d.IncompleteSteps, err = core.FailedHandlers(ctx, db, tenant, "employee.hired", e.ID); err != nil {
 		return nil, err
 	}
 	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM change_requests WHERE tenant_id = $1 AND employee_id = $2 AND status = 'pending'),
@@ -167,18 +171,19 @@ func buildDetail(ctx context.Context, db core.DBTX, p *core.Principal, e *empRec
 	provMu.RUnlock()
 	for name, fn := range provs {
 		// a savepoint keeps one failing provider from poisoning the request transaction
-		if _, err := db.ExecContext(ctx, `SAVEPOINT people_tab`); err != nil {
+		sp, err := core.BeginSavepoint(ctx, db, "people_tab")
+		if err != nil {
 			return nil, err
 		}
 		v, err := fn(ctx, db, p, tenant, e.ID)
 		if err != nil {
 			core.LogFor(ctx).Error("detail tab provider failed", "tab", name, "err", err.Error())
-			if _, rerr := db.ExecContext(ctx, `ROLLBACK TO SAVEPOINT people_tab`); rerr != nil {
+			if rerr := sp.Rollback(ctx, db); rerr != nil {
 				return nil, rerr
 			}
 			continue
 		}
-		if _, err := db.ExecContext(ctx, `RELEASE SAVEPOINT people_tab`); err != nil {
+		if err := sp.Release(ctx, db); err != nil {
 			return nil, err
 		}
 		switch name {

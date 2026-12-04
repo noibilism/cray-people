@@ -119,7 +119,15 @@ export function PersonDialog({ open, onClose }: { open: boolean; onClose: () => 
             return;
           }
         }
-        toast.success('Employee added', `${name} was created.`);
+        const incomplete = (created as { incomplete_steps?: string[] } | undefined)?.incomplete_steps ?? [];
+        if (incomplete.length > 0) {
+          toast.error(
+            'Employee added, onboarding incomplete',
+            `${name} was created, but ${incomplete.length === 1 ? 'one onboarding step' : `${incomplete.length} onboarding steps`} failed (${incomplete.join(', ')}). See the History tab and ask an admin to retry.`,
+          );
+        } else {
+          toast.success('Employee added', `${name} was created.`);
+        }
         onClose();
       },
       onError: (e) => {

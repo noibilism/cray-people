@@ -53,6 +53,8 @@ type pensionReq struct {
 	EmployeeBp *int64 `json:"employee_bp" validate:"omitempty,min=0,max=10000"`
 	EmployerBp *int64 `json:"employer_bp" validate:"omitempty,min=0,max=10000"`
 	OptOut     bool   `json:"opt_out"`
+	// Reason is required with opt_out and is kept only in the audit entry.
+	Reason string `json:"reason" validate:"omitempty,max=500"`
 }
 
 // PutPensionOverride handles PUT /admin/payroll/profiles/{employee_id}/pension (payroll:run). The body replaces the
@@ -68,6 +70,13 @@ func PutPensionOverride(ctx contractshttp.Context) contractshttp.Response {
 	}
 	if req.OptOut && (req.EmployeeBp != nil || req.EmployerBp != nil) {
 		return core.Fail(ctx, validation("opt_out", "send either an opt out or rates, not both"))
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if req.OptOut && len([]rune(req.Reason)) < 5 {
+		return core.Fail(ctx, validation("reason", "give a reason of at least 5 characters for the opt out"))
+	}
+	if !req.OptOut {
+		req.Reason = ""
 	}
 	tenant := core.TenantID(ctx)
 	db := dbFor(ctx)
@@ -117,6 +126,12 @@ func PutPensionOverride(ctx contractshttp.Context) contractshttp.Response {
 		if err != nil {
 			return core.Fail(ctx, validation("opt_out", "no pension rules exist for this employee's country"))
 		}
+		// a pension contribution with a statutory minimum is mandatory: it cannot be opted out of
+		for _, c := range rs.Contributions {
+			if c.Category == "pension" && c.MinRateBp > 0 {
+				return core.Fail(ctx, validation("opt_out", "pension is mandatory for this employee's country and cannot be opted out of"))
+			}
+		}
 		for _, c := range rs.Contributions {
 			if c.Category == "pension" {
 				kept = append(kept, c.Code)
@@ -138,7 +153,7 @@ func PutPensionOverride(ctx contractshttp.Context) contractshttp.Response {
 	after := pensionOf(sec)
 	_ = core.Audit.Record(ctx, core.AuditEvent{Action: "payroll.profile.pension", ObjectType: "payroll_pay_profile", ObjectID: id.String(), EntityID: &entityID, Sensitive: true,
 		Before: map[string]any{"employee_bp": before.EmployeeBp, "employer_bp": before.EmployerBp, "opt_out": before.OptOut},
-		After:  map[string]any{"employee_bp": after.EmployeeBp, "employer_bp": after.EmployerBp, "opt_out": after.OptOut}})
+		After:  pensionAuditAfter(empID, after, req.Reason)})
 	o, err := loadProfile(ctx, empID)
 	if err != nil {
 		return core.Fail(ctx, err)
@@ -188,4 +203,13 @@ func bpText(bp int64) string {
 		s += "." + itoa(int(frac/10)) + itoa(int(frac%10))
 	}
 	return s + "%"
+}
+
+// pensionAuditAfter is the audit After of a pension change. The opt out reason lives here and nowhere else.
+func pensionAuditAfter(empID uuid.UUID, after pensionOut, reason string) map[string]any {
+	m := map[string]any{"employee_id": empID.String(), "employee_bp": after.EmployeeBp, "employer_bp": after.EmployerBp, "opt_out": after.OptOut}
+	if after.OptOut && reason != "" {
+		m["reason"] = reason
+	}
+	return m
 }

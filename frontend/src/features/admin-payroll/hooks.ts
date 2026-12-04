@@ -294,7 +294,7 @@ export function useSetEmployeePay(employeeId: string, onDone?: () => void) {
 /** Set or clear one employee's pension override. An empty body clears it. */
 export function useSetPension(employeeId: string, onDone?: () => void) {
   const qc = useQueryClient();
-  return useAction<{ employee_bp?: number; employer_bp?: number; opt_out?: boolean }, unknown>({
+  return useAction<{ employee_bp?: number; employer_bp?: number; opt_out?: boolean; reason?: string }, unknown>({
     mutationFn: (v) =>
       api.put(`/admin/payroll/profiles/${employeeId}/pension`, v, { idempotencyKey: newKey(), schema: profileResponse }),
     invalidate: [payrollKeys.profile(employeeId)],

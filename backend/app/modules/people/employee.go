@@ -15,38 +15,39 @@ import (
 
 // empRec is one employee row joined with the names every screen needs (one query, no N+1).
 type empRec struct {
-	ID            uuid.UUID
-	Number        string
-	First, Last   string
-	Preferred     string
-	Email         string
-	PersonalEmail string
-	Phone         string
-	EntityID      uuid.UUID
-	EntityName    string
-	EntityCode    string
-	DeptID        uuid.NullUUID
-	Dept          string
-	DeptPath      string // root-to-leaf names, for example "Finance / Settlements"
-	GradeID       uuid.NullUUID
-	Grade         string
-	LocID         uuid.NullUUID
-	Loc           string
-	CCID          uuid.NullUUID
-	CC            string
-	ManagerID     uuid.NullUUID
-	ManagerName   string
-	UserID        uuid.NullUUID
-	Title         string
-	EmpType       string
-	Status        string // database vocabulary: onboarding, active, on_leave, notice, terminated
-	Start         time.Time
-	Probation     sql.NullTime
-	End           sql.NullTime
-	Country       string
-	Currency      string
-	Created       time.Time
-	Updated       time.Time
+	IncompleteSteps []string // onboarding handlers that failed at hire (not a column)
+	ID              uuid.UUID
+	Number          string
+	First, Last     string
+	Preferred       string
+	Email           string
+	PersonalEmail   string
+	Phone           string
+	EntityID        uuid.UUID
+	EntityName      string
+	EntityCode      string
+	DeptID          uuid.NullUUID
+	Dept            string
+	DeptPath        string // root-to-leaf names, for example "Finance / Settlements"
+	GradeID         uuid.NullUUID
+	Grade           string
+	LocID           uuid.NullUUID
+	Loc             string
+	CCID            uuid.NullUUID
+	CC              string
+	ManagerID       uuid.NullUUID
+	ManagerName     string
+	UserID          uuid.NullUUID
+	Title           string
+	EmpType         string
+	Status          string // database vocabulary: onboarding, active, on_leave, notice, terminated
+	Start           time.Time
+	Probation       sql.NullTime
+	End             sql.NullTime
+	Country         string
+	Currency        string
+	Created         time.Time
+	Updated         time.Time
 }
 
 const empCols = `e.id, e.employee_number, e.first_name, e.last_name, coalesce(e.preferred_name,''), e.work_email, coalesce(e.personal_email,''), coalesce(e.phone,''),

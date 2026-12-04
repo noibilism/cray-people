@@ -164,6 +164,7 @@ export function PensionDialog({
   const [mode, setMode] = useState<PensionMode>(initial);
   const [ee, setEe] = useState(pct(cur?.employee_bp));
   const [er, setEr] = useState(pct(cur?.employer_bp));
+  const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const save = useSetPension(employeeId, onClose);
@@ -173,6 +174,7 @@ export function PensionDialog({
     setMode(initial);
     setEe(pct(cur?.employee_bp));
     setEr(pct(cur?.employer_bp));
+    setReason('');
     setErrors({});
     setFormError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -194,8 +196,22 @@ export function PensionDialog({
       return;
     }
     if (mode === 'opt_out') {
+      const why = reason.trim();
+      if (why.length < 5) {
+        setErrors({ reason: 'Give a reason of at least 5 characters' });
+        return;
+      }
       setErrors({});
-      save.mutate({ opt_out: true }, { onError: (e) => setFormError(splitApiError(e).form ?? 'Could not save') });
+      save.mutate(
+        { opt_out: true, reason: why },
+        {
+          onError: (e) => {
+            const { fields, form } = splitApiError(e);
+            setErrors(fields.reason ? { reason: fields.reason } : {});
+            setFormError(form ?? fields.opt_out ?? 'Could not save');
+          },
+        },
+      );
       return;
     }
     const a = toBp(ee);
@@ -265,9 +281,19 @@ export function PensionDialog({
         </>
       ) : null}
       {mode === 'opt_out' ? (
-        <p className="text-[13px] text-muted" data-testid="pension-optout-note">
-          No pension is deducted or paid by the employer for this person. Check that this is allowed for their country before you save.
-        </p>
+        <>
+          <p className="text-[13px] text-muted" data-testid="pension-optout-note">
+            No pension is deducted or paid by the employer for this person. Where the country makes pension mandatory the server refuses this.
+          </p>
+          <TextField
+            name="reason"
+            label="Reason for the opt out"
+            value={reason}
+            onChange={setReason}
+            error={errors.reason}
+            hint="Required, at least 5 characters. It is kept in the audit log only."
+          />
+        </>
       ) : null}
     </FormDialog>
   );

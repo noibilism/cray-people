@@ -22,6 +22,8 @@ export const personSchema = z
     last_day: str,
     manager_id: str,
     manager_name: str,
+    /** Onboarding steps that failed at hire and still need attention (create response only). */
+    incomplete_steps: z.array(z.string()).optional(),
     avatar_url: str,
   })
   .passthrough();

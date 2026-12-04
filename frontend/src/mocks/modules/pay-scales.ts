@@ -264,7 +264,9 @@ export const payScaleHandlers: HttpHandler[] = [
   http.put(`${API}/admin/payroll/profiles/:employee/pension`, async ({ params, request }) => {
     const row = profiles.get(String(params.employee));
     if (!row) return err(422, 'validation_failed', 'Invalid', { pension: "set this employee's pay first" });
-    const b = (await request.json()) as { employee_bp?: number; employer_bp?: number; opt_out?: boolean };
+    const b = (await request.json()) as { employee_bp?: number; employer_bp?: number; opt_out?: boolean; reason?: string };
+    if (b.opt_out && (b.reason ?? '').trim().length < 5)
+      return err(422, 'validation_failed', 'Invalid', { reason: 'give a reason of at least 5 characters for the opt out' });
     if (b.opt_out && (b.employee_bp !== undefined || b.employer_bp !== undefined))
       return err(422, 'validation_failed', 'Invalid', { opt_out: 'send either an opt out or rates, not both' });
     if (b.employee_bp !== undefined && b.employee_bp < 800)

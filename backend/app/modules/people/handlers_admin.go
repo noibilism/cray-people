@@ -143,6 +143,8 @@ type personWithChange struct {
 	HistoryID     string   `json:"history_id,omitempty"`
 	State         string   `json:"state,omitempty"`
 	DirectReports *int     `json:"direct_reports,omitempty"`
+	// IncompleteSteps names onboarding steps that failed when the person was hired and still need attention.
+	IncompleteSteps []string `json:"incomplete_steps,omitempty"`
 }
 
 // AdminCreate handles POST /admin/people.
@@ -159,7 +161,46 @@ func AdminCreate(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil {
 		return core.Fail(ctx, internal(err))
 	}
-	return core.Created(ctx, personWithChange{PersonRow: e.personRow()})
+	return core.Created(ctx, personWithChange{PersonRow: e.personRow(), IncompleteSteps: e.IncompleteSteps})
+}
+
+// onboardingRetryOut is the result of POST /admin/people/{id}/onboarding/retry.
+type onboardingRetryOut struct {
+	Retried      []string `json:"retried"`
+	StillFailing []string `json:"still_failing"`
+}
+
+// AdminRetryOnboarding handles POST /admin/people/{id}/onboarding/retry: re-runs the employee.hired handlers that
+// failed for this person. Scoped like any people write, safe to repeat (nothing failed means nothing runs) and audited.
+func AdminRetryOnboarding(ctx contractshttp.Context) contractshttp.Response {
+	id, err := routeUUID(ctx, "id", "Employee")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	p, scope, err := adminCtx(ctx, "people:write")
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	db := core.DBFor(ctx)
+	e, err := getEmployeeScoped(ctx, db, p.TenantID, id, scope)
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	done, failing, err := core.RetryFailedHandlers(ctx, db, p.TenantID, "employee.hired", e.ID)
+	if err != nil {
+		return core.Fail(ctx, internal(err))
+	}
+	if len(done) > 0 || len(failing) > 0 {
+		for _, h := range done {
+			if _, err := addHistory(ctx, db, p.TenantID, e.ID, "note", "applied", time.Now().UTC(), "Onboarding step completed on retry: "+h, map[string]any{"handler": h}, "", actorOf(p)); err != nil {
+				return core.Fail(ctx, internal(err))
+			}
+		}
+		if err := recordAudit(ctx, "people.onboarding.retry", e, nil, map[string]any{"employee_id": e.ID.String(), "retried": done, "still_failing": failing}, false, nil); err != nil {
+			return core.Fail(ctx, internal(err))
+		}
+	}
+	return core.OK(ctx, onboardingRetryOut{Retried: done, StillFailing: failing})
 }
 
 // AdminPatch handles PATCH /admin/people/{id}.
