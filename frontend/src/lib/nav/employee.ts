@@ -18,6 +18,7 @@ export const COMPANY_NAV: NavItem[] = [
 export const WORK_NAV: NavItem[] = [
   { key: 'profile', label: 'My profile', href: '/profile', icon: 'user' },
   { key: 'performance', label: 'Performance', href: '/performance', icon: 'star' },
+  { key: 'career', label: 'Career', href: '/career', icon: 'flag' },
   { key: 'time-off', label: 'Time off', href: '/time-off', icon: 'cal' },
   { key: 'payslips', label: 'Payslips', href: '/payslips', icon: 'slip' },
   { key: 'benefits', label: 'Benefits', href: '/benefits', icon: 'heart' },

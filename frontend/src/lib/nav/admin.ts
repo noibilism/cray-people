@@ -69,6 +69,13 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         anyOf: ['performance:manage'],
       },
       {
+        key: 'career',
+        label: 'Career and growth',
+        href: '/admin/career',
+        icon: 'flag',
+        anyOf: ['career:manage'],
+      },
+      {
         key: 'courses',
         label: 'Course library',
         href: '/admin/courses',

@@ -6,6 +6,7 @@ import (
 	"crayhr/app/core"
 	"crayhr/app/modules/assets"
 	"crayhr/app/modules/benefits"
+	"crayhr/app/modules/career"
 	"crayhr/app/modules/content"
 	"crayhr/app/modules/expenses"
 	"crayhr/app/modules/integrations"
@@ -21,7 +22,7 @@ import (
 	"crayhr/app/modules/timeoff"
 )
 
-// All returns every module (platform first, then the 14 feature modules).
+// All returns every module (platform first, then the 15 feature modules).
 func All() []core.Module {
 	return []core.Module{
 		platform.New(),
@@ -33,6 +34,7 @@ func All() []core.Module {
 		recruitment.New(),
 		performance.New(),
 		learning.New(),
+		career.New(),
 		surveys.New(),
 		assets.New(),
 		integrations.New(),

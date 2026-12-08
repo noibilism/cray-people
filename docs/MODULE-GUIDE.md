@@ -33,13 +33,14 @@ Seed order: core runs first (tenants, entities, roles, users), then modules by `
 
 | module | range | module | range |
 |---|---|---|---|
-| core | 0-49 | learning | 550-649 |
+| core | 0-49 | learning | 550-599 |
 | platform | 50-99 | surveys | 650-699 |
 | people | 100-199 | assets | 700-749 |
 | timeoff | 200-249 | integrations | 750-849 |
 | payroll | 250-349 | reports | 850-899 |
 | benefits | 350-399 | content | 900-949 |
 | expenses | 400-449 | lifecycle | 950-999 |
+| career | 600-649 | | |
 | recruitment | 450-499 | performance | 500-549 |
 
 - The runner applies pending files in numeric order, inside one transaction per file, under a Postgres advisory lock (safe with several instances). Applied files are recorded with a checksum in `schema_migrations`; editing an applied file fails the next boot. To change a table, add a new file.

@@ -14,6 +14,7 @@ import { firstName, greeting, longDate } from '@/features/shared';
 import { Composer } from './Composer';
 import { FeedCard } from './FeedCard';
 import { progressOf, useOnboarding } from '@/features/onboarding/hooks';
+import { CareerCard } from '@/components/employee/career/CareerCard';
 import { ConnectAppsCard, OnboardingCard, PeopleWidgets, QuickLinks, TasksPanel, useMyTasks } from './HomeWidgets';
 
 const ACTIONS: { label: string; short: string; href: string; icon: IconName; phoneOnly?: boolean }[] = [
@@ -170,6 +171,7 @@ export function HomeView() {
       <MyNumbers tasks={n} />
       <OnboardingCard />
       <ConnectAppsCard />
+      <CareerCard />
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="order-2 min-w-0 space-y-5 lg:order-1">
