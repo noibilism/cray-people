@@ -25,13 +25,10 @@ var seedLadder = []seedGrade{
 }
 
 var seedFamilies = [][3]string{
-	{"Engineering", "ENG", "Builds and runs the platform: software, infrastructure and quality."},
-	{"Product and Design", "PRD", "Decides what to build and how it should work for customers."},
-	{"Operations", "OPS", "Runs payments operations, settlement, treasury and support."},
-	{"Finance", "FIN", "Accounting, reconciliation, planning and control."},
-	{"People and Culture", "PEO", "Hiring, development, culture and people operations."},
-	{"Risk and Compliance", "CMP", "Regulatory compliance, AML and sanctions, risk and audit."},
-	{"Sales and Partnerships", "SAL", "Grows the business with customers and partners."},
+	{"Payin", "PIN", "Collections: accepting customer payments in and reconciling them."},
+	{"Payout", "POT", "Disbursements: sending money out to banks, wallets and partners."},
+	{"Banking", "BNK", "Microfinance banking products, accounts, lending and core banking operations."},
+	{"Treasury", "TRS", "Liquidity, settlement, FX and stablecoin treasury management."},
 }
 
 // per grade: the three competencies every family shares (title, description, example). Family specific ones are added by HR.
@@ -75,6 +72,13 @@ func (*Module) Seed(ctx context.Context, db core.DBTX, sc core.SeedCtx) error {
 	if sc.Env == "production" || sc.Env == "staging" {
 		return nil
 	}
+	return seedLadder4(ctx, db, sc.TenantID)
+}
+
+// seedLadder4 loads the grades, levels, families, notes and competencies for one tenant. A tenant that already has a level or a
+// family is skipped. Callers decide whether the environment allows it.
+func seedLadder4(ctx context.Context, db core.DBTX, tenantID uuid.UUID) error {
+	sc := struct{ TenantID uuid.UUID }{tenantID}
 	var have bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM career_levels WHERE tenant_id=$1) OR EXISTS (SELECT 1 FROM career_families WHERE tenant_id=$1)`, sc.TenantID).Scan(&have); err != nil {
 		return err

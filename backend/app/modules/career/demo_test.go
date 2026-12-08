@@ -1,0 +1,44 @@
+package career_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"crayhr/app/core"
+	"crayhr/app/modules/career"
+	"crayhr/app/testkit"
+)
+
+var errRollback = errors.New("rollback")
+
+// The staging loader maps people and builds plans, and a second run changes nothing. It runs inside a transaction that is rolled
+// back, so the shared test tenant is left as it was.
+func TestStagingDemoLoadsAndIsIdempotent(t *testing.T) {
+	_ = tok(t, tenant, hrEmail) // boots the test app
+	tid := testkit.TenantID(t, tenant)
+	err := core.WithTenantTx(context.Background(), tid, func(ctx context.Context, db core.DBTX) error {
+		n := func(q string) int {
+			var c int
+			require.NoError(t, db.QueryRowContext(ctx, q).Scan(&c))
+			return c
+		}
+		_, err := db.ExecContext(ctx, `DELETE FROM career_plans`)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, `DELETE FROM career_employee_levels`)
+		require.NoError(t, err)
+		require.NoError(t, career.LoadDemo(ctx, db, uuid.UUID(tid)))
+		m, p, g := n(`SELECT count(*) FROM career_employee_levels`), n(`SELECT count(*) FROM career_plans`), n(`SELECT count(*) FROM career_goals`)
+		require.Greater(t, m, 0)
+		require.Greater(t, p, 0)
+		require.Greater(t, g, 0)
+		require.NoError(t, career.LoadDemo(ctx, db, uuid.UUID(tid)))
+		require.Equal(t, m, n(`SELECT count(*) FROM career_employee_levels`))
+		require.Equal(t, p, n(`SELECT count(*) FROM career_plans`))
+		return errRollback
+	})
+	require.ErrorIs(t, err, errRollback)
+}

@@ -13,6 +13,7 @@ import (
 	"crayhr/app/core"
 	"crayhr/app/facades"
 	"crayhr/app/modules"
+	"crayhr/app/modules/career"
 	"crayhr/app/modules/learning"
 	"crayhr/app/modules/platform"
 	"crayhr/app/modules/recruitment"
@@ -67,6 +68,10 @@ func run(cmd string) error {
 
 	if err := core.Bootstrap(ctx); err != nil {
 		return err
+	}
+	// Staging only, behind CAREER_DEMO_SEED=true: wire Career and Growth test data into the staging test tenant.
+	if err := career.StagingDemo(ctx); err != nil {
+		return fmt.Errorf("career demo data: %w", err)
 	}
 	bootstrap.Boot()
 	platform.StartJobs(ctx)
