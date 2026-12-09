@@ -2,6 +2,7 @@ package career
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -73,3 +74,26 @@ func TestFieldChecks(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+func TestPeriodsAndCheckinStatus(t *testing.T) {
+	l, s, e := periodOf(time.Date(2026, 11, 30, 23, 59, 0, 0, time.UTC))
+	require.Equal(t, "2026-Q4", l)
+	require.Equal(t, "2026-10-01", s.Format(dateFmt))
+	require.Equal(t, "2026-12-31", e.Format(dateFmt))
+	l, s, e = periodOf(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+	require.Equal(t, "2027-Q1", l)
+	require.Equal(t, "2027-03-31", e.Format(dateFmt))
+	require.Equal(t, "2027-01-01", s.Format(dateFmt))
+	_, s, e, ok := parsePeriod("2026-Q2")
+	require.True(t, ok)
+	require.Equal(t, "2026-04-01", s.Format(dateFmt))
+	require.Equal(t, "2026-06-30", e.Format(dateFmt))
+	for _, bad := range []string{"", "2026-Q0", "2026-Q5", "26-Q1", "2026Q1", "1999-Q1", "2026-q1", "2026-Q1 "} {
+		_, _, _, ok := parsePeriod(bad)
+		require.False(t, ok, bad)
+	}
+	require.Equal(t, "open", checkinStatus(false, false))
+	require.Equal(t, "waiting_for_manager", checkinStatus(true, false))
+	require.Equal(t, "waiting_for_employee", checkinStatus(false, true))
+	require.Equal(t, "confirmed", checkinStatus(true, true))
+}

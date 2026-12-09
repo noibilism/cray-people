@@ -35,6 +35,8 @@ func TestStagingDemoLoadsAndIsIdempotent(t *testing.T) {
 		require.Greater(t, m, 0)
 		require.Greater(t, p, 0)
 		require.Greater(t, g, 0)
+		require.Equal(t, 1, n(`SELECT count(*) FROM career_checkins WHERE employee_confirmed_at IS NOT NULL AND manager_confirmed_at IS NULL`))
+		require.Equal(t, 1, n(`SELECT count(*) FROM career_settings WHERE plan_due_date > (now() AT TIME ZONE 'UTC')::date`))
 		require.NoError(t, career.LoadDemo(ctx, db, uuid.UUID(tid)))
 		require.Equal(t, m, n(`SELECT count(*) FROM career_employee_levels`))
 		require.Equal(t, p, n(`SELECT count(*) FROM career_plans`))

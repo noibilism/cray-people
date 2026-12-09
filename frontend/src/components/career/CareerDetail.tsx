@@ -1,7 +1,8 @@
 'use client';
 
-import { EmptyState, Panel } from '@/components/ui';
+import { Chip, EmptyState, Panel } from '@/components/ui';
 import { LadderStepper, NextLevelAsks } from '@/components/career/LadderView';
+import { CheckinPanel } from '@/components/career/CheckinPanel';
 import { PlanSection, type Viewer } from '@/components/career/PlanSection';
 import { READINESS_NOTE, ReadinessChip } from '@/components/career/Readiness';
 import type { Career } from '@/features/career/schemas';
@@ -38,6 +39,11 @@ export function CareerDetail({
     <div data-testid="career-detail" className="space-y-5">
       <Panel title={name} description={[career.family, career.grade && `Grade ${career.grade}`, career.level].filter(Boolean).join(' · ')}>
         <div className="flex flex-wrap items-start gap-3">
+          {career.planOverdue ? (
+            <Chip kind="bad" data-testid="plan-overdue-chip">
+              Plan overdue
+            </Chip>
+          ) : null}
           {career.readiness ? <ReadinessChip readiness={career.readiness} expandable={false} /> : null}
           <p data-testid="readiness-note" className="min-w-0 flex-1 text-[13px] text-muted">
             {READINESS_NOTE}
@@ -56,6 +62,7 @@ export function CareerDetail({
         <NextLevelAsks career={career} />
       </div>
       <PlanSection plan={career.plan} viewer={viewer} scope={{ kind: 'team', employeeId }} />
+      <CheckinPanel viewer={viewer} scope={viewer === 'hr' ? { kind: 'hr', employeeId } : { kind: 'team', employeeId }} />
     </div>
   );
 }

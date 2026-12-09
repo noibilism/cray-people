@@ -43,6 +43,8 @@ func (*Module) Register(r route.Router) {
 	// employee self service: own record only
 	me := core.Me(r)
 	me.Get("/career", MyCareer)
+	me.Get("/career/checkins", MyCheckins)
+	me.Middleware(idem).Post("/career/plan/checkins/{period}/confirm", MyConfirmCheckin)
 	me.Middleware(idem).Post("/career/plan", MyCreatePlan)
 	me.Middleware(idem).Patch("/career/plan", MyPatchPlan)
 	me.Middleware(core.RateLimit("career-comment", 60, time.Hour), idem).Post("/career/plan/comments", MyPlanComment)
@@ -55,6 +57,8 @@ func (*Module) Register(r route.Router) {
 	t := core.Team(r)
 	t.Get("/career", TeamCareer)
 	t.Get("/career/{employee_id}", TeamEmployeeCareer)
+	t.Get("/career/{employee_id}/checkins", TeamCheckins)
+	t.Middleware(idem).Post("/career/{employee_id}/plan/checkins/{period}/confirm", TeamConfirmCheckin)
 	t.Middleware(idem).Post("/career/{employee_id}/plan", TeamCreatePlan)
 	t.Middleware(idem).Post("/career/{employee_id}/plan/goals", TeamAddGoal)
 	t.Middleware(idem).Post("/career/{employee_id}/plan/goals/{goal_id}/agree", TeamAgreeGoal)
@@ -79,5 +83,9 @@ func (*Module) Register(r route.Router) {
 	a.Get("/career/people", AdminPeople)
 	a.Middleware(idem).Post("/career/map", AdminMap)
 	a.Get("/career/employees/{id}", AdminEmployee)
+	a.Get("/career/employees/{id}/checkins", AdminCheckins)
+	a.Middleware(idem).Post("/career/employees/{id}/checkins/{period}/hr-confirm", AdminHRConfirmCheckin)
 	a.Get("/career/coverage", AdminCoverage)
+	a.Get("/career/settings", AdminSettings)
+	a.Middleware(idem).Put("/career/settings", AdminPutSettings)
 }

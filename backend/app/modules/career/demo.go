@@ -87,6 +87,8 @@ func loadDemoPeople(ctx context.Context, db core.DBTX, tenantID uuid.UUID) error
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	var firstPlan uuid.UUID
+	var firstUser uuid.NullUUID
 	low := len(lvls)
 	if low > 8 {
 		low = 8 // spread the demo people over the first eight titles
@@ -107,6 +109,9 @@ func loadDemoPeople(ctx context.Context, db core.DBTX, tenantID uuid.UUID) error
 		if err := db.QueryRowContext(ctx, `INSERT INTO career_plans (tenant_id, employee_id, status, review_cycle_note, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
 			tenantID, e.id, status, "Reviewed each quarter with the review cycle.", e.userID).Scan(&planID); err != nil {
 			return fmt.Errorf("demo plan: %w", err)
+		}
+		if i == 0 {
+			firstPlan, firstUser = planID, e.userID
 		}
 		goals := []struct {
 			title, desc, st, by string
@@ -145,6 +150,22 @@ func loadDemoPeople(ctx context.Context, db core.DBTX, tenantID uuid.UUID) error
 					return fmt.Errorf("demo comment: %w", err)
 				}
 			}
+		}
+	}
+	// v1.1: a plan due date two months out (kept when HR already set one), and one check-in for the first plan that the
+	// employee confirmed and the manager has not.
+	if _, err := db.ExecContext(ctx, `INSERT INTO career_settings (tenant_id, plan_due_date) VALUES ($1, (now() AT TIME ZONE 'UTC')::date + 60) ON CONFLICT (tenant_id) DO NOTHING`, tenantID); err != nil {
+		return fmt.Errorf("demo settings: %w", err)
+	}
+	if firstPlan != uuid.Nil && !firstUser.Valid { // demo employees often have no login: record any user of the tenant as the one who confirmed
+		_ = db.QueryRowContext(ctx, `SELECT id FROM users WHERE tenant_id=$1 ORDER BY created_at, id LIMIT 1`, tenantID).Scan(&firstUser)
+	}
+	if firstPlan != uuid.Nil && firstUser.Valid {
+		label, start, end := periodOf(time.Now())
+		if _, err := db.ExecContext(ctx, `INSERT INTO career_checkins (tenant_id, plan_id, period, period_start, period_end, employee_confirmed_at, employee_confirmed_by, employee_note)
+			VALUES ($1,$2,$3,$4,$5,now(),$6,$7) ON CONFLICT (tenant_id, plan_id, period) DO NOTHING`,
+			tenantID, firstPlan, label, start, end, firstUser.UUID, "Good progress on the reconciliation goal."); err != nil {
+			return fmt.Errorf("demo check-in: %w", err)
 		}
 	}
 	return nil

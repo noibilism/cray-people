@@ -5,6 +5,8 @@ import { EmptyState, PageHeader, Panel } from '@/components/ui';
 import { Async } from '@/components/employee/selfservice/Async';
 import { TabBar, TabPanel } from '@/components/employee/selfservice/TabBar';
 import { LadderStepper, NextLevelAsks } from '@/components/career/LadderView';
+import { CheckinPanel } from '@/components/career/CheckinPanel';
+import { PlanDueBanner } from '@/components/career/PlanDueBanner';
 import { PlanSection } from '@/components/career/PlanSection';
 import { useIsManager } from '@/features/selfservice/hooks';
 import { useMyCareer } from '@/features/career/hooks';
@@ -48,12 +50,14 @@ export function MyCareerPanel() {
           </Panel>
         ) : (
           <div data-testid="career-mapped" className="space-y-5">
+            <PlanDueBanner career={c} />
             <Summary c={c} />
             <div className="grid gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
               <LadderStepper career={c} />
               <NextLevelAsks career={c} />
             </div>
             <PlanSection plan={c.plan} viewer="employee" scope={{ kind: 'me' }} />
+            <CheckinPanel viewer="employee" scope={{ kind: 'me' }} />
           </div>
         )
       }

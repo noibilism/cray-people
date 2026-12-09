@@ -5,8 +5,8 @@ import { Button, Chip, EmptyState, PageHeader, Panel } from '@/components/ui';
 import { Async } from '@/components/employee/selfservice/Async';
 import { CareerDetail } from '@/components/career/CareerDetail';
 import { READINESS_NOTE, ReadinessChip } from '@/components/career/Readiness';
-import { useTeamCareer, useTeamMemberCareer } from '@/features/career/hooks';
-import { planStatusLabel, type TeamMember } from '@/features/career/schemas';
+import { useCheckins, useTeamCareer, useTeamMemberCareer } from '@/features/career/hooks';
+import { checkinStatusView, planStatusLabel, type TeamMember } from '@/features/career/schemas';
 
 function Person({ id, name, onBack }: { id: string; name: string; onBack: () => void }) {
   const q = useTeamMemberCareer(id);
@@ -22,6 +22,19 @@ function Person({ id, name, onBack }: { id: string; name: string; onBack: () => 
   );
 }
 
+/** The report's current check-in. Uses the list row if the API sends it, else asks for that person's check-ins. */
+function CheckinChip({ m }: { m: TeamMember }) {
+  const q = useCheckins({ kind: 'team', employeeId: m.id }, m.checkinStatus === null);
+  const status = m.checkinStatus ?? q.data?.[0]?.status ?? null;
+  if (!status) return <span data-testid="team-checkin" className="text-[13px] text-muted">Check-in: {q.isError ? 'Unavailable' : '...'}</span>;
+  const v = checkinStatusView(status, 'manager');
+  return (
+    <Chip kind={v.kind} data-testid="team-checkin">
+      Check-in: {v.label}
+    </Chip>
+  );
+}
+
 function Row({ m, onOpen }: { m: TeamMember; onOpen: (m: TeamMember) => void }) {
   return (
     <li data-testid="row-team-career" className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3.5">
@@ -33,6 +46,12 @@ function Row({ m, onOpen }: { m: TeamMember; onOpen: (m: TeamMember) => void }) 
         <Chip kind={m.planStatus ? 'info' : 'neutral'} data-testid="team-plan-status">
           Plan: {planStatusLabel(m.planStatus)}
         </Chip>
+        {m.planOverdue ? (
+          <Chip kind="bad" data-testid="team-plan-overdue">
+            Plan overdue
+          </Chip>
+        ) : null}
+        <CheckinChip m={m} />
         <span data-testid="team-goals" className="text-muted">
           {m.goalsDone} of {m.goalsTotal} goals done
         </span>

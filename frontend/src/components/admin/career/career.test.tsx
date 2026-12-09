@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderAdmin } from '@/features/ops/testing';
-import { careerHandlers, resetCareerMock } from '@/mocks/modules/career';
+import { careerHandlers, resetCareerMock, setCheckins, mockCheckin } from '@/mocks/modules/career';
 import { setupMockApi } from '@/test/msw';
 import { CareerAdminView } from './CareerAdminView';
 import { PersonCareerView } from './PersonCareerView';
@@ -188,5 +188,102 @@ describe('Career admin: one person', () => {
     expect(screen.getByTestId('readiness-chip')).toHaveTextContent('Building');
     expect(screen.getByTestId('readiness-note')).toHaveTextContent('advice only');
     expect(screen.queryByTestId('btn-add-career-goal')).toBeNull();
+  });
+});
+
+describe('Career admin: plans due by', () => {
+  it('shows who may change it, saves a date and clears it', async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.put('*/api/v1/admin/career/settings', async ({ request }) => {
+        bodies.push(await request.clone().json());
+        return undefined;
+      }),
+    );
+    const user = userEvent.setup();
+    renderAdmin(<CareerAdminView />, PERMS);
+    await user.click(await screen.findByTestId('tab-coverage'));
+    const ctl = await screen.findByTestId('plan-due-control');
+    expect(within(ctl).getByTestId('plan-due-who')).toHaveTextContent('Only people with career manage access can change it');
+    expect(within(ctl).getByTestId('plan-due-who')).toHaveTextContent('No date set');
+    expect(within(ctl).getByTestId('btn-save-plan-due')).toBeDisabled();
+    await user.type(within(ctl).getByTestId('field-plan-due-date'), '2026-12-31');
+    await user.click(within(ctl).getByTestId('btn-save-plan-due'));
+    await waitFor(() => expect(within(screen.getByTestId('plan-due-control')).getByTestId('plan-due-who')).toHaveTextContent('Currently 31 Dec 2026'));
+    expect(bodies).toEqual([{ plan_due_date: '2026-12-31' }]);
+    expect(screen.getByTestId('plan-due-who')).toHaveTextContent('Last changed by HR admin');
+    await user.click(screen.getByTestId('btn-clear-plan-due'));
+    await waitFor(() => expect(screen.getByTestId('plan-due-who')).toHaveTextContent('No date set'));
+    expect(bodies[1]).toEqual({ plan_due_date: null });
+  });
+
+  it('hides the save button without career manage access', async () => {
+    const user = userEvent.setup();
+    renderAdmin(<CareerAdminView />, ['career:read']);
+    await user.click(await screen.findByTestId('tab-coverage'));
+    await screen.findByTestId('plan-due-control');
+    expect(screen.queryByTestId('btn-save-plan-due')).toBeNull();
+  });
+
+  it('shows an overdue KPI and column', async () => {
+    const user = userEvent.setup();
+    renderAdmin(<CareerAdminView />, PERMS);
+    await user.click(await screen.findByTestId('tab-coverage'));
+    expect(await screen.findByTestId('kpi-overdue')).toHaveTextContent('7');
+    expect(screen.getByRole('columnheader', { name: 'Overdue plans' })).toBeInTheDocument();
+  });
+});
+
+describe('Career admin: overdue plan filter', () => {
+  it('shows a chip on overdue rows and filters to them', async () => {
+    const user = userEvent.setup();
+    renderAdmin(<CareerAdminView />, PERMS);
+    await user.click(await screen.findByTestId('tab-people'));
+    expect(await screen.findAllByTestId('row-career-people')).toHaveLength(3);
+    expect(screen.getAllByTestId('chip-plan-overdue')).toHaveLength(1);
+    await user.click(screen.getByTestId('filter-overdue'));
+    const rows = screen.getAllByTestId('row-career-people');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('Daniel Asante');
+  });
+});
+
+describe('Career admin: HR check-in', () => {
+  it('shows history and records an HR confirm with a note', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      http.post('*/api/v1/admin/career/employees/e-10/checkins/2026-Q4/hr-confirm', async ({ request }) => {
+        bodies.push((await request.clone().json()) as Record<string, unknown>);
+        return undefined;
+      }),
+    );
+    const user = userEvent.setup();
+    renderAdmin(<PersonCareerView id="e-10" />, PERMS);
+    const cur = await screen.findByTestId('checkin-current');
+    expect(screen.getAllByTestId('row-checkin-history')).toHaveLength(1);
+    expect(screen.getByTestId('history-status')).toHaveTextContent('Confirmed');
+    expect(within(cur).getByTestId('checkin-status')).toHaveTextContent('Open');
+    await user.type(within(cur).getByTestId('field-checkin-note'), 'Discussed on 5 Dec');
+    await user.click(within(cur).getByTestId('btn-confirm-quarter'));
+    const dlg = await screen.findByTestId('dialog-confirm');
+    expect(dlg).toHaveTextContent('records that the discussion happened');
+    expect(dlg).toHaveTextContent('changes nothing else');
+    await user.click(within(dlg).getByTestId('btn-confirm'));
+    await waitFor(() => expect(screen.getByTestId('checkin-side-hr')).toHaveTextContent('Confirmed'));
+    expect(bodies).toEqual([{ note: 'Discussed on 5 Dec' }]);
+    expect(screen.queryByTestId('btn-confirm-quarter')).toBeNull();
+  });
+
+  it('hides the HR confirm action without career manage access', async () => {
+    renderAdmin(<PersonCareerView id="e-10" />, ['career:read']);
+    await screen.findByTestId('checkin-current');
+    expect(screen.queryByTestId('btn-confirm-quarter')).toBeNull();
+  });
+
+  it('shows a confirmed quarter as final', async () => {
+    setCheckins('e-10', [mockCheckin({ id: 'c', status: 'confirmed' })]);
+    renderAdmin(<PersonCareerView id="e-10" />, PERMS);
+    await screen.findByTestId('checkin-current');
+    expect(screen.getByTestId('checkin-final')).toHaveTextContent('confirmed and final');
   });
 });

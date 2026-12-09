@@ -2,12 +2,17 @@
 
 import Link from 'next/link';
 import { Progress } from '@/components/ui/Progress';
-import { useMyCareer } from '@/features/career/hooks';
+import { formatDate } from '@/lib/format';
+import { useCheckins, useMyCareer } from '@/features/career/hooks';
+import { planDueApplies } from '@/components/career/PlanDueBanner';
 
 /** Short "Your career" card for Home. Hidden until HR has mapped the person, and while loading or on error. */
 export function CareerCard() {
   const q = useMyCareer();
   const c = q.data;
+  const checkins = useCheckins({ kind: 'me' });
+  const current = checkins.data?.[0];
+  const checkinOpen = Boolean(current && (current.status === 'open' || current.status === 'waiting_for_employee'));
   if (!c || !c.mapped) return null;
   const goals = c.plan?.goals ?? [];
   const done = goals.filter((g) => g.status === 'done').length;
@@ -22,6 +27,21 @@ export function CareerCard() {
           <p data-testid="career-card-plan" className="mt-0.5 text-[13px] text-muted">
             {c.plan ? `${done} of ${goals.length} plan goals done` : 'No development plan yet'}
           </p>
+          {planDueApplies(c) ? (
+            <p
+              data-testid={c.planOverdue ? 'career-card-overdue' : 'career-card-due'}
+              className={`mt-0.5 text-[13px] font-bold ${c.planOverdue ? 'text-bad' : 'text-warn'}`}
+            >
+              {c.planOverdue
+                ? 'Your development plan is overdue'
+                : `Your development plan is due by ${formatDate(c.planDue)}`}
+            </p>
+          ) : null}
+          {checkinOpen ? (
+            <p data-testid="career-card-checkin" className="mt-0.5 text-[13px] font-bold text-royal">
+              Open check-in: confirm this quarter
+            </p>
+          ) : null}
         </div>
         <Link
           href="/career"

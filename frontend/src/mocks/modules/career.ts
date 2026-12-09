@@ -86,11 +86,13 @@ interface PersonRow {
   level_grade?: { id: string; name: string } | null;
   grade_differs?: boolean;
   plan_status: string | null;
+  plan_overdue?: boolean;
+  plan_due?: string | null;
 }
 const G = (n: string) => ({ id: n.toLowerCase(), name: n });
 const seedPeople = (): PersonRow[] => [
-  { employee_id: 'p-1', name: 'Amara Okafor', entity_name: 'Cray Nigeria', grade: G('G3'), family: { id: 'fam-eng', name: 'Engineering' }, level: { id: 'lv-e2', title: 'Engineer II', rank: 2 }, plan_status: 'active' },
-  { employee_id: 'p-2', name: 'Daniel Asante', entity_name: 'Cray Nigeria', grade: G('G4'), family: null, level: null, plan_status: null },
+  { employee_id: 'p-1', name: 'Amara Okafor', entity_name: 'Cray Nigeria', grade: G('G3'), family: { id: 'fam-eng', name: 'Engineering' }, level: { id: 'lv-e2', title: 'Engineer II', rank: 2 }, plan_status: 'active', plan_overdue: false, plan_due: '2026-12-31' },
+  { employee_id: 'p-2', name: 'Daniel Asante', entity_name: 'Cray Nigeria', grade: G('G4'), family: null, level: null, plan_status: null, plan_overdue: true, plan_due: '2026-12-31' },
   { employee_id: 'p-3', name: 'Tunde Bello', entity_name: 'Cray Ghana', grade: G('G3'), family: null, level: null, plan_status: null },
 ];
 let people = seedPeople();
@@ -172,6 +174,78 @@ const seedPlans = (): Record<string, MockPlan | null> => ({
 });
 let plans = seedPlans();
 let meMapped = true;
+
+/* ---------- quarterly check-ins and plan due date ---------- */
+interface MockSide {
+  confirmed: boolean;
+  confirmed_at: string | null;
+  by_name: string | null;
+  note: string | null;
+}
+interface MockCheckin {
+  id: string | null;
+  period: string;
+  period_start: string;
+  period_end: string;
+  status: 'open' | 'waiting_for_employee' | 'waiting_for_manager' | 'confirmed';
+  employee: MockSide;
+  manager: MockSide;
+  hr: MockSide;
+}
+const noSide = (): MockSide => ({ confirmed: false, confirmed_at: null, by_name: null, note: null });
+const seedCheckins = (): Record<string, MockCheckin[]> => {
+  const rows = (): MockCheckin[] => [
+    { id: null, period: '2026-Q4', period_start: '2026-10-01', period_end: '2026-12-31', status: 'open', employee: noSide(), manager: noSide(), hr: noSide() },
+    {
+      id: 'ck-q3',
+      period: '2026-Q3',
+      period_start: '2026-07-01',
+      period_end: '2026-09-30',
+      status: 'confirmed',
+      employee: { confirmed: true, confirmed_at: '2026-09-20T09:00:00Z', by_name: 'Amara Okafor', note: 'Reviewed the goals.' },
+      manager: { confirmed: true, confirmed_at: '2026-09-21T09:00:00Z', by_name: 'Tunde Bello', note: null },
+      hr: noSide(),
+    },
+  ];
+  return { me: rows(), 'e-10': rows(), 'e-11': rows() };
+};
+let checkins = seedCheckins();
+let settings: { plan_due_date: string | null; updated_by_name?: string; updated_at?: string } = { plan_due_date: null };
+let meDue: { plan_due: string | null; plan_overdue: boolean } = { plan_due: null, plan_overdue: false };
+/** Test helper: set the due date and overdue flag the employee sees on /me/career. */
+export const setMyPlanDue = (plan_due: string | null, plan_overdue = false) => {
+  meDue = { plan_due, plan_overdue };
+};
+/** Test helper: replace the check-in rows for `me`, a team member or a person. */
+export const setCheckins = (key: string, rows: MockCheckin[]) => {
+  checkins[key] = rows;
+};
+export const mockCheckin = (over: Partial<MockCheckin> = {}): MockCheckin => ({
+  id: null,
+  period: '2026-Q4',
+  period_start: '2026-10-01',
+  period_end: '2026-12-31',
+  status: 'open',
+  employee: noSide(),
+  manager: noSide(),
+  hr: noSide(),
+  ...over,
+});
+
+function confirmCheckin(key: string, who: 'employee' | 'manager' | 'hr', period: string, note: unknown, by: string) {
+  const row = checkins[key]?.find((c) => c.period === period);
+  if (!row) return mockErr(404, 'not_found', 'Check-in not found');
+  if (row[who].confirmed) return mockErr(409, 'conflict', 'You have already confirmed this quarter');
+  if (typeof note === 'string' && note.length > 1000) return mockErr(422, 'validation_failed', 'Invalid', { fields: { note: 'must be at most 1000 characters' } });
+  row.id ??= mockId('ck');
+  row[who] = { confirmed: true, confirmed_at: '2026-12-09T09:00:00Z', by_name: by, note: typeof note === 'string' && note ? note : null };
+  if (who !== 'hr') {
+    const e = row.employee.confirmed;
+    const m = row.manager.confirmed;
+    row.status = e && m ? 'confirmed' : e ? 'waiting_for_manager' : 'waiting_for_employee';
+  }
+  return HttpResponse.json({ data: row });
+}
 export const setCareerMapped = (v: boolean) => {
   meMapped = v;
 };
@@ -239,6 +313,9 @@ export function resetCareerMock() {
   people = seedPeople();
   plans = seedPlans();
   meMapped = true;
+  checkins = seedCheckins();
+  settings = { plan_due_date: null };
+  meDue = { plan_due: null, plan_overdue: false };
 }
 
 export const careerHandlers = [
@@ -361,8 +438,8 @@ export const careerHandlers = [
   }),
   http.get(`${API}/admin/career/coverage`, () =>
     mockPage([
-      { entity_id: 'ent-ng', entity_name: 'Cray Nigeria', employees: 120, mapped: 80, with_active_plan: 40, goals_total: 90, goals_with_course: 50, goals_done: 20, courses_completed_from_plans: 12 },
-      { entity_id: 'ent-gh', entity_name: 'Cray Ghana', employees: 30, mapped: 0, with_active_plan: 0, goals_total: 0, goals_with_course: 0, goals_done: 0, courses_completed_from_plans: 0 },
+      { entity_id: 'ent-ng', entity_name: 'Cray Nigeria', employees: 120, mapped: 80, with_active_plan: 40, goals_total: 90, goals_with_course: 50, goals_done: 20, courses_completed_from_plans: 12, with_plan_overdue: 7 },
+      { entity_id: 'ent-gh', entity_name: 'Cray Ghana', employees: 30, mapped: 0, with_active_plan: 0, goals_total: 0, goals_with_course: 0, goals_done: 0, courses_completed_from_plans: 0, with_plan_overdue: 0 },
     ]),
   ),
   http.get(`${API}/admin/career/employees/:id`, ({ params }) => {
@@ -374,7 +451,7 @@ export const careerHandlers = [
   /* employee */
   http.get(`${API}/me/career`, () =>
     meMapped
-      ? HttpResponse.json({ data: careerFor('me', 'lv-e2') })
+      ? HttpResponse.json({ data: { ...careerFor('me', 'lv-e2'), ...meDue } })
       : HttpResponse.json({ data: { family: null, level: null, grade: null, next_level: null, competencies_current: [], competencies_next: [], plan: null } }),
   ),
   http.post(`${API}/me/career/plan`, () => {
@@ -423,6 +500,8 @@ export const careerHandlers = [
           done: plans[t.employee_id]?.goals.filter((g) => g.status === 'done').length ?? 0,
         },
         readiness: t.readiness,
+        plan_due: '2026-12-31',
+        plan_overdue: t.employee_id === 'e-11',
       })),
     ),
   ),
@@ -449,6 +528,30 @@ export const careerHandlers = [
     const c = { id: mockId('cm'), author_name: 'You', body: b.body, created_at: '2026-12-08T09:00:00Z' };
     g.comments.push(c);
     return HttpResponse.json({ data: c }, { status: 201 });
+  }),
+
+  /* check-ins and settings */
+  http.get(`${API}/me/career/checkins`, () => HttpResponse.json({ data: checkins.me ?? [] })),
+  http.post(`${API}/me/career/plan/checkins/:period/confirm`, async ({ params, request }) =>
+    confirmCheckin('me', 'employee', String(params.period), ((await request.json().catch(() => ({}))) as { note?: string }).note, 'You'),
+  ),
+  http.get(`${API}/team/career/:id/checkins`, ({ params }) =>
+    checkins[String(params.id)] ? HttpResponse.json({ data: checkins[String(params.id)] }) : mockErr(404, 'not_found', 'Employee not found'),
+  ),
+  http.post(`${API}/team/career/:id/plan/checkins/:period/confirm`, async ({ params, request }) =>
+    confirmCheckin(String(params.id), 'manager', String(params.period), ((await request.json().catch(() => ({}))) as { note?: string }).note, 'You'),
+  ),
+  http.get(`${API}/admin/career/employees/:id/checkins`, ({ params }) =>
+    checkins[String(params.id)] ? HttpResponse.json({ data: checkins[String(params.id)] }) : mockErr(404, 'not_found', 'Employee not found'),
+  ),
+  http.post(`${API}/admin/career/employees/:id/checkins/:period/hr-confirm`, async ({ params, request }) =>
+    confirmCheckin(String(params.id), 'hr', String(params.period), ((await request.json().catch(() => ({}))) as { note?: string }).note, 'HR admin'),
+  ),
+  http.get(`${API}/admin/career/settings`, () => HttpResponse.json({ data: settings })),
+  http.put(`${API}/admin/career/settings`, async ({ request }) => {
+    const b = (await request.json()) as { plan_due_date?: string | null };
+    settings = { plan_due_date: b.plan_due_date ?? null, updated_by_name: 'HR admin', updated_at: '2026-12-09T09:00:00Z' };
+    return HttpResponse.json({ data: settings });
   }),
 ];
 

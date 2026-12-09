@@ -122,6 +122,8 @@ export const careerPersonSchema = z
     level_grade: named,
     grade_differs: z.boolean().nullish(),
     plan_status: str,
+    plan_overdue: z.boolean().nullish(),
+    plan_due: str,
   })
   .transform((p) => ({
     id: p.employee_id,
@@ -133,6 +135,8 @@ export const careerPersonSchema = z
     levelGrade: p.level_grade,
     gradeDiffers: p.grade_differs === true,
     planStatus: p.plan_status ?? null,
+    planOverdue: p.plan_overdue === true,
+    planDue: p.plan_due ?? null,
   }));
 export type CareerPerson = z.infer<typeof careerPersonSchema>;
 
@@ -162,6 +166,7 @@ export const coverageSchema = z
     goals_with_course: z.number().nullish(),
     goals_done: z.number().nullish(),
     courses_completed_from_plans: z.number().nullish(),
+    with_plan_overdue: z.number().nullish(),
   })
   .transform((c) => ({
     entityId: c.entity_id ?? c.entity_name ?? c.entity ?? '',
@@ -173,6 +178,7 @@ export const coverageSchema = z
     goalsWithCourse: c.goals_with_course ?? 0,
     goalsDone: c.goals_done ?? 0,
     coursesCompleted: c.courses_completed_from_plans ?? 0,
+    withPlanOverdue: c.with_plan_overdue ?? 0,
   }));
 export type CoverageRow = z.infer<typeof coverageSchema>;
 
@@ -309,6 +315,8 @@ const careerBase = z.object({
   level_note_next: str,
   plan: planSchema.nullish(),
   readiness: readinessSchema.nullish(),
+  plan_due: str,
+  plan_overdue: z.boolean().nullish(),
 });
 
 export const careerSchema = careerBase.transform((c) => ({
@@ -326,6 +334,8 @@ export const careerSchema = careerBase.transform((c) => ({
   levelNoteNext: c.level_note_next ?? c.next_level?.note ?? '',
   plan: c.plan ?? null,
   readiness: c.readiness ?? null,
+  planDue: c.plan_due ?? null,
+  planOverdue: c.plan_overdue === true,
 }));
 export type Career = z.infer<typeof careerSchema>;
 
@@ -341,6 +351,11 @@ export const teamMemberSchema = z
     goals_done: z.number().nullish(),
     goals: z.object({ total: z.number().nullish(), done: z.number().nullish() }).nullish(),
     readiness: readinessSchema.nullish(),
+    plan_overdue: z.boolean().nullish(),
+    plan_due: str,
+    /** Not in the v1.1 contract for list rows; read it if the API sends it. */
+    checkin_status: str,
+    checkin: z.object({ status: str }).passthrough().nullish(),
   })
   .transform((m) => ({
     id: m.employee_id,
@@ -352,8 +367,102 @@ export const teamMemberSchema = z
     goalsTotal: m.goals_total ?? m.goals?.total ?? 0,
     goalsDone: m.goals_done ?? m.goals?.done ?? 0,
     readiness: m.readiness ?? { state: 'not_enough_data' as const, reasons: [] as string[] },
+    planOverdue: m.plan_overdue === true,
+    planDue: m.plan_due ?? null,
+    checkinStatus: checkinStatusOf(m.checkin_status ?? m.checkin?.status),
   }));
 export type TeamMember = z.infer<typeof teamMemberSchema>;
+
+// ---- quarterly check-ins and the plan due date ----
+
+export const CHECKIN_STATUSES = ['open', 'waiting_for_employee', 'waiting_for_manager', 'confirmed'] as const;
+export type CheckinStatus = (typeof CHECKIN_STATUSES)[number];
+export type CheckinViewer = 'employee' | 'manager' | 'hr';
+
+function checkinStatusOf(v: string | null | undefined): CheckinStatus | null {
+  const k = (v ?? '').toLowerCase().replace(/[\s-]+/g, '_');
+  return (CHECKIN_STATUSES as readonly string[]).includes(k) ? (k as CheckinStatus) : null;
+}
+
+/** Plain label and chip colour for a check-in status, worded for whoever is looking. */
+export function checkinStatusView(
+  status: CheckinStatus,
+  viewer: CheckinViewer,
+): { label: string; kind: 'neutral' | 'info' | 'warn' | 'good' } {
+  switch (status) {
+    case 'confirmed':
+      return { label: 'Confirmed', kind: 'good' };
+    case 'waiting_for_employee':
+      return { label: viewer === 'employee' ? 'Waiting for you' : 'Waiting for the employee', kind: 'warn' };
+    case 'waiting_for_manager':
+      return { label: viewer === 'manager' ? 'Waiting for you' : viewer === 'employee' ? 'Waiting for your manager' : 'Waiting for the manager', kind: 'warn' };
+    default:
+      return { label: 'Open', kind: 'info' };
+  }
+}
+
+const side = z
+  .object({
+    confirmed: z.boolean().nullish(),
+    confirmed_at: str,
+    by_name: str,
+    note: str,
+  })
+  .nullish()
+  .transform((s) => ({
+    confirmed: s?.confirmed === true,
+    confirmedAt: s?.confirmed_at ?? null,
+    byName: s?.by_name ?? null,
+    note: s?.note ?? '',
+  }));
+export type CheckinSide = z.infer<typeof side>;
+
+export const checkinSchema = z
+  .object({
+    id: str,
+    period: z.string(),
+    period_start: str,
+    period_end: str,
+    status: str,
+    employee: side,
+    manager: side,
+    hr: side,
+  })
+  .transform((c) => ({
+    id: c.id ?? null,
+    period: c.period,
+    periodStart: c.period_start ?? null,
+    periodEnd: c.period_end ?? null,
+    status: checkinStatusOf(c.status) ?? ('open' as CheckinStatus),
+    employee: c.employee,
+    manager: c.manager,
+    hr: c.hr,
+  }));
+export type Checkin = z.infer<typeof checkinSchema>;
+
+/** "2026-Q4" reads as "Q4 2026". Anything else is shown as sent. */
+export const periodLabel = (period: string): string => {
+  const m = /^(\d{4})-Q([1-4])$/.exec(period);
+  return m ? `Q${m[2]} ${m[1]}` : period;
+};
+
+export const careerSettingsSchema = z
+  .object({
+    plan_due_date: str,
+    updated_by_name: str,
+    updated_at: str,
+  })
+  .transform((s) => ({
+    planDueDate: s.plan_due_date ? s.plan_due_date.slice(0, 10) : null,
+    updatedBy: s.updated_by_name ?? null,
+    updatedAt: s.updated_at ?? null,
+  }));
+export type CareerSettings = z.infer<typeof careerSettingsSchema>;
+
+export const CHECKIN_NOTE_MAX = 1000;
+export const checkinNoteForm = z.object({
+  note: z.string().trim().max(CHECKIN_NOTE_MAX, `Keep it under ${CHECKIN_NOTE_MAX} characters`),
+});
 
 // ---- forms ----
 

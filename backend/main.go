@@ -77,6 +77,7 @@ func run(cmd string) error {
 	platform.StartJobs(ctx)
 	recruitment.StartJobs(ctx)
 	learning.StartWorker(ctx)
+	career.StartJobs(ctx)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

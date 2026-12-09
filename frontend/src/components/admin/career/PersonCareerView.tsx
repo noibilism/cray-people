@@ -6,7 +6,7 @@ import { QueryBoundary } from '@/components/admin/ops/QueryBoundary';
 import { CareerDetail } from '@/components/career/CareerDetail';
 import { usePersonCareer } from '@/features/career/hooks';
 
-/** HR view of one person's career page. Read only. */
+/** HR view of one person's career page. HR can record the quarterly check-in. */
 export function PersonCareerView({ id }: { id: string }) {
   const q = usePersonCareer(id);
   return (

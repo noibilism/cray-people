@@ -18,12 +18,14 @@ export function PeoplePanel() {
   const [search, setSearch] = useState('');
   const [entity, setEntity] = useState('');
   const [unmapped, setUnmapped] = useState(false);
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [picked, setPicked] = useState<Record<string, CareerPerson>>({});
   const [mapping, setMapping] = useState(false);
   const q = useDebounced(search.trim(), 300);
   const query = useCareerPeople({ q, entity, unmapped, page });
-  const rows = query.data?.data ?? [];
+  const visible = (d: CareerPerson[]) => (overdueOnly ? d.filter((r) => r.planOverdue) : d);
+  const rows = visible(query.data?.data ?? []);
   const chosen = Object.values(picked);
   const allOnPage = rows.length > 0 && rows.every((r) => picked[r.id]);
 
@@ -80,7 +82,20 @@ export function PeoplePanel() {
     { key: 'grade', header: 'Grade', cell: (p) => p.grade || 'None' },
     { key: 'family', header: 'Family', cell: (p) => p.family ?? <Chip kind="warn">Not mapped</Chip> },
     { key: 'level', header: 'Level', cell: (p) => p.level ?? 'None' },
-    { key: 'plan', header: 'Plan', cell: (p) => planStatusLabel(p.planStatus) },
+    {
+      key: 'plan',
+      header: 'Plan',
+      cell: (p) => (
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          {planStatusLabel(p.planStatus)}
+          {p.planOverdue ? (
+            <Chip kind="bad" data-testid="chip-plan-overdue">
+              Overdue
+            </Chip>
+          ) : null}
+        </span>
+      ),
+    },
   ];
 
   return (
@@ -126,6 +141,12 @@ export function PeoplePanel() {
             reset();
           }}
         />
+        <Checkbox
+          data-testid="filter-overdue"
+          label="Overdue plan only"
+          checked={overdueOnly}
+          onChange={(e) => setOverdueOnly(e.target.checked)}
+        />
       </FilterBar>
       {chosen.length > 0 ? (
         <p data-testid="selected-count" className="text-[13px] text-muted">
@@ -137,16 +158,16 @@ export function PeoplePanel() {
       ) : null}
       <QueryBoundary
         query={query}
-        isEmpty={(d) => d.data.length === 0}
+        isEmpty={(d) => visible(d.data).length === 0}
         empty={{
-          title: unmapped ? 'Everyone here is on a ladder' : 'No people found',
-          description: unmapped ? 'Turn off the filter to see everyone.' : 'Try another name or entity.',
+          title: overdueOnly ? 'No overdue plans on this page' : unmapped ? 'Everyone here is on a ladder' : 'No people found',
+          description: overdueOnly || unmapped ? 'Turn off the filter to see everyone.' : 'Try another name or entity.',
           icon: 'people',
         }}
       >
         {(d) => (
           <>
-            <DataGrid name="career-people" caption="People and their career ladder" columns={columns} rows={d.data} rowKey={(r) => r.id} minWidth={760} />
+            <DataGrid name="career-people" caption="People and their career ladder" columns={columns} rows={visible(d.data)} rowKey={(r) => r.id} minWidth={760} />
             <Pagination page={page} pageSize={PAGE_SIZE} total={d.page.total ?? d.data.length} onChange={setPage} />
           </>
         )}

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderView } from '@/components/employee/selfservice/test-utils';
-import { careerHandlers, resetCareerMock, seedTeamPlan, setCareerMapped } from '@/mocks/modules/career';
+import { careerHandlers, mockCheckin, resetCareerMock, seedTeamPlan, setCareerMapped, setCheckins, setMyPlanDue } from '@/mocks/modules/career';
 import { setupMockApi } from '@/test/msw';
 import { pickOption } from '@/test/combobox';
 import { CareerCard } from './CareerCard';
@@ -261,5 +261,220 @@ describe('TeamCareerView (manager)', () => {
     server.use(http.get('*/api/v1/team/career', () => HttpResponse.json({ data: [] })));
     renderView(<TeamCareerView />);
     expect(await screen.findByText('No reports to show')).toBeInTheDocument();
+  });
+});
+
+describe('Quarterly check-in (employee)', () => {
+  it('confirms the quarter after a dialog and ends on a final state', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      http.post('*/api/v1/me/career/plan/checkins/2026-Q4/confirm', async ({ request }) => {
+        bodies.push((await request.clone().json()) as Record<string, unknown>);
+        return undefined;
+      }),
+    );
+    const user = userEvent.setup();
+    renderView(<CareerView />);
+    const cur = await screen.findByTestId('checkin-current');
+    expect(within(cur).getByTestId('checkin-period')).toHaveTextContent('Q4 2026');
+    expect(within(cur).getByTestId('checkin-dates')).toHaveTextContent('01 Oct 2026 to 31 Dec 2026');
+    expect(within(cur).getByTestId('checkin-status')).toHaveTextContent('Open');
+    expect(screen.getAllByTestId('row-checkin-history')).toHaveLength(1);
+    await user.type(within(cur).getByTestId('field-checkin-note'), 'Went through all goals');
+    expect(within(cur).getByTestId('checkin-note-count')).toHaveTextContent('22 of 1000');
+    await user.click(within(cur).getByTestId('btn-confirm-quarter'));
+    const dlg = await screen.findByTestId('dialog-confirm');
+    expect(dlg).toHaveTextContent('reviewed your plan goals with your manager');
+    expect(dlg).toHaveTextContent('final once confirmed');
+    await user.click(within(dlg).getByTestId('btn-confirm'));
+    await waitFor(() => expect(screen.getByTestId('checkin-status')).toHaveTextContent('Waiting for your manager'));
+    expect(bodies).toEqual([{ note: 'Went through all goals' }]);
+    expect(screen.queryByTestId('btn-confirm-quarter')).toBeNull();
+    expect(screen.getByTestId('checkin-final')).toHaveTextContent('final');
+    expect(screen.getByTestId('checkin-side-employee')).toHaveTextContent('Confirmed');
+    expect(screen.getByTestId('checkin-side-manager')).toHaveTextContent('Not confirmed yet');
+  });
+
+  it('shows "Waiting for you" when the manager confirmed first and confirms with no note', async () => {
+    setCheckins('me', [
+      mockCheckin({
+        id: 'ck-1',
+        status: 'waiting_for_employee',
+        manager: { confirmed: true, confirmed_at: '2026-11-05T09:00:00Z', by_name: 'Tunde Bello', note: 'Good progress' },
+      }),
+    ]);
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      http.post('*/api/v1/me/career/plan/checkins/2026-Q4/confirm', async ({ request }) => {
+        bodies.push((await request.clone().json()) as Record<string, unknown>);
+        return undefined;
+      }),
+    );
+    const user = userEvent.setup();
+    renderView(<CareerView />);
+    expect(await screen.findByTestId('checkin-status')).toHaveTextContent('Waiting for you');
+    expect(screen.getByTestId('checkin-side-manager')).toHaveTextContent('Tunde Bello');
+    expect(screen.getByTestId('checkin-side-manager')).toHaveTextContent('Good progress');
+    expect(screen.queryByTestId('row-checkin-history')).toBeNull();
+    await user.click(screen.getByTestId('btn-confirm-quarter'));
+    await user.click(within(await screen.findByTestId('dialog-confirm')).getByTestId('btn-confirm'));
+    await waitFor(() => expect(screen.getByTestId('checkin-status')).toHaveTextContent('Confirmed'));
+    expect(bodies).toEqual([{}]);
+  });
+
+  it('limits the note to 1000 characters', async () => {
+    renderView(<CareerView />);
+    const box = await screen.findByTestId('field-checkin-note');
+    expect(box).toHaveAttribute('maxlength', '1000');
+  });
+
+  it('shows the server message when confirming fails', async () => {
+    server.use(
+      http.post('*/api/v1/me/career/plan/checkins/2026-Q4/confirm', () =>
+        HttpResponse.json({ error: { code: 'conflict', message: 'This quarter is already confirmed', details: {}, request_id: 'r' } }, { status: 409 }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderView(<CareerView />);
+    await user.click(await screen.findByTestId('btn-confirm-quarter'));
+    await user.click(within(await screen.findByTestId('dialog-confirm')).getByTestId('btn-confirm'));
+    expect(await screen.findByTestId('error-checkin')).toHaveTextContent('already confirmed');
+    expect(screen.queryByTestId('dialog-confirm')).toBeNull();
+  });
+
+  it('shows an error state with retry when check-ins fail to load', async () => {
+    server.use(http.get('*/api/v1/me/career/checkins', () => HttpResponse.json({ error: { code: 'internal', message: 'Check-ins are down', details: {} } }, { status: 500 })));
+    renderView(<CareerView />);
+    expect(await screen.findByTestId('checkin-error')).toHaveTextContent('Check-ins are down');
+    expect(screen.getByTestId('btn-retry-checkin')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-section')).toBeInTheDocument();
+  });
+
+  it('shows an empty state when there are no check-ins', async () => {
+    setCheckins('me', []);
+    renderView(<CareerView />);
+    expect(await screen.findByText('No check-in yet')).toBeInTheDocument();
+  });
+});
+
+describe('Plan due banner (employee)', () => {
+  it('shows nothing when no due date is set', async () => {
+    renderView(<CareerView />);
+    await screen.findByTestId('career-mapped');
+    expect(screen.queryByTestId('plan-due-banner')).toBeNull();
+    expect(screen.queryByTestId('plan-overdue-banner')).toBeNull();
+  });
+
+  it('says the plan is due by a date, and hides once a plan with a goal exists', async () => {
+    setMyPlanDue('2026-12-31');
+    server.use(
+      http.get('*/api/v1/me/career', () =>
+        HttpResponse.json({ data: { mapped: true, family: 'Engineering', grade: 'G3', level: 'Engineer II', ladder: [], plan: null, plan_due: '2026-12-31', plan_overdue: false } }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderView(<CareerView />);
+    const banner = await screen.findByTestId('plan-due-banner');
+    expect(banner).toHaveTextContent('Your development plan is due by 31 Dec 2026');
+    expect(screen.queryByTestId('plan-overdue-banner')).toBeNull();
+    const create = vi.fn();
+    server.use(
+      http.post('*/api/v1/me/career/plan', () => {
+        create();
+        return HttpResponse.json({ data: { id: 'p', status: 'active', goals: [] } }, { status: 201 });
+      }),
+    );
+    await user.click(within(banner).getByTestId('btn-banner-create-plan'));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+  });
+
+  it('shows the stronger overdue banner', async () => {
+    server.use(
+      http.get('*/api/v1/me/career', () =>
+        HttpResponse.json({ data: { mapped: true, family: 'Engineering', grade: 'G3', level: 'Engineer II', ladder: [], plan: null, plan_due: '2026-11-30', plan_overdue: true } }),
+      ),
+    );
+    renderView(<CareerView />);
+    const banner = await screen.findByTestId('plan-overdue-banner');
+    expect(banner).toHaveTextContent('overdue');
+    expect(banner).toHaveTextContent('30 Nov 2026');
+    expect(banner).toHaveAttribute('role', 'alert');
+    expect(screen.queryByTestId('plan-due-banner')).toBeNull();
+    expect(screen.getByTestId('btn-banner-create-plan')).toBeInTheDocument();
+  });
+
+  it('is hidden when the plan already has a goal', async () => {
+    setMyPlanDue('2026-11-30', true);
+    renderView(<CareerView />);
+    await screen.findAllByTestId('row-career-goal');
+    expect(screen.queryByTestId('plan-overdue-banner')).toBeNull();
+    expect(screen.queryByTestId('plan-due-banner')).toBeNull();
+  });
+
+  it('shows the due line and an open check-in hint on the home card', async () => {
+    server.use(
+      http.get('*/api/v1/me/career', () =>
+        HttpResponse.json({ data: { mapped: true, family: 'Engineering', grade: 'G3', level: 'Engineer II', ladder: [], plan: null, plan_due: '2026-12-31', plan_overdue: false } }),
+      ),
+    );
+    renderView(<CareerCard />);
+    expect(await screen.findByTestId('career-card-due')).toHaveTextContent('due by 31 Dec 2026');
+    expect(await screen.findByTestId('career-card-checkin')).toHaveTextContent('Open check-in');
+  });
+
+  it('shows the overdue line on the home card and no check-in hint once confirmed', async () => {
+    setCheckins('me', [mockCheckin({ id: 'c', status: 'confirmed' })]);
+    server.use(
+      http.get('*/api/v1/me/career', () =>
+        HttpResponse.json({ data: { mapped: true, family: 'Engineering', grade: 'G3', level: 'Engineer II', ladder: [], plan: null, plan_due: '2026-11-30', plan_overdue: true } }),
+      ),
+    );
+    renderView(<CareerCard />);
+    expect(await screen.findByTestId('career-card-overdue')).toHaveTextContent('overdue');
+    await waitFor(() => expect(screen.queryByTestId('career-card-checkin')).toBeNull());
+  });
+});
+
+describe('Quarterly check-in (manager)', () => {
+  it('shows check-in and overdue chips per report', async () => {
+    renderView(<TeamCareerView />);
+    const rows = await screen.findAllByTestId('row-team-career');
+    await waitFor(() => expect(within(rows[0] as HTMLElement).getByTestId('team-checkin')).toHaveTextContent('Check-in: Open'));
+    expect(within(rows[0] as HTMLElement).queryByTestId('team-plan-overdue')).toBeNull();
+    expect(within(rows[1] as HTMLElement).getByTestId('team-plan-overdue')).toHaveTextContent('Plan overdue');
+  });
+
+  it('uses the check-in status on the list row when the API sends it', async () => {
+    server.use(
+      http.get('*/api/v1/team/career', () =>
+        HttpResponse.json({ data: [{ employee_id: 'e-10', name: 'Ife Adeyemi', checkin_status: 'waiting_for_manager' }] }),
+      ),
+    );
+    renderView(<TeamCareerView />);
+    expect(await screen.findByTestId('team-checkin')).toHaveTextContent('Waiting for you');
+  });
+
+  it('confirms the quarter as the manager from the person view', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      http.post('*/api/v1/team/career/e-10/plan/checkins/2026-Q4/confirm', async ({ request }) => {
+        bodies.push((await request.clone().json()) as Record<string, unknown>);
+        return undefined;
+      }),
+    );
+    const user = userEvent.setup();
+    renderView(<TeamCareerView />);
+    await user.click(await screen.findByRole('button', { name: 'Open Ife Adeyemi' }));
+    const cur = await screen.findByTestId('checkin-current');
+    await user.type(within(cur).getByTestId('field-checkin-note'), 'Reviewed together');
+    await user.click(within(cur).getByTestId('btn-confirm-quarter'));
+    const dlg = await screen.findByTestId('dialog-confirm');
+    expect(dlg).toHaveTextContent('reviewed the plan goals with the employee');
+    expect(dlg).toHaveTextContent('no pay or title');
+    await user.click(within(dlg).getByTestId('btn-confirm'));
+    await waitFor(() => expect(screen.getByTestId('checkin-status')).toHaveTextContent('Waiting for the employee'));
+    expect(bodies).toEqual([{ note: 'Reviewed together' }]);
+    expect(screen.queryByTestId('btn-confirm-quarter')).toBeNull();
+    expect(screen.getByTestId('checkin-side-manager')).toHaveTextContent('Confirmed');
   });
 });

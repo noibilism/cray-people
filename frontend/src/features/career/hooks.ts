@@ -8,6 +8,8 @@ import { listOf, newKey } from '@/features/selfservice/common';
 import {
   careerPersonSchema,
   careerSchema,
+  careerSettingsSchema,
+  checkinSchema,
   competencySchema,
   coverageSchema,
   familySchema,
@@ -244,4 +246,55 @@ export function usePlanActions(scope: PlanScope) {
       onSuccess: done,
     }),
   };
+}
+
+// ---- quarterly check-ins and the plan due date ----
+
+export type CheckinScope = PlanScope | { kind: 'hr'; employeeId: string };
+
+const checkinsPath = (s: CheckinScope) =>
+  s.kind === 'me'
+    ? '/me/career/checkins'
+    : s.kind === 'team'
+      ? `/team/career/${enc(s.employeeId)}/checkins`
+      : `/admin/career/employees/${enc(s.employeeId)}/checkins`;
+
+/** Check-ins newest first. The first row is the current quarter, and its id may be null until someone confirms. */
+export const useCheckins = (scope: CheckinScope, enabled = true) =>
+  useQuery({
+    queryKey: [KEY, 'checkins', scope],
+    enabled,
+    queryFn: () => api.get(checkinsPath(scope), { schema: listOf(checkinSchema) }),
+  });
+
+/** Confirm one quarter as the employee, the manager or HR. The note is optional. */
+export function useConfirmCheckin(scope: CheckinScope) {
+  const done = useInvalidate();
+  return useMutation({
+    mutationFn: ({ period, note }: { period: string; note: string }) => {
+      const path =
+        scope.kind === 'me'
+          ? `/me/career/plan/checkins/${enc(period)}/confirm`
+          : scope.kind === 'team'
+            ? `/team/career/${enc(scope.employeeId)}/plan/checkins/${enc(period)}/confirm`
+            : `/admin/career/employees/${enc(scope.employeeId)}/checkins/${enc(period)}/hr-confirm`;
+      return api.post(path, note ? { note } : {}, { idempotencyKey: newKey(), schema: oneOf(checkinSchema) });
+    },
+    onSuccess: done,
+  });
+}
+
+export const useCareerSettings = () =>
+  useQuery({
+    queryKey: [KEY, 'settings'],
+    queryFn: () => api.get('/admin/career/settings', { schema: oneOf(careerSettingsSchema) }),
+  });
+
+export function useSaveCareerSettings() {
+  const done = useInvalidate();
+  return useMutation({
+    mutationFn: (body: { plan_due_date: string | null }) =>
+      api.put('/admin/career/settings', body, { idempotencyKey: newKey() }),
+    onSuccess: done,
+  });
 }

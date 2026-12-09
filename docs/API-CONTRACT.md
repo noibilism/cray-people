@@ -355,3 +355,52 @@ Deviations and choices to know
 - Manager scope is the whole line below the manager (direct reports and below), as the plan asks, which is wider than performance's direct reports only.
 - Added beyond the plan: PATCH `/me/career/plan`, POST `/me/career/plan/comments`, POST `/team/career/{employee_id}/plan`, plan level comments, GET `/admin/career/level-notes`, `next_level.same_grade`.
 - Seed (demo tenants only, never production or staging): see `career/seed.go`. Grades named Associate, Assistant Manager, Manager, Director, Vice President and President are reused by name (case insensitive) and otherwise created (codes ASSOC, ASSTMGR, MGR, DIR, VP, PRES). The demo employees sit on the existing grades `G1` to `G8`, so mapping them gives a grade warning until HR aligns grades. The seed maps nobody and creates no plans. Demo families follow HR: Payin, Payout, Banking and Treasury. Staging test data: set `CAREER_DEMO_SEED=true` (and optionally `CAREER_DEMO_TENANT`, default `cray`) on a staging API with `APP_ENV=staging`; at boot `career.StagingDemo` adds the ladder if missing, maps up to 16 active employees and builds six plans with goals, course links and a comment. It refuses any other environment, is idempotent (skips a tenant that already has a mapped employee), and the flag should be removed after the first run.
+
+## Career and Growth v1.1 (check-ins, due date, reminders)
+
+Migration `602_career_checkins.sql` adds `career_checkins`, `career_settings` and `career_reminders`. All three have forced row level security; `career_checkins` and `career_reminders` are sensitive like `career_plans` (the platform and support realms read nothing). Nothing here changes level, pay or title, and nothing is ever blocked because of a check-in or the due date. Every POST and PUT honours `Idempotency-Key` (optional). Unknown body fields are 422.
+
+### Quarterly check-ins
+One check-in per plan per calendar quarter (UTC), `period` like `2026-Q4`, created for every ACTIVE plan (draft, completed and archived plans get none; people who left get none). They are created by the daily job and lazily (idempotently) when someone confirms. A list never writes.
+
+Shape `checkin`
+```
+{ id: uuid | null,            // null for the virtual current period that does not exist in the database yet
+  period: "2026-Q4", period_start: "2026-10-01", period_end: "2026-12-31",
+  status: "open" | "waiting_for_employee" | "waiting_for_manager" | "confirmed",
+  employee: {confirmed: bool, confirmed_at: ts|null, by_name: string|null, note: string|null},
+  manager:  {confirmed: bool, confirmed_at: ts|null, by_name: string|null, note: string|null},
+  hr:       {confirmed: bool, confirmed_at: ts|null, by_name: string|null, note: string|null} }
+```
+- `status` is derived, never stored: `open` (nobody confirmed), `waiting_for_manager` (employee confirmed), `waiting_for_employee` (manager confirmed first), `confirmed` (employee and manager both confirmed). HR confirmation is separate and optional: it records that the mapping or promotion discussion happened, and never changes `status`, level, pay or title.
+- Notes are plain text, at most 1000 characters (trimmed; blank means no note), and are readable by the employee, their manager line and HR inside the entity scope of `career:manage`. A note can only exist together with its confirmation.
+- A confirmation is final in v1 (no un-confirm). Confirming again is a 200 with the stored check-in; nothing changes, the new note is ignored.
+- List envelope `{data: [checkin, ...]}`, newest period first, at most 40. It holds the history across all of the person's plans (one row per period; the active plan's row wins) plus, when the person has an ACTIVE plan with no row for the current quarter yet, a virtual row `{id: null, status: "open", all three sides unconfirmed}` first. With no active plan and no history the list is `[]`.
+
+Confirm rules (all three confirm routes, body `{note?}` may be omitted): `period` must look like `YYYY-Qn` (2000 to 2100) else 422 `period`; a period that has not started is 422 `period: "is in the future"`; a period before the quarter the plan was created in is 422 `period: "is before the plan was created"`; the person needs a non-archived plan: none is 409 `details.reason: "no_plan"`, one that is not `active` is 409 `plan_not_active`. Past periods of an active plan can be confirmed. Response is the `checkin` (200, the row now has an id).
+
+Routes
+- Employee `/me` (own record only): GET `/me/career/checkins`; POST `/me/career/plan/checkins/{period}/confirm` `{note?}`.
+- Manager `/team` (people below the caller, terminated hidden, anyone else 404): GET `/team/career/{employee_id}/checkins` (audited as a plan view, `via: "manager"`); POST `/team/career/{employee_id}/plan/checkins/{period}/confirm` `{note?}`. Any manager in the reporting line above the person can confirm as the manager side; the name of the one who did is in `manager.by_name`.
+- Admin `career:manage` (entity scope applies, out of scope is 404): GET `/admin/career/employees/{id}/checkins` (audited as a plan view, `via: "hr"`); POST `/admin/career/employees/{id}/checkins/{period}/hr-confirm` `{note?}`.
+
+Audit: `career.checkin.confirm` (object_type `career_checkin`, object_id the check-in, entity_id the employee's entity, not sensitive), one row per confirmation that actually changed something; `meta` has `employee_id`, `plan_id`, `period`, `role` (`employee`, `manager` or `hr`). The note text is never written to the audit log.
+
+### Plan due date
+`career_settings` (one row per tenant: `plan_due_date`, `updated_by`, `updated_at`). Information only.
+- GET `/admin/career/settings` -> `{plan_due_date: "YYYY-MM-DD"|null, updated_at: ts|null, updated_by_name: string|null}` (any `career:manage` holder).
+- PUT `/admin/career/settings` `{plan_due_date: "YYYY-MM-DD" | null}` (the key must be present, null clears it; 422 otherwise) -> same shape. Group wide `career:manage` only (an entity limited admin gets 403). Audit `career.settings.update` with before and after.
+- `plan_overdue` is true when the due date has passed (UTC today is after it), the employee is mapped to a family and level, and they have no non-archived plan with at least one goal (no plan, or a plan with zero goals). Not mapped is never overdue. Employees who left are not counted.
+- `GET /me/career` gains `plan_due` (`"YYYY-MM-DD"|null`) and `plan_overdue` (bool). Rows of `GET /team/career` and `GET /admin/career/people` gain `plan_due` and `plan_overdue`. `GET /admin/career/coverage` rows gain `with_plan_overdue` (employees of the entity who are overdue, same rule).
+
+### Reminders (daily job)
+`career.StartJobs` (started from `main.go`, daily, first run 20 seconds after boot, `CAREER_JOBS=false` switches it off) runs `RunJobs` for every active tenant whose `modules` contains `career`, one transaction per tenant with row level security. It first creates the current quarter's check-in for every active plan, then sends reminders as in-app notifications plus an email to the work email (the email goes out after the transaction committed). Texts are plain and carry no note or goal text. Every reminder is recorded in `career_reminders (tenant_id, key, sent_at)` under a unique key, so running the job twice, or on several days in the same stage, never repeats one.
+- Employees, kind `career.checkin.reminder`, link `/career`: while their check-in for the period is unconfirmed, one reminder per stage: `open` (check-in exists), `t14` (14 days or fewer before `period_end`) and `end` (on `period_end`, also up to 7 days after if the job missed that day). A person who joins a stage late gets only that stage.
+- Managers, kind `career.checkin.manager_digest`, link `/team/career`: one digest per manager per ISO week listing (up to 5 names, then a count) the direct reports whose check-in the employee confirmed and the manager has not, for the current and previous quarter. No digest when nothing is waiting.
+- Employees, kind `career.plan.due`, link `/career`: only mapped people with no non-archived plan with a goal, when a due date is set: once in the 30 to 8 days before the due date, once in the last 7 days (through the due date), then weekly after it passed while still overdue, at most 8 times. Keys include the due date, so changing the date starts a new series.
+
+### Deviations and choices to know
+- GET `/admin/career/settings` is open to any `career:manage` holder (entity limited admins see the due date in their rows anyway); only PUT is group wide.
+- A check-in cannot be confirmed for a quarter before the one the plan was created in (422), so no one can fabricate old history.
+- The manager digest is once per ISO week (not daily) so a manager who is slow is not nagged every day.
+- Staging demo (`LoadDemo`, first load only): sets a plan due date 60 days out when none exists and adds one current check-in for the first demo plan that the employee confirmed and the manager has not.

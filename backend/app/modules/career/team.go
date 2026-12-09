@@ -3,6 +3,7 @@ package career
 import (
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	contractshttp "github.com/goravel/framework/contracts/http"
@@ -71,7 +72,8 @@ const signalCols = `(el.employee_id IS NOT NULL) AS mapped, el.family_id, el.lev
 	nl.id IS NOT NULL AS has_next,
 	(nl.id IS NOT NULL AND EXISTS (SELECT 1 FROM career_competencies cc WHERE cc.tenant_id=e.tenant_id AND cc.family_id=el.family_id AND cc.grade_id=nl.grade_id AND (cc.entity_id IS NULL OR cc.entity_id=e.entity_id))) AS next_comp,
 	EXISTS (SELECT 1 FROM perf_reviews r WHERE r.tenant_id=e.tenant_id AND r.employee_id=e.id AND r.status IN ('calibrated','completed') AND r.final_rating IS NOT NULL) AS has_review,
-	p.id, p.status, coalesce(gs.total,0), coalesce(gs.agreed,0), coalesce(gs.done,0), coalesce(gs.agreed_done,0)`
+	p.id, p.status, coalesce(gs.total,0), coalesce(gs.agreed,0), coalesce(gs.done,0), coalesce(gs.agreed_done,0),
+	` + planDueSQL + `, ` + planOverdueSQL
 
 const signalFrom = ` LEFT JOIN career_employee_levels el ON el.tenant_id=e.tenant_id AND el.employee_id=e.id
 	LEFT JOIN career_levels lv ON lv.tenant_id=el.tenant_id AND lv.id=el.level_id
@@ -88,16 +90,18 @@ type goalCounts struct {
 }
 
 type teamRow struct {
-	EmployeeID uuid.UUID  `json:"employee_id"`
-	Name       string     `json:"name"`
-	JobTitle   string     `json:"job_title"`
-	Family     *familyBit `json:"family"`
-	Level      *levelBit  `json:"level"`
-	PlanStatus *string    `json:"plan_status"`
-	Goals      goalCounts `json:"goals"`
-	Readiness  readiness  `json:"readiness"`
-	sortLast   string
-	sortFirst  string
+	EmployeeID  uuid.UUID  `json:"employee_id"`
+	Name        string     `json:"name"`
+	JobTitle    string     `json:"job_title"`
+	Family      *familyBit `json:"family"`
+	Level       *levelBit  `json:"level"`
+	PlanStatus  *string    `json:"plan_status"`
+	PlanDue     *string    `json:"plan_due"`
+	PlanOverdue bool       `json:"plan_overdue"`
+	Goals       goalCounts `json:"goals"`
+	Readiness   readiness  `json:"readiness"`
+	sortLast    string
+	sortFirst   string
 }
 
 type familyBit struct {
@@ -118,10 +122,11 @@ func scanTeamRow(r rowScanner) (*teamRow, error) {
 	var lvTitle, famName, planStatus *string
 	var lvRank *int
 	var planID uuid.NullUUID
+	var planDue *time.Time
 	var s signals
 	if err := r.Scan(&t.EmployeeID, &t.Name, &t.JobTitle, &t.sortLast, &t.sortFirst,
 		&s.Mapped, &famID, &lvID, &lvTitle, &lvRank, &famName, &s.HasNext, &s.NextCompetency, &s.HasReview,
-		&planID, &planStatus, &s.GoalsTotal, &s.GoalsAgreed, &s.GoalsDone, &s.GoalsAgreedDone); err != nil {
+		&planID, &planStatus, &s.GoalsTotal, &s.GoalsAgreed, &s.GoalsDone, &s.GoalsAgreedDone, &planDue, &t.PlanOverdue); err != nil {
 		return nil, err
 	}
 	if s.Mapped && famID.Valid && lvID.Valid && lvTitle != nil && famName != nil && lvRank != nil {
@@ -129,6 +134,7 @@ func scanTeamRow(r rowScanner) (*teamRow, error) {
 		t.Level = &levelBit{ID: lvID.UUID, Title: *lvTitle, Rank: *lvRank}
 	}
 	t.PlanStatus = planStatus
+	t.PlanDue = dateOut(planDue)
 	t.Goals = goalCounts{Total: s.GoalsTotal, Agreed: s.GoalsAgreed, Done: s.GoalsDone}
 	t.Readiness = computeReadiness(s)
 	return &t, nil

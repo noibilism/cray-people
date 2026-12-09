@@ -26,7 +26,9 @@ func meContext(ctx contractshttp.Context) (*person, uuid.UUID, error) {
 
 type meCareerOut struct {
 	*ladderOut
-	Plan *planOut `json:"plan"`
+	Plan        *planOut `json:"plan"`
+	PlanDue     *string  `json:"plan_due"`
+	PlanOverdue bool     `json:"plan_overdue"`
 }
 
 // MyCareer handles GET /me/career.
@@ -44,7 +46,15 @@ func MyCareer(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil {
 		return core.Fail(ctx, err)
 	}
-	return core.OK(ctx, meCareerOut{ladderOut: l, Plan: plan})
+	due, err := loadPlanDue(ctx, db, core.TenantID(ctx))
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	overdue, err := planOverdueFor(ctx, db, core.TenantID(ctx), p.ID)
+	if err != nil {
+		return core.Fail(ctx, err)
+	}
+	return core.OK(ctx, meCareerOut{ladderOut: l, Plan: plan, PlanDue: dateOut(due), PlanOverdue: overdue})
 }
 
 // MyCreatePlan handles POST /me/career/plan.

@@ -25,6 +25,8 @@ type adminPersonRow struct {
 	GradeDiffers   bool       `json:"grade_differs"`
 	MappedAt       *time.Time `json:"mapped_at"`
 	PlanStatus     *string    `json:"plan_status"`
+	PlanDue        *string    `json:"plan_due"`
+	PlanOverdue    bool       `json:"plan_overdue"`
 	sortLast       string
 	sortFirst      string
 }
@@ -94,7 +96,7 @@ func AdminPeople(ctx contractshttp.Context) contractshttp.Response {
 	}
 	args := append(b.args, pq.Limit+1)
 	rows, err := db.QueryContext(ctx, `SELECT e.id, e.employee_number, e.first_name || ' ' || e.last_name, e.job_title, e.entity_id, en.name, g.id, g.name, g.code,
-		f.id, f.name, lv.id, lv.title, lv.rank, lg.id, lg.name, lg.code, el.mapped_at, p.status, lower(e.last_name), lower(e.first_name)`+from+
+		f.id, f.name, lv.id, lv.title, lv.rank, lg.id, lg.name, lg.code, el.mapped_at, p.status, lower(e.last_name), lower(e.first_name), `+planDueSQL+`, `+planOverdueSQL+from+
 		` WHERE `+b.where()+` ORDER BY lower(e.last_name), lower(e.first_name), e.id LIMIT $`+strconv.Itoa(len(args)), args...)
 	if err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
@@ -106,10 +108,12 @@ func AdminPeople(ctx contractshttp.Context) contractshttp.Response {
 		var gID, fID, lID, lgID uuid.NullUUID
 		var gName, gCode, fName, lTitle, lgName, lgCode *string
 		var lRank *int
+		var planDue *time.Time
 		if err := rows.Scan(&x.EmployeeID, &x.EmployeeNumber, &x.Name, &x.JobTitle, &x.EntityID, &x.EntityName, &gID, &gName, &gCode,
-			&fID, &fName, &lID, &lTitle, &lRank, &lgID, &lgName, &lgCode, &x.MappedAt, &x.PlanStatus, &x.sortLast, &x.sortFirst); err != nil {
+			&fID, &fName, &lID, &lTitle, &lRank, &lgID, &lgName, &lgCode, &x.MappedAt, &x.PlanStatus, &x.sortLast, &x.sortFirst, &planDue, &x.PlanOverdue); err != nil {
 			return core.Fail(ctx, core.ErrInternal(err))
 		}
+		x.PlanDue = dateOut(planDue)
 		if gID.Valid && gName != nil && gCode != nil {
 			x.Grade = &gradeRef{ID: gID.UUID, Name: *gName, Code: *gCode}
 		}
@@ -348,6 +352,7 @@ type coverageRow struct {
 	Employees                int       `json:"employees"`
 	Mapped                   int       `json:"mapped"`
 	WithActivePlan           int       `json:"with_active_plan"`
+	WithPlanOverdue          int       `json:"with_plan_overdue"`
 	GoalsTotal               int       `json:"goals_total"`
 	GoalsWithCourse          int       `json:"goals_with_course"`
 	GoalsDone                int       `json:"goals_done"`
@@ -374,6 +379,9 @@ func AdminCoverage(ctx contractshttp.Context) contractshttp.Response {
 		(SELECT count(*) FROM employees e WHERE e.tenant_id=en.tenant_id AND e.entity_id=en.id AND e.status<>'terminated')::int,
 		(SELECT count(*) FROM employees e JOIN career_employee_levels el ON el.tenant_id=e.tenant_id AND el.employee_id=e.id WHERE e.tenant_id=en.tenant_id AND e.entity_id=en.id AND e.status<>'terminated')::int,
 		(SELECT count(*) FROM employees e JOIN career_plans p ON p.tenant_id=e.tenant_id AND p.employee_id=e.id AND p.status='active' WHERE e.tenant_id=en.tenant_id AND e.entity_id=en.id AND e.status<>'terminated')::int,
+		(SELECT count(*) FROM employees e JOIN career_employee_levels el ON el.tenant_id=e.tenant_id AND el.employee_id=e.id
+			LEFT JOIN career_plans p ON p.tenant_id=e.tenant_id AND p.employee_id=e.id AND p.status<>'archived'
+			WHERE e.tenant_id=en.tenant_id AND e.entity_id=en.id AND e.status<>'terminated' AND `+planOverdueSQL+`)::int,
 		coalesce(gl.total,0), coalesce(gl.with_course,0), coalesce(gl.done,0), coalesce(gl.courses_done,0)
 		FROM entities en LEFT JOIN LATERAL (
 			SELECT count(*)::int AS total, count(*) FILTER (WHERE cg.course_id IS NOT NULL)::int AS with_course, count(*) FILTER (WHERE cg.status='done')::int AS done,
@@ -391,7 +399,7 @@ func AdminCoverage(ctx contractshttp.Context) contractshttp.Response {
 	out := []coverageRow{}
 	for rows.Next() {
 		var c coverageRow
-		if err := rows.Scan(&c.EntityID, &c.EntityName, &c.EntityCode, &c.Employees, &c.Mapped, &c.WithActivePlan, &c.GoalsTotal, &c.GoalsWithCourse, &c.GoalsDone, &c.CoursesCompletedFromPlan); err != nil {
+		if err := rows.Scan(&c.EntityID, &c.EntityName, &c.EntityCode, &c.Employees, &c.Mapped, &c.WithActivePlan, &c.WithPlanOverdue, &c.GoalsTotal, &c.GoalsWithCourse, &c.GoalsDone, &c.CoursesCompletedFromPlan); err != nil {
 			return core.Fail(ctx, core.ErrInternal(err))
 		}
 		out = append(out, c)
