@@ -113,7 +113,7 @@ function GoalCard({
   return (
     <li data-testid="row-career-goal" className="py-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-56">
           <p className="break-words text-[15px] font-extrabold">{goal.title}</p>
           {goal.description ? <p className="mt-0.5 break-words text-sm text-muted">{goal.description}</p> : null}
           {goal.targetDate ? <p className="mt-0.5 text-[13px] text-muted">Target {formatDate(goal.targetDate)}</p> : null}
@@ -158,9 +158,11 @@ function GoalCard({
             <Button size="sm" variant="outline" data-testid="btn-edit-goal" aria-label={`Edit ${goal.title}`} onClick={() => onEdit(goal)}>
               Edit
             </Button>
-            <Button size="sm" variant="ghost" data-testid="btn-remove-goal" aria-label={`Remove ${goal.title}`} onClick={() => onRemove(goal)}>
-              Remove
-            </Button>
+            {goal.agreed ? null : (
+              <Button size="sm" variant="ghost" data-testid="btn-remove-goal" aria-label={`Remove ${goal.title}`} onClick={() => onRemove(goal)}>
+                Remove
+              </Button>
+            )}
           </>
         ) : null}
       </div>
@@ -172,7 +174,7 @@ function GoalCard({
 /** The development plan: employee edits, manager proposes and agrees, HR reads. */
 export function PlanSection({ plan, viewer, scope }: { plan: Plan | null; viewer: Viewer; scope: PlanScope }) {
   const toast = useToast();
-  const { createPlan, removeGoal } = usePlanActions(scope);
+  const { createPlan, removeGoal, activatePlan } = usePlanActions(scope);
   const [dialog, setDialog] = useState<{ open: boolean; goal: Goal | null }>({ open: false, goal: null });
   const [removing, setRemoving] = useState<Goal | null>(null);
   const limit = plan?.goalLimit ?? MAX_GOALS;
@@ -205,6 +207,26 @@ export function PlanSection({ plan, viewer, scope }: { plan: Plan | null; viewer
               ? `A plan holds up to ${limit} goals. Ask them to finish or remove one first.`
               : `You can have up to ${limit} goals at a time. Finish or remove one to add another.`}
           </p>
+        ) : null}
+        {plan?.status === 'draft' && viewer === 'employee' ? (
+          <div data-testid="plan-draft" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-ctl bg-tint px-3 py-2.5">
+            <p className="min-w-0 flex-1 basis-56 text-[13px] font-semibold text-royal">
+              Your plan is a draft. Quarterly check-ins with your manager start once it is active.
+            </p>
+            <Button
+              size="sm"
+              data-testid="btn-activate-plan"
+              loading={activatePlan.isPending}
+              onClick={() =>
+                activatePlan.mutate(undefined, {
+                  onSuccess: () => toast.success('Plan is active'),
+                  onError: (e) => toast.error('Could not activate your plan', errorMessage(e)),
+                })
+              }
+            >
+              Activate my plan
+            </Button>
+          </div>
         ) : null}
         {!plan ? (
           viewer === 'employee' ? (

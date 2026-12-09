@@ -315,9 +315,21 @@ export function LaddersPanel() {
           >
             {(rows) => (
               <div className="space-y-4">
-                {rows.map((g) => (
+                {rows.filter((g) => g.levels.length > 0).map((g) => (
                   <GradeBand key={g.gradeId} family={family} grade={g} notes={notes} />
                 ))}
+                {rows.some((g) => g.levels.length === 0) ? (
+                  <details data-testid="empty-grades" className="rounded-card border border-line bg-white px-4 py-3">
+                    <summary className="cursor-pointer text-sm font-bold">
+                      {rows.filter((g) => g.levels.length === 0).length} grades have no levels yet
+                    </summary>
+                    <div className="mt-4 space-y-4">
+                      {rows.filter((g) => g.levels.length === 0).map((g) => (
+                        <GradeBand key={g.gradeId} family={family} grade={g} notes={notes} />
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
               </div>
             )}
           </QueryBoundary>

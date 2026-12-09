@@ -1,6 +1,7 @@
 package career
 
 import (
+	"context"
 	"time"
 
 	"github.com/google/uuid"
@@ -49,11 +50,44 @@ type ladderOut struct {
 	MappedAt            *time.Time `json:"mapped_at"`
 	CompetenciesCurrent []compOut  `json:"competencies_current"`
 	CompetenciesNext    []compOut  `json:"competencies_next"`
+	Ladder              []stepOut  `json:"ladder"`
+}
+
+// stepOut is one level of the whole ladder (all grades, lowest rank first); Grade is the grade name.
+type stepOut struct {
+	ID      uuid.UUID `json:"id"`
+	Title   string    `json:"title"`
+	Grade   string    `json:"grade"`
+	Rank    int       `json:"rank"`
+	Current bool      `json:"current"`
+}
+
+// ladderSteps lists the active levels by rank, plus the person's own level even when it was archived since.
+func ladderSteps(ctx context.Context, db core.DBTX, tenant, current uuid.UUID) ([]stepOut, error) {
+	rows, err := db.QueryContext(ctx, `SELECT l.id, l.title, g.name, l.rank FROM career_levels l JOIN grades g ON g.tenant_id=l.tenant_id AND g.id=l.grade_id
+		WHERE l.tenant_id=$1 AND (l.active OR l.id=$2) ORDER BY l.rank, l.id`, tenant, current)
+	if err != nil {
+		return nil, core.ErrInternal(err)
+	}
+	defer rows.Close()
+	out := []stepOut{}
+	for rows.Next() {
+		var s stepOut
+		if err := rows.Scan(&s.ID, &s.Title, &s.Grade, &s.Rank); err != nil {
+			return nil, core.ErrInternal(err)
+		}
+		s.Current = s.ID == current
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, core.ErrInternal(err)
+	}
+	return out, nil
 }
 
 // loadLadder reads the mapping of one employee and the competencies of their grade and of the next level's grade.
 func loadLadder(ctx contractshttp.Context, db core.DBTX, tenant uuid.UUID, p *person) (*ladderOut, error) {
-	out := &ladderOut{CompetenciesCurrent: []compOut{}, CompetenciesNext: []compOut{}}
+	out := &ladderOut{CompetenciesCurrent: []compOut{}, CompetenciesNext: []compOut{}, Ladder: []stepOut{}}
 	var (
 		fam   familyRef
 		lv    levelRef
@@ -76,6 +110,9 @@ func loadLadder(ctx contractshttp.Context, db core.DBTX, tenant uuid.UUID, p *pe
 	out.Family, out.Level = &fam, &lv
 	g := lv.Grade
 	out.Grade = &g
+	if out.Ladder, err = ladderSteps(ctx, db, tenant, lv.ID); err != nil {
+		return nil, err
+	}
 
 	var nx levelRef
 	err = db.QueryRowContext(ctx, `SELECT l.id, l.title, l.rank, g.id, g.name, g.code FROM career_levels l JOIN grades g ON g.tenant_id=l.tenant_id AND g.id=l.grade_id

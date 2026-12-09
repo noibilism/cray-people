@@ -86,6 +86,57 @@ describe('CareerView (employee)', () => {
     expect(document.body).not.toHaveTextContent(/readiness|ready to discuss/i);
   });
 
+  it('highlights the flagged step on the whole ladder, lowest at the bottom', async () => {
+    server.use(
+      http.get('*/api/v1/me/career', () =>
+        HttpResponse.json({
+          data: {
+            family: { id: 'f', name: 'Banking' },
+            grade: { id: 'g', name: 'Associate' },
+            level: { id: 'b', title: 'Associate', rank: 2 },
+            ladder: [
+              { id: 'a', title: 'Junior Associate', grade: 'Associate', rank: 1, current: false },
+              { id: 'b', title: 'Associate', grade: 'Associate', rank: 2, current: true },
+              { id: 'c', title: 'Manager', grade: 'Manager', rank: 4, current: false },
+            ],
+            plan: null,
+          },
+        }),
+      ),
+    );
+    renderView(<CareerView />);
+    const steps = await screen.findAllByTestId('ladder-step');
+    expect(steps.map((s) => s.textContent)).toEqual([
+      expect.stringContaining('Manager'),
+      expect.stringContaining('Associate'),
+      expect.stringContaining('Junior Associate'),
+    ]);
+    expect(steps[1]).toHaveAttribute('data-current', 'true');
+    expect(steps[1]).toHaveTextContent('You are here');
+    expect(steps[2]).toHaveAttribute('data-current', 'false');
+  });
+
+  it('offers to activate a draft plan', async () => {
+    server.use(
+      http.get('*/api/v1/me/career', () =>
+        HttpResponse.json({ data: { mapped: true, family: 'Engineering', grade: 'G3', level: 'Engineer II', ladder: [], plan: { id: 'p', status: 'draft', goals: [], goal_limit: 4, can_add_goal: true } } }),
+      ),
+    );
+    const patched = vi.fn();
+    server.use(http.patch('*/api/v1/me/career/plan', async ({ request }) => { patched(await request.clone().json()); return HttpResponse.json({ data: { id: 'p', status: 'active', goals: [] } }); }));
+    const user = userEvent.setup();
+    renderView(<CareerView />);
+    expect(await screen.findByTestId('plan-draft')).toHaveTextContent('check-ins with your manager start once it is active');
+    await user.click(screen.getByTestId('btn-activate-plan'));
+    await waitFor(() => expect(patched).toHaveBeenCalledWith({ status: 'active' }));
+  });
+
+  it('does not offer activation on an active plan', async () => {
+    renderView(<CareerView />);
+    await screen.findByTestId('career-mapped');
+    expect(screen.queryByTestId('btn-activate-plan')).toBeNull();
+  });
+
   it('starts a plan when there is none', async () => {
     server.use(
       http.get('*/api/v1/me/career', () =>
@@ -96,13 +147,14 @@ describe('CareerView (employee)', () => {
     renderView(<CareerView />);
     const create = vi.fn();
     server.use(
-      http.post('*/api/v1/me/career/plan', () => {
-        create();
+      http.post('*/api/v1/me/career/plan', async ({ request }) => {
+        create(await request.clone().json());
         return HttpResponse.json({ data: { id: 'p', status: 'active', goals: [] } }, { status: 201 });
       }),
     );
     await user.click(await screen.findByTestId('btn-create-plan'));
-    await waitFor(() => expect(create).toHaveBeenCalled());
+    // Only an active plan gets a quarterly check-in, so the plan starts active.
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ status: 'active' }));
   });
 
   it('adds a goal linked to a library course', async () => {
@@ -442,6 +494,17 @@ describe('Quarterly check-in (manager)', () => {
     await waitFor(() => expect(within(rows[0] as HTMLElement).getByTestId('team-checkin')).toHaveTextContent('Check-in: Open'));
     expect(within(rows[0] as HTMLElement).queryByTestId('team-plan-overdue')).toBeNull();
     expect(within(rows[1] as HTMLElement).getByTestId('team-plan-overdue')).toHaveTextContent('Plan overdue');
+  });
+
+  it('makes no check-in request per report when the list carries checkin_status', async () => {
+    const asked = vi.fn();
+    server.use(http.get('*/api/v1/team/career/:id/checkins', () => { asked(); return HttpResponse.json({ data: [] }); }));
+    renderView(<TeamCareerView />);
+    const rows = await screen.findAllByTestId('row-team-career');
+    expect(within(rows[0] as HTMLElement).getByTestId('team-checkin')).toHaveTextContent('Check-in: Open');
+    // a report without an active plan says None at once
+    expect(within(rows[1] as HTMLElement).getByTestId('team-checkin')).toHaveTextContent('Check-in: None');
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it('uses the check-in status on the list row when the API sends it', async () => {

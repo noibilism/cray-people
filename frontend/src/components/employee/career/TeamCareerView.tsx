@@ -24,9 +24,9 @@ function Person({ id, name, onBack }: { id: string; name: string; onBack: () => 
 
 /** The report's current check-in. Uses the list row if the API sends it, else asks for that person's check-ins. */
 function CheckinChip({ m }: { m: TeamMember }) {
-  const q = useCheckins({ kind: 'team', employeeId: m.id }, m.checkinStatus === null);
+  const q = useCheckins({ kind: 'team', employeeId: m.id }, m.checkinStatus === null && !m.checkinKnown);
   const status = m.checkinStatus ?? q.data?.[0]?.status ?? null;
-  if (!status) return <span data-testid="team-checkin" className="text-[13px] text-muted">Check-in: {q.isError ? 'Unavailable' : '...'}</span>;
+  if (!status) return <span data-testid="team-checkin" className="text-[13px] text-muted">Check-in: {m.checkinKnown ? 'None' : q.isError ? 'Unavailable' : q.isLoading ? '...' : 'None'}</span>;
   const v = checkinStatusView(status, 'manager');
   return (
     <Chip kind={v.kind} data-testid="team-checkin">

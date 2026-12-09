@@ -98,12 +98,12 @@ export function CoveragePanel() {
     { key: 'entity', header: 'Entity', cell: (r) => <span className="font-bold">{r.entity}</span> },
     { key: 'employees', header: 'People', align: 'right', cell: (r) => r.employees },
     { key: 'mapped', header: 'On a ladder', align: 'right', cell: (r) => r.mapped },
-    { key: 'plan', header: 'With an active plan', align: 'right', cell: (r) => r.withActivePlan },
-    { key: 'overdue', header: 'Overdue plans', align: 'right', cell: (r) => r.withPlanOverdue },
+    { key: 'plan', header: 'Active plan', align: 'right', cell: (r) => r.withActivePlan },
+    { key: 'overdue', header: 'Overdue', align: 'right', cell: (r) => r.withPlanOverdue },
     { key: 'goals', header: 'Goals set', align: 'right', cell: (r) => r.goalsTotal },
-    { key: 'course', header: 'Goals with a course', align: 'right', cell: (r) => r.goalsWithCourse },
+    { key: 'course', header: 'Goals with course', align: 'right', cell: (r) => r.goalsWithCourse },
     { key: 'done', header: 'Goals done', align: 'right', cell: (r) => r.goalsDone },
-    { key: 'courses', header: 'Courses finished from plans', align: 'right', cell: (r) => r.coursesCompleted },
+    { key: 'courses', header: 'Courses done', align: 'right', cell: (r) => r.coursesCompleted },
   ];
   return (
     <div data-testid="panel-coverage-body" className="space-y-4">
@@ -150,7 +150,7 @@ export function CoveragePanel() {
               </KpiCell>
             </KpiStrip>
             <Panel title="By entity" padded={false}>
-              <DataGrid name="career-coverage" caption="Career coverage by entity" columns={columns} rows={rows} rowKey={(r) => r.entityId} minWidth={900} />
+              <DataGrid name="career-coverage" caption="Career coverage by entity" columns={columns} rows={rows} rowKey={(r) => r.entityId} minWidth={720} />
             </Panel>
           </div>
         )}

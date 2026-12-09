@@ -56,8 +56,10 @@ describe('Career admin: ladders', () => {
     const dlg = await screen.findByTestId('dialog-career-level');
     await user.type(within(dlg).getByTestId('field-title'), 'Staff Engineer');
     await user.click(within(dlg).getByTestId('btn-submit'));
-    await waitFor(() => expect(within(g5).getAllByTestId('row-level')).toHaveLength(1));
-    expect(within(g5).getByTestId('row-level')).toHaveTextContent('Staff Engineer');
+    // The band moves out of the "no levels yet" group once it has a level, so look it up again.
+    const find = () => screen.getAllByTestId('grade-band').find((b) => b.getAttribute('data-grade') === 'G5') as HTMLElement;
+    await waitFor(() => expect(within(find()).getAllByTestId('row-level')).toHaveLength(1));
+    expect(within(find()).getByTestId('row-level')).toHaveTextContent('Staff Engineer');
   });
 
   it('adds a competency with an example behaviour', async () => {
@@ -99,10 +101,13 @@ describe('Career admin: people', () => {
       http.post('*/api/v1/admin/career/map', async ({ request }) => {
         bodies.push(await request.clone().json());
         return HttpResponse.json({
-          data: [
-            { employee_id: 'p-2', result: 'mapped', warning: 'Employee grade is G4, this level is in G3' },
-            { employee_id: 'p-3', result: 'mapped' },
-          ],
+          data: {
+            results: [
+              { employee_id: 'p-2', result: 'mapped', warning: 'Employee grade is G4, this level is in G3' },
+              { employee_id: 'p-3', result: 'mapped' },
+            ],
+            summary: { mapped: 2, unchanged: 0, not_found: 0, warnings: 1 },
+          },
         });
       }),
     );
@@ -164,8 +169,8 @@ describe('Career admin: coverage', () => {
     const rows = await screen.findAllByTestId('row-career-coverage');
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent('Cray Nigeria');
-    expect(screen.getByRole('columnheader', { name: 'Goals with a course' })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Courses finished from plans' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Goals with course' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Courses done' })).toBeInTheDocument();
   });
 
   it('shows an error state', async () => {
@@ -230,7 +235,7 @@ describe('Career admin: plans due by', () => {
     renderAdmin(<CareerAdminView />, PERMS);
     await user.click(await screen.findByTestId('tab-coverage'));
     expect(await screen.findByTestId('kpi-overdue')).toHaveTextContent('7');
-    expect(screen.getByRole('columnheader', { name: 'Overdue plans' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Overdue' })).toBeInTheDocument();
   });
 });
 

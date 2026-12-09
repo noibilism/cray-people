@@ -144,6 +144,11 @@ export const mapResultSchema = z
   .object({ employee_id: z.string(), name: str, result: z.string(), warning: str })
   .transform((r) => ({ employeeId: r.employee_id, name: r.name ?? null, result: r.result, warning: r.warning ?? null }));
 export type MapResult = z.infer<typeof mapResultSchema>;
+/** The API answers `{data: {results, summary}}`; a bare array is accepted too. */
+export const mapResponseSchema = z.union([
+  z.array(mapResultSchema),
+  z.object({ results: z.array(mapResultSchema) }).transform((x) => x.results),
+]);
 
 export const MAP_RESULT: Record<string, { label: string; kind: 'good' | 'warn' | 'bad' | 'neutral' }> = {
   mapped: { label: 'Mapped', kind: 'good' },
@@ -185,8 +190,8 @@ export type CoverageRow = z.infer<typeof coverageSchema>;
 // ---- employee, manager and HR view of one person's career ----
 
 const ladderStep = z
-  .object({ id: z.string(), title: z.string(), grade: named, rank: z.number().nullish() })
-  .transform((s) => ({ id: s.id, title: s.title, grade: s.grade ?? '', rank: s.rank ?? 0 }));
+  .object({ id: z.string(), title: z.string(), grade: named, rank: z.number().nullish(), current: z.boolean().nullish() })
+  .transform((s) => ({ id: s.id, title: s.title, grade: s.grade ?? '', rank: s.rank ?? 0, current: s.current === true }));
 
 const competencyView = z
   .object({
@@ -353,7 +358,7 @@ export const teamMemberSchema = z
     readiness: readinessSchema.nullish(),
     plan_overdue: z.boolean().nullish(),
     plan_due: str,
-    /** Not in the v1.1 contract for list rows; read it if the API sends it. */
+    /** open | waiting_for_employee | waiting_for_manager | confirmed, null without an active plan. */
     checkin_status: str,
     checkin: z.object({ status: str }).passthrough().nullish(),
   })
@@ -370,6 +375,8 @@ export const teamMemberSchema = z
     planOverdue: m.plan_overdue === true,
     planDue: m.plan_due ?? null,
     checkinStatus: checkinStatusOf(m.checkin_status ?? m.checkin?.status),
+    /** True when the API sent the field at all: then null means "no active plan", not "unknown". */
+    checkinKnown: m.checkin_status !== undefined || m.checkin != null,
   }));
 export type TeamMember = z.infer<typeof teamMemberSchema>;
 

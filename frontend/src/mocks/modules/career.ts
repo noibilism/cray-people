@@ -268,7 +268,7 @@ function careerFor(id: string, levelId: string, name?: string) {
     grade: gradeOf(cur?.grade),
     level: cur ? { id: cur.id, title: cur.title, rank: cur.rank, note: notes[`fam-eng:${cur.id}`] ?? '', grade: gradeOf(cur.grade) } : null,
     next_level: next ? { id: next.id, title: next.title, rank: next.rank, note: notes[`fam-eng:${next.id}`] ?? '', grade: gradeOf(next.grade) } : null,
-    ladder,
+    ladder: ladder.map((l) => ({ ...l, current: l.id === levelId })),
     competencies_current: cur ? compView(grades.find((g) => g.grade_name === cur.grade)?.grade_id ?? '') : [],
     competencies_next: nextGrade ? compView(nextGrade.grade_id) : [],
     plan: plans[id] ? { ...plans[id], goal_limit: 4, can_add_goal: plans[id]!.goals.length < 4 } : null,
@@ -454,9 +454,16 @@ export const careerHandlers = [
       ? HttpResponse.json({ data: { ...careerFor('me', 'lv-e2'), ...meDue } })
       : HttpResponse.json({ data: { family: null, level: null, grade: null, next_level: null, competencies_current: [], competencies_next: [], plan: null } }),
   ),
-  http.post(`${API}/me/career/plan`, () => {
-    plans.me = { id: mockId('plan'), status: 'active', goals: [] };
+  http.post(`${API}/me/career/plan`, async ({ request }) => {
+    const b = (await request.json().catch(() => ({}))) as { status?: string };
+    plans.me = { id: mockId('plan'), status: b.status === 'active' ? 'active' : 'draft', goals: [] };
     return HttpResponse.json({ data: plans.me }, { status: 201 });
+  }),
+  http.patch(`${API}/me/career/plan`, async ({ request }) => {
+    const b = (await request.json().catch(() => ({}))) as { status?: string };
+    if (!plans.me) return mockErr(404, 'not_found', 'Development plan not found');
+    if (b.status === 'active' && plans.me.status === 'draft') plans.me.status = 'active';
+    return HttpResponse.json({ data: plans.me });
   }),
   http.post(`${API}/me/career/plan/goals`, async ({ request }) => addGoal('me', (await request.json()) as Record<string, unknown>, 'employee')),
   http.patch(`${API}/me/career/plan/goals/:id`, async ({ params, request }) => {
@@ -494,6 +501,7 @@ export const careerHandlers = [
         family: { id: 'fam-eng', name: 'Engineering' },
         level: { id: t.level_id, title: t.level, rank: 1 },
         plan_status: plans[t.employee_id]?.status ?? null,
+        checkin_status: plans[t.employee_id]?.status === 'active' ? (checkins[t.employee_id]?.[0]?.status ?? 'open') : null,
         goals: {
           total: plans[t.employee_id]?.goals.length ?? 0,
           agreed: plans[t.employee_id]?.goals.filter((g) => g.agreed).length ?? 0,

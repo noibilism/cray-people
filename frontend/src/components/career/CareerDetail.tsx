@@ -58,7 +58,7 @@ export function CareerDetail({
         ) : null}
       </Panel>
       <div className="grid gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
-        <LadderStepper career={career} />
+        <LadderStepper career={career} title="Ladder" label="Levels in the ladder" />
         <NextLevelAsks career={career} />
       </div>
       <PlanSection plan={career.plan} viewer={viewer} scope={{ kind: 'team', employeeId }} />

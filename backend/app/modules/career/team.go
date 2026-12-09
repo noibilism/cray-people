@@ -1,6 +1,7 @@
 package career
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"time"
@@ -98,10 +99,14 @@ type teamRow struct {
 	PlanStatus  *string    `json:"plan_status"`
 	PlanDue     *string    `json:"plan_due"`
 	PlanOverdue bool       `json:"plan_overdue"`
-	Goals       goalCounts `json:"goals"`
-	Readiness   readiness  `json:"readiness"`
-	sortLast    string
-	sortFirst   string
+	// CheckinStatus is the current quarter's check-in status of an ACTIVE plan (open, waiting_for_employee,
+	// waiting_for_manager, confirmed); null when the person has no active plan.
+	CheckinStatus *string    `json:"checkin_status"`
+	Goals         goalCounts `json:"goals"`
+	Readiness     readiness  `json:"readiness"`
+	planID        uuid.UUID
+	sortLast      string
+	sortFirst     string
 }
 
 type familyBit struct {
@@ -134,6 +139,9 @@ func scanTeamRow(r rowScanner) (*teamRow, error) {
 		t.Level = &levelBit{ID: lvID.UUID, Title: *lvTitle, Rank: *lvRank}
 	}
 	t.PlanStatus = planStatus
+	if planID.Valid {
+		t.planID = planID.UUID
+	}
 	t.PlanDue = dateOut(planDue)
 	t.Goals = goalCounts{Total: s.GoalsTotal, Agreed: s.GoalsAgreed, Done: s.GoalsDone}
 	t.Readiness = computeReadiness(s)
@@ -183,21 +191,28 @@ func TeamCareer(ctx contractshttp.Context) contractshttp.Response {
 	if err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}
-	defer rows.Close()
 	out := []*teamRow{}
 	for rows.Next() {
 		t, err := scanTeamRow(rows)
 		if err != nil {
+			rows.Close()
 			return core.Fail(ctx, core.ErrInternal(err))
 		}
 		out = append(out, t)
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
 		return core.Fail(ctx, core.ErrInternal(err))
 	}
-	info := core.PageInfo{Limit: pq.Limit, Total: total}
-	if len(out) > pq.Limit {
+	more := len(out) > pq.Limit
+	if more {
 		out = out[:pq.Limit]
+	}
+	if err := fillCheckinStatus(ctx, core.DBFor(ctx), core.TenantID(ctx), out, time.Now()); err != nil {
+		return core.Fail(ctx, err)
+	}
+	info := core.PageInfo{Limit: pq.Limit, Total: total}
+	if more {
 		l := out[len(out)-1]
 		info.NextCursor = core.EncodeCursor(l.sortLast, l.sortFirst, l.EmployeeID.String())
 	}
@@ -401,4 +416,52 @@ func TeamPlanComment(ctx contractshttp.Context) contractshttp.Response {
 		return core.Fail(ctx, err)
 	}
 	return core.Created(ctx, c)
+}
+
+// fillCheckinStatus sets checkin_status on the rows that have an ACTIVE plan: the status of the current quarter's
+// check-in, "open" when nobody confirmed or no row exists yet. One query for the whole page.
+func fillCheckinStatus(ctx context.Context, db core.DBTX, tenant uuid.UUID, rows []*teamRow, now time.Time) error {
+	label, _, _ := periodOf(now)
+	byPlan := map[uuid.UUID][]*teamRow{}
+	args := []any{tenant, label}
+	ph := ""
+	for _, r := range rows {
+		if r.PlanStatus == nil || *r.PlanStatus != "active" || r.planID == uuid.Nil {
+			continue
+		}
+		open := "open"
+		r.CheckinStatus = &open
+		if _, seen := byPlan[r.planID]; !seen {
+			args = append(args, r.planID)
+			if ph != "" {
+				ph += ","
+			}
+			ph += "$" + strconv.Itoa(len(args))
+		}
+		byPlan[r.planID] = append(byPlan[r.planID], r)
+	}
+	if ph == "" {
+		return nil
+	}
+	cr, err := db.QueryContext(ctx, `SELECT plan_id, employee_confirmed_at IS NOT NULL, manager_confirmed_at IS NOT NULL FROM career_checkins
+		WHERE tenant_id=$1 AND period=$2 AND plan_id IN (`+ph+`)`, args...)
+	if err != nil {
+		return core.ErrInternal(err)
+	}
+	defer cr.Close()
+	for cr.Next() {
+		var id uuid.UUID
+		var e, m bool
+		if err := cr.Scan(&id, &e, &m); err != nil {
+			return core.ErrInternal(err)
+		}
+		st := checkinStatus(e, m)
+		for _, r := range byPlan[id] {
+			r.CheckinStatus = &st
+		}
+	}
+	if err := cr.Err(); err != nil {
+		return core.ErrInternal(err)
+	}
+	return nil
 }

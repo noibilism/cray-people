@@ -15,7 +15,7 @@ import {
   familySchema,
   gradeLevelsSchema,
   levelNoteSchema,
-  mapResultSchema,
+  mapResponseSchema,
   teamMemberSchema,
 } from './schemas';
 
@@ -152,7 +152,7 @@ export function useMapToLadder() {
   const done = useInvalidate();
   return useMutation({
     mutationFn: (body: { employee_ids: string[]; family_id: string; level_id: string }) =>
-      api.post('/admin/career/map', body, { idempotencyKey: newKey(), schema: listOf(mapResultSchema) }),
+      api.post('/admin/career/map', body, { idempotencyKey: newKey(), schema: oneOf(mapResponseSchema) }),
     onSuccess: done,
   });
 }
@@ -221,7 +221,12 @@ export function usePlanActions(scope: PlanScope) {
   const base = scope.kind === 'me' ? '/me/career/plan' : `/team/career/${enc(scope.employeeId)}/plan`;
   return {
     createPlan: useMutation({
-      mutationFn: () => api.post('/me/career/plan', {}, { idempotencyKey: newKey() }),
+      // Active from the start: only an active plan gets a quarterly check-in, and nothing in the UI moves a draft to active.
+      mutationFn: () => api.post('/me/career/plan', { status: 'active' }, { idempotencyKey: newKey() }),
+      onSuccess: done,
+    }),
+    activatePlan: useMutation({
+      mutationFn: () => api.patch('/me/career/plan', { status: 'active' }, { idempotencyKey: newKey() }),
       onSuccess: done,
     }),
     saveGoal: useMutation({

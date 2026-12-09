@@ -3,23 +3,25 @@ import { cn } from '@/lib/cn';
 import type { Career } from '@/features/career/schemas';
 
 /** Vertical stepper: lowest level at the bottom, the current level highlighted. */
-export function LadderStepper({ career }: { career: Career }) {
+export function LadderStepper({ career, title = 'Your ladder', label = 'Levels in your ladder' }: { career: Career; title?: string; label?: string }) {
   // The API may not send the whole ladder: fall back to where you are and the next step.
   const ladder =
     career.ladder.length > 0
       ? career.ladder
       : [
-          ...(career.level ? [{ id: 'current', title: career.level, grade: career.grade ?? '', rank: 1 }] : []),
-          ...(career.nextLevel ? [{ id: 'next', title: career.nextLevel, grade: '', rank: 2 }] : []),
+          ...(career.level ? [{ id: 'current', title: career.level, grade: career.grade ?? '', rank: 1, current: true }] : []),
+          ...(career.nextLevel ? [{ id: 'next', title: career.nextLevel, grade: '', rank: 2, current: false }] : []),
         ];
   const steps = [...ladder].reverse();
-  const curIdx = ladder.findIndex((l) => l.title === career.level);
+  // The API flags the person's own step; without a flag (older answers, fallback) match on the title.
+  const flagged = ladder.findIndex((l) => 'current' in l && l.current === true);
+  const curIdx = flagged >= 0 ? flagged : ladder.findIndex((l) => l.title === career.level);
   return (
-    <Panel title="Your ladder" description={career.family ? `${career.family} levels, lowest at the bottom` : undefined}>
+    <Panel title={title} description={career.family ? `${career.family} levels, lowest at the bottom` : undefined}>
       {steps.length === 0 ? (
         <p className="text-sm text-muted">No levels to show yet.</p>
       ) : (
-        <ol data-testid="ladder" aria-label="Levels in your ladder" className="relative space-y-0">
+        <ol data-testid="ladder" aria-label={label} className="relative space-y-0">
           {steps.map((s, i) => {
             const idx = ladder.length - 1 - i;
             const current = idx === curIdx;
