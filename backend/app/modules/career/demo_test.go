@@ -40,6 +40,17 @@ func TestStagingDemoLoadsAndIsIdempotent(t *testing.T) {
 		require.NoError(t, career.LoadDemo(ctx, db, uuid.UUID(tid)))
 		require.Equal(t, m, n(`SELECT count(*) FROM career_employee_levels`))
 		require.Equal(t, p, n(`SELECT count(*) FROM career_plans`))
+		// a tenant loaded before v1.1: the top-up adds due date and check-ins in each state, once
+		_, err = db.ExecContext(ctx, `DELETE FROM career_checkins`)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, `DELETE FROM career_settings`)
+		require.NoError(t, err)
+		require.NoError(t, career.LoadDemo(ctx, db, uuid.UUID(tid)))
+		c := n(`SELECT count(*) FROM career_checkins`)
+		require.GreaterOrEqual(t, c, 4)
+		require.Equal(t, 1, n(`SELECT count(*) FROM career_settings WHERE plan_due_date < (now() AT TIME ZONE 'UTC')::date`))
+		require.NoError(t, career.LoadDemo(ctx, db, uuid.UUID(tid)))
+		require.Equal(t, c, n(`SELECT count(*) FROM career_checkins`))
 		return errRollback
 	})
 	require.ErrorIs(t, err, errRollback)

@@ -47,9 +47,111 @@ func LoadDemo(ctx context.Context, db core.DBTX, tenantID uuid.UUID) error {
 		return err
 	}
 	if mapped {
-		return nil
+		return topUpDemo(ctx, db, tenantID) // an older load: add what v1.1 needs without touching what is there
 	}
 	return loadDemoPeople(ctx, db, tenantID)
+}
+
+// topUpDemo adds v1.1 test data to a tenant that was loaded before check-ins existed: a plan due date a week in the past (so the
+// overdue banner and counts show for mapped people with no plan), and check-ins in every state for the active plans, with last
+// quarter's history. It does nothing once the tenant has a check-in, and never changes HR's own due date.
+func topUpDemo(ctx context.Context, db core.DBTX, tenantID uuid.UUID) error {
+	if _, err := db.ExecContext(ctx, `INSERT INTO career_settings (tenant_id, plan_due_date) VALUES ($1, (now() AT TIME ZONE 'UTC')::date - 7) ON CONFLICT (tenant_id) DO NOTHING`, tenantID); err != nil {
+		return fmt.Errorf("demo settings: %w", err)
+	}
+	var have bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM career_checkins WHERE tenant_id=$1)`, tenantID).Scan(&have); err != nil || have {
+		return err
+	}
+	var fallback uuid.NullUUID
+	_ = db.QueryRowContext(ctx, `SELECT id FROM users WHERE tenant_id=$1 ORDER BY created_at, id LIMIT 1`, tenantID).Scan(&fallback)
+	rows, err := db.QueryContext(ctx, `SELECT p.id, e.user_id, m.user_id FROM career_plans p JOIN employees e ON e.tenant_id=p.tenant_id AND e.id=p.employee_id
+		LEFT JOIN employees m ON m.tenant_id=e.tenant_id AND m.id=e.manager_id
+		WHERE p.tenant_id=$1 AND p.status='active' ORDER BY p.created_at, p.id LIMIT 4`, tenantID)
+	if err != nil {
+		return err
+	}
+	type pl struct {
+		id       uuid.UUID
+		emp, mgr uuid.NullUUID
+	}
+	var plans []pl
+	for rows.Next() {
+		var p pl
+		if err := rows.Scan(&p.id, &p.emp, &p.mgr); err != nil {
+			rows.Close()
+			return err
+		}
+		if !p.emp.Valid {
+			p.emp = fallback
+		}
+		if !p.mgr.Valid {
+			p.mgr = fallback
+		}
+		plans = append(plans, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || !fallback.Valid {
+		return err
+	}
+	cur, curStart, curEnd := periodOf(time.Now())
+	prev, prevStart, prevEnd := periodOf(curStart.AddDate(0, 0, -1))
+	add := func(plan uuid.UUID, period string, start, end time.Time, emp, mgr, hr uuid.NullUUID, empNote, mgrNote, hrNote string) error {
+		var en, mn, hn any
+		if empNote != "" {
+			en = empNote
+		}
+		if mgrNote != "" {
+			mn = mgrNote
+		}
+		if hrNote != "" {
+			hn = hrNote
+		}
+		_, err := db.ExecContext(ctx, `INSERT INTO career_checkins (tenant_id, plan_id, period, period_start, period_end,
+			employee_confirmed_at, employee_confirmed_by, employee_note, manager_confirmed_at, manager_confirmed_by, manager_note, hr_confirmed_at, hr_confirmed_by, hr_note)
+			VALUES ($1,$2,$3,$4,$5, CASE WHEN $6::uuid IS NULL THEN NULL ELSE now() END,$6,$7, CASE WHEN $8::uuid IS NULL THEN NULL ELSE now() END,$8,$9, CASE WHEN $10::uuid IS NULL THEN NULL ELSE now() END,$10,$11)
+			ON CONFLICT (tenant_id, plan_id, period) DO NOTHING`, tenantID, plan, period, start, end, nullable(emp), en, nullable(mgr), mn, nullable(hr), hn)
+		return err
+	}
+	none := uuid.NullUUID{}
+	for i, p := range plans {
+		// older quarter: plans 0 and 1 finished it, plan 1 also had HR confirm; the plan is moved back so the history is believable
+		if i < 2 {
+			if _, err := db.ExecContext(ctx, `UPDATE career_plans SET created_at = $3 WHERE tenant_id=$1 AND id=$2`, tenantID, p.id, prevStart.AddDate(0, 0, 5)); err != nil {
+				return err
+			}
+			hr := none
+			hrNote := ""
+			if i == 1 {
+				hr, hrNote = fallback, "Discussed the Senior Associate move; no change to level yet."
+			}
+			if err := add(p.id, prev, prevStart, prevEnd, p.emp, p.mgr, hr, "Finished the reconciliation course.", "Agreed. Good progress.", hrNote); err != nil {
+				return fmt.Errorf("demo history: %w", err)
+			}
+		}
+		var err error
+		switch i {
+		case 0: // employee confirmed, waiting for the manager
+			err = add(p.id, cur, curStart, curEnd, p.emp, none, none, "Good progress on the reconciliation goal.", "", "")
+		case 1: // both confirmed
+			err = add(p.id, cur, curStart, curEnd, p.emp, p.mgr, none, "Mentoring is going well.", "Reviewed together. On track.", "")
+		case 2: // manager confirmed, waiting for the employee
+			err = add(p.id, cur, curStart, curEnd, none, p.mgr, none, "", "Reviewed the goals with the team.", "")
+		default: // 3: an open check-in with nobody confirmed
+			err = add(p.id, cur, curStart, curEnd, none, none, none, "", "", "")
+		}
+		if err != nil {
+			return fmt.Errorf("demo check-in: %w", err)
+		}
+	}
+	return nil
+}
+
+func nullable(u uuid.NullUUID) any {
+	if !u.Valid {
+		return nil
+	}
+	return u.UUID
 }
 
 type demoEmp struct {
